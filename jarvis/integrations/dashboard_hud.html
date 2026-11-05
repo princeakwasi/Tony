@@ -6,254 +6,248 @@
 <title>Tony</title>
 <style>
   :root{
-    --bg:#060a0f; --bg2:#0a121b; --panel:rgba(10,20,30,.55); --line:#13303f; --edge:#123042;
-    --fg:#bfe9f2; --dim:#4e7488; --cyan:#39d7e6; --cyan2:#2aa8c4; --warn:#e3b341; --bad:#ff6b6b; --good:#3fe08a;
+    --bg:#03070d; --panel:rgba(8,16,24,.45); --edge:#0e2a3a; --fg:#bfe9f2; --dim:#4a6a7c;
+    --cyan:#35d6e8; --cyan2:#1f9fb8; --good:#39e08a; --off:#2a4451; --warn:#e3b341;
     --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   }
   *{box-sizing:border-box;}
-  html,body{height:100%;}
-  body{margin:0;background:
-      radial-gradient(1200px 600px at 50% 42%, #0c1b28 0%, var(--bg) 70%);
-    color:var(--fg);font-family:var(--mono);font-size:13px;letter-spacing:.02em;
+  html,body{height:100%;margin:0;}
+  body{background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.06em;
     text-transform:uppercase;overflow:hidden;}
-  .frame{height:100%;display:grid;grid-template-rows:auto 1fr auto;}
+  #stars{position:fixed;inset:0;z-index:0;}
+  .frame{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:auto 1fr auto;}
   /* top bar */
-  .top{display:flex;align-items:center;gap:18px;padding:12px 20px;border-bottom:1px solid var(--edge);background:rgba(6,12,18,.6);}
-  .brand{display:flex;align-items:center;gap:12px;}
-  .diamond{width:16px;height:16px;transform:rotate(45deg);border:1px solid var(--cyan);box-shadow:0 0 8px var(--cyan);}
-  .brand b{color:#eafcff;letter-spacing:.35em;font-size:15px;}
-  .brand span{color:var(--dim);font-size:10px;letter-spacing:.15em;}
-  .top .mid{margin-left:auto;display:flex;gap:26px;align-items:center;}
-  .stat .k{color:var(--dim);font-size:9px;}
-  .stat .v{color:var(--cyan);font-weight:700;}
-  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good);margin-right:5px;}
-  .user{color:#eafcff;letter-spacing:.2em;border:1px solid var(--edge);border-radius:20px;padding:5px 14px;}
+  .top{display:flex;align-items:center;gap:14px;padding:14px 22px;}
+  .diamond{width:14px;height:14px;transform:rotate(45deg);border:1px solid var(--cyan);box-shadow:0 0 10px var(--cyan);}
+  .brand b{color:#eafcff;letter-spacing:.42em;font-size:15px;}
+  .brand span{color:var(--dim);font-size:9px;letter-spacing:.18em;display:block;margin-top:3px;}
+  .top .status{margin-left:auto;text-align:right;color:var(--dim);font-size:9px;max-width:46%;}
+  .top .status b{color:var(--cyan);letter-spacing:.12em;}
+  .top .status.bad b{color:var(--warn);}
   /* layout */
-  main{display:grid;grid-template-columns:260px 1fr 300px;gap:16px;padding:16px;min-height:0;}
-  @media (max-width:900px){ main{grid-template-columns:1fr;overflow-y:auto;} body{overflow:auto;} .core-wrap{min-height:320px;} }
-  .col{display:flex;flex-direction:column;gap:16px;min-height:0;}
-  .panel{position:relative;border:1px solid var(--edge);background:var(--panel);padding:14px;min-height:0;
-    backdrop-filter:blur(2px);}
-  .panel::before,.panel::after{content:"";position:absolute;width:10px;height:10px;border:1px solid var(--cyan);opacity:.7;}
-  .panel::before{top:-1px;left:-1px;border-right:0;border-bottom:0;}
-  .panel::after{bottom:-1px;right:-1px;border-left:0;border-top:0;}
-  .ph{display:flex;justify-content:space-between;color:var(--dim);font-size:9px;letter-spacing:.2em;margin-bottom:12px;}
-  .ph b{color:var(--cyan);font-weight:600;}
-  /* bars */
-  .bar{margin:10px 0;}
-  .bar .lab{display:flex;justify-content:space-between;color:var(--fg);font-size:11px;margin-bottom:5px;}
-  .bar .lab .n{color:var(--cyan);}
-  .track{height:6px;background:#0d1a24;border:1px solid var(--edge);overflow:hidden;}
-  .fill{height:100%;background:linear-gradient(90deg,var(--cyan2),var(--cyan));box-shadow:0 0 10px var(--cyan);transition:width .6s;}
-  .fill.warn{background:linear-gradient(90deg,#b8862a,var(--warn));box-shadow:0 0 10px var(--warn);}
-  /* stat tiles */
-  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
-  .tile{border:1px solid var(--edge);padding:10px;text-align:left;}
-  .tile .k{color:var(--dim);font-size:9px;}
-  .tile .v{color:var(--cyan);font-size:18px;font-weight:700;}
+  main{position:relative;min-height:0;}
+  .rail{position:absolute;top:8px;left:22px;width:210px;display:flex;flex-direction:column;gap:22px;z-index:3;}
+  .grp h2{color:var(--dim);font-size:9px;letter-spacing:.2em;margin:0 0 9px;}
+  .item{display:flex;align-items:center;gap:9px;padding:3px 0;color:var(--fg);font-size:11px;}
+  .dot{width:7px;height:7px;transform:rotate(45deg);background:var(--off);flex:0 0 auto;}
+  .dot.on{background:var(--good);box-shadow:0 0 7px var(--good);}
+  .toggle{display:flex;align-items:center;gap:9px;padding:4px 0;cursor:pointer;color:var(--fg);font-size:11px;user-select:none;}
+  .box{width:12px;height:12px;border:1px solid var(--cyan2);flex:0 0 auto;display:grid;place-items:center;}
+  .toggle.on .box{background:var(--cyan);box-shadow:0 0 8px var(--cyan);}
+  .muted{color:var(--dim);font-size:10px;text-transform:none;letter-spacing:0;}
+  .tasklist .li{padding:4px 0;border-bottom:1px solid #0b1f2b;font-size:10.5px;text-transform:none;letter-spacing:0;color:var(--fg);}
+  .tasklist .li:last-child{border-bottom:none;}
   /* core */
-  .core-wrap{display:flex;flex-direction:column;align-items:center;min-height:0;}
-  .core{position:relative;width:min(42vh,340px);aspect-ratio:1;display:grid;place-items:center;margin:4px auto 6px;flex:0 0 auto;}
-  .ring{position:absolute;inset:0;border-radius:50%;border:1px dashed var(--edge);}
-  .ring.r2{inset:14%;border-style:solid;border-color:#16384a;}
-  .ring.r3{inset:30%;border-style:dashed;}
-  .ring.spin{animation:spin 24s linear infinite;border-color:#1d5066 transparent #1d5066 transparent;}
-  .ring.spin2{inset:22%;animation:spin 16s linear infinite reverse;border-color:transparent var(--cyan2) transparent var(--cyan2);opacity:.6;}
+  .core{position:absolute;top:50%;left:calc(50% + 90px);transform:translate(-50%,-56%);
+    width:min(52vh,460px);aspect-ratio:1;display:grid;place-items:center;z-index:1;}
+  @media (max-width:820px){ .core{left:50%;width:70vw;} .rail{position:static;width:auto;padding:14px 16px 0;} main{overflow-y:auto;} body{overflow:auto;} .frame{grid-template-rows:auto auto auto auto;} }
+  .ring{position:absolute;border-radius:50%;border:1px solid #11394b;}
+  .ring.r1{inset:0;border:2px solid var(--cyan);box-shadow:0 0 34px rgba(53,214,232,.55),inset 0 0 44px rgba(53,214,232,.28);}
+  .ring.r2{inset:12%;}
+  .ring.r3{inset:26%;border-color:#164a60;}
+  .ring.r4{inset:40%;}
+  .ring.spin{inset:6%;border:1px dashed #1c5f78;animation:spin 26s linear infinite;}
+  .ring.spin2{inset:32%;border:1px dashed #1c5f78;animation:spin 17s linear infinite reverse;}
   @keyframes spin{to{transform:rotate(360deg);}}
   @media (prefers-reduced-motion:reduce){ .ring.spin,.ring.spin2{animation:none;} }
-  .corelab{text-align:center;z-index:2;}
-  .corelab b{display:block;color:#eafcff;letter-spacing:.2em;font-size:13px;text-shadow:0 0 12px var(--cyan);}
-  .corelab span{color:var(--dim);font-size:9px;}
-  .crosshair{position:absolute;width:40%;height:40%;border:1px solid var(--edge);opacity:.4;}
-  /* transcript */
-  .transcript{flex:1;width:100%;max-width:640px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px;min-height:0;text-transform:none;}
-  .msg{max-width:90%;padding:7px 11px;border:1px solid var(--edge);font-size:12px;line-height:1.5;letter-spacing:0;white-space:pre-wrap;word-break:break-word;}
-  .msg.you{align-self:flex-end;border-color:var(--cyan2);color:#eafcff;background:rgba(42,168,196,.08);}
-  .msg.tony{align-self:flex-start;color:var(--fg);background:rgba(10,30,40,.5);}
+  .cross{position:absolute;width:42%;height:1px;background:#123c4e;} .cross.v{width:1px;height:42%;}
+  /* chat over the lower centre */
+  .chatwrap{position:absolute;left:calc(50% + 90px);bottom:14px;transform:translateX(-50%);width:min(620px,86%);z-index:3;}
+  @media (max-width:820px){ .chatwrap{position:static;transform:none;width:auto;padding:0 16px 10px;margin-top:10px;} }
+  .thread{max-height:30vh;overflow-y:auto;display:flex;flex-direction:column;gap:7px;margin-bottom:10px;text-transform:none;letter-spacing:0;}
+  .msg{max-width:92%;padding:7px 11px;border:1px solid var(--edge);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;background:rgba(6,16,22,.6);}
+  .msg.you{align-self:flex-end;border-color:var(--cyan2);color:#eafcff;}
   .msg.trace{align-self:flex-start;border:none;color:var(--dim);font-size:10px;padding:0 2px;}
-  /* command bar */
-  .cmd{border-top:1px solid var(--edge);background:rgba(6,12,18,.6);padding:12px 20px;display:flex;justify-content:center;}
-  .cmd form{display:flex;gap:10px;align-items:center;width:100%;max-width:680px;border:1px solid var(--edge);border-radius:24px;padding:4px 6px 4px 16px;background:#081219;}
-  .cmd .mic{color:var(--cyan);}
-  .cmd input{flex:1;min-width:0;background:transparent;border:none;color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:9px 0;outline:none;}
-  .cmd input::placeholder{color:var(--dim);}
-  .cmd button{background:var(--cyan2);color:#021018;border:none;border-radius:20px;padding:9px 16px;font-family:var(--mono);font-weight:700;letter-spacing:.1em;cursor:pointer;}
-  .cmd button:disabled{opacity:.4;cursor:default;}
-  /* log */
-  .log{font-size:10.5px;line-height:1.7;overflow-y:auto;flex:1;min-height:0;text-transform:none;letter-spacing:0;}
-  .log .e{color:var(--fg);} .log .e .t{color:var(--cyan2);margin-right:6px;}
-  .listing{overflow-y:auto;flex:1;min-height:0;}
-  .li{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid #0e2230;font-size:11px;text-transform:none;letter-spacing:0;}
-  .li:last-child{border-bottom:none;}
-  .li .w{margin-left:auto;color:var(--dim);font-size:10px;white-space:nowrap;}
-  .li .hi{color:var(--warn);}
-  .empty{color:var(--dim);font-size:10px;}
+  .promptline{text-align:center;color:var(--dim);font-size:10px;margin-bottom:8px;}
+  .bar{display:flex;align-items:center;gap:10px;border:1px solid var(--edge);border-radius:26px;padding:5px 6px 5px 8px;background:rgba(6,14,20,.7);}
+  .mic{width:34px;height:34px;border-radius:50%;border:1px solid var(--cyan2);background:transparent;color:var(--cyan);cursor:pointer;flex:0 0 auto;font-size:14px;}
+  .mic.live{background:var(--cyan);color:#021018;box-shadow:0 0 14px var(--cyan);}
+  .bar input{flex:1;min-width:0;background:transparent;border:none;color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:9px 0;outline:none;}
+  .bar input::placeholder{color:var(--dim);}
+  .bar button.send{background:var(--cyan2);color:#021018;border:none;border-radius:20px;padding:9px 18px;font-family:var(--mono);font-weight:700;letter-spacing:.12em;cursor:pointer;}
+  .bar button.send:disabled{opacity:.4;cursor:default;}
+  /* footer */
+  .foot{display:flex;flex-wrap:wrap;gap:8px 24px;justify-content:center;padding:12px 20px;color:var(--dim);font-size:9px;letter-spacing:.14em;}
+  .foot b{color:var(--cyan);} .foot .key{border:1px solid var(--edge);padding:1px 6px;border-radius:4px;color:var(--fg);}
+  a.switch{color:var(--dim);text-decoration:none;}
+  a.switch:hover{color:var(--cyan);}
   /* approval modal */
-  .dlg-wrap{position:fixed;inset:0;background:rgba(2,6,10,.75);display:grid;place-items:center;padding:20px;z-index:50;}
-  .dlg{border:1px solid var(--cyan2);background:#07131c;max-width:520px;width:100%;padding:18px;box-shadow:0 0 40px rgba(57,215,230,.25);}
-  .dlg h3{margin:0 0 10px;color:var(--warn);letter-spacing:.15em;font-size:13px;}
-  .dlg pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#040b11;border:1px solid var(--edge);padding:11px;text-transform:none;letter-spacing:0;max-height:40vh;overflow:auto;}
-  .dlg input{width:100%;margin-top:8px;background:#040b11;border:1px solid var(--edge);color:var(--fg);padding:9px;font-family:var(--mono);}
+  .dlg-wrap{position:fixed;inset:0;background:rgba(2,6,10,.8);display:grid;place-items:center;padding:20px;z-index:50;}
+  .dlg{border:1px solid var(--cyan2);background:#061018;max-width:520px;width:100%;padding:18px;box-shadow:0 0 42px rgba(53,214,232,.25);}
+  .dlg h3{margin:0 0 10px;color:var(--warn);letter-spacing:.14em;font-size:13px;}
+  .dlg pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#030a0f;border:1px solid var(--edge);padding:11px;text-transform:none;letter-spacing:0;max-height:40vh;overflow:auto;}
+  .dlg input{width:100%;margin-top:8px;background:#030a0f;border:1px solid var(--edge);color:var(--fg);padding:9px;font-family:var(--mono);}
   .dlg .opts{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;}
   .dlg button{font-family:var(--mono);font-weight:700;letter-spacing:.1em;border:none;padding:9px 16px;cursor:pointer;background:var(--cyan2);color:#021018;}
   .dlg .no{background:transparent;color:var(--fg);border:1px solid var(--edge);}
-  a.themeswitch{color:var(--dim);text-decoration:none;font-size:9px;letter-spacing:.15em;}
-  a.themeswitch:hover{color:var(--cyan);}
 </style>
 </head>
 <body>
+<canvas id="stars"></canvas>
 <div class="frame">
   <div class="top">
-    <div class="brand"><div class="diamond"></div>
-      <div><b id="name">TONY</b><br><span>JUST A RATHER VERY INTELLIGENT SYSTEM</span></div></div>
-    <div class="mid">
-      <div class="stat"><div class="k">SYSTEM STATUS</div><div class="v"><span class="dot"></span><span id="status">OPTIMAL</span></div></div>
-      <div class="stat"><div class="k">LOCAL TIME</div><div class="v" id="clock">--:--:--</div></div>
-      <div class="stat"><div class="k">MODEL</div><div class="v" id="model">…</div></div>
-      <div class="user" id="user">TONY</div>
-      <a class="themeswitch" id="speakbtn" href="#" onclick="return false">◍ VOICE OFF</a>
-      <a class="themeswitch" href="/?theme=clean">◱ CLEAN VIEW</a>
-    </div>
+    <div class="diamond"></div>
+    <div class="brand"><b id="brand">T.O.N.Y.</b><span>JUST A RATHER VERY INTELLIGENT SYSTEM</span></div>
+    <div class="status" id="status"><b>BOOTING…</b></div>
   </div>
 
   <main>
-    <!-- left -->
-    <div class="col">
-      <div class="panel" style="flex:0 0 auto;">
-        <div class="ph"><span>SYSTEM // <b>VITAL SIGNS</b></span><span>RESOURCES</span></div>
-        <div id="vitals"><div class="empty">reading…</div></div>
-      </div>
-      <div class="panel" style="flex:1;">
-        <div class="ph"><span>SYSTEM // <b>STATUS</b></span><span>LINK</span></div>
-        <div class="tiles">
-          <div class="tile"><div class="k">SKILLS</div><div class="v" id="t-skills">—</div></div>
-          <div class="tile"><div class="k">OPEN TASKS</div><div class="v" id="t-tasks">—</div></div>
-          <div class="tile"><div class="k">MEMORIES</div><div class="v" id="t-mem">—</div></div>
-          <div class="tile"><div class="k">APPROVAL</div><div class="v" id="t-appr" style="font-size:12px;">—</div></div>
-        </div>
-      </div>
+    <div class="core">
+      <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><div class="ring r4"></div>
+      <div class="ring spin"></div><div class="ring spin2"></div>
+      <div class="cross"></div><div class="cross v"></div>
     </div>
 
-    <!-- center -->
-    <div class="col core-wrap">
-      <div class="core">
-        <div class="ring r1"></div><div class="ring spin"></div><div class="ring spin2"></div>
-        <div class="ring r2"></div><div class="ring r3"></div><div class="crosshair"></div>
-        <div class="corelab"><b id="core-state">CORE ACTIVE</b><span id="core-sub">neural net online</span></div>
+    <div class="rail">
+      <div class="grp"><h2>Systems //</h2><div id="systems"></div></div>
+      <div class="grp"><h2>Controls</h2>
+        <div class="toggle" id="t-voice"><span class="box">✓</span><span>Voice mode</span></div>
+        <div class="toggle" id="t-wake"><span class="box">✓</span><span>Hey Tony</span></div>
       </div>
-      <div class="transcript" id="thread"></div>
+      <div class="grp"><h2>Due soon</h2><div class="muted" id="due">nothing due</div></div>
+      <div class="grp"><h2>Tasks</h2><div class="tasklist" id="tasks"><div class="muted">none</div></div></div>
     </div>
 
-    <!-- right -->
-    <div class="col">
-      <div class="panel" style="flex:1;display:flex;flex-direction:column;">
-        <div class="ph"><span>SYSTEM // <b>ACTIVITY LOG</b></span><span>RT-LOG</span></div>
-        <div class="log" id="log"><div class="empty">no activity yet</div></div>
-      </div>
-      <div class="panel" style="flex:1;display:flex;flex-direction:column;">
-        <div class="ph"><span>SYSTEM // <b>UPCOMING</b></span><span>SCHEDULE</span></div>
-        <div class="listing" id="upcoming"><div class="empty">nothing scheduled</div></div>
+    <div class="chatwrap">
+      <div class="thread" id="thread"></div>
+      <div class="promptline" id="prompt">Say something, or type below.</div>
+      <div class="bar">
+        <button class="mic" id="mic" title="Tap to talk">🎙</button>
+        <input id="input" placeholder="Type a message…" autocomplete="off" autofocus>
+        <button class="send" id="send" type="button">Send</button>
       </div>
     </div>
   </main>
 
-  <div class="cmd">
-    <form id="composer">
-      <span class="mic">▮▯▮▯▮</span>
-      <input id="input" placeholder="Awaiting command…" autocomplete="off" autofocus>
-      <button id="send" type="submit">SEND</button>
-    </form>
+  <div class="foot">
+    <span>Say <b id="wakebrand">"HEY TONY"</b></span>
+    <span><span class="key">Space</span> tap to talk</span>
+    <span>Hands-free: <b id="f-wake">OFF</b></span>
+    <span>Voice: <b id="f-voice">OFF</b></span>
+    <span><a class="switch" href="/?theme=clean">◱ Clean view</a></span>
   </div>
 </div>
 
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>(s||"").replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-function clock(){ $("clock").textContent=new Date().toLocaleTimeString([], {hour12:false}); }
-setInterval(clock,1000); clock();
+let VOICE=false, WAKE=false;
+try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("tony_wake")==="1";}catch(e){}
 
-let SPEAK=false;
-try{SPEAK=localStorage.getItem("tony_speak")==="1";}catch(e){}
-function speakText(t){if(!SPEAK||!window.speechSynthesis)return;
+/* starfield */
+(function(){const c=$("stars"),x=c.getContext("2d");let stars=[];
+ function size(){c.width=innerWidth;c.height=innerHeight;stars=Array.from({length:Math.min(260,innerWidth/5|0)},()=>(
+   {x:Math.random()*c.width,y:Math.random()*c.height,r:Math.random()*1.3+.2,a:Math.random()*.6+.2}));}
+ function draw(){x.clearRect(0,0,c.width,c.height);for(const s of stars){x.globalAlpha=s.a;x.fillStyle="#9fe8f5";
+   x.beginPath();x.arc(s.x,s.y,s.r,0,6.28);x.fill();}x.globalAlpha=1;}
+ addEventListener("resize",()=>{size();draw();});size();draw();})();
+
+function addMsg(t,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=t;
+  $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;
+  if(cls==="tony")speak(t);return d;}
+
+/* ---- text to speech (Voice mode) ---- */
+function speak(t){if(!VOICE||!window.speechSynthesis)return;
   const c=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
   try{const u=new SpeechSynthesisUtterance(c.slice(0,600));window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
-function updSpeak(){const b=$("speakbtn");if(b){b.textContent=SPEAK?"◉ VOICE ON":"◍ VOICE OFF";b.style.color=SPEAK?"var(--cyan)":"var(--dim)";}}
-function addMsg(text,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=text;if(cls==="tony")speakText(text);
-  $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;return d;}
 
-async function loadState(){
+/* ---- state ---- */
+async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
-    $("name").textContent=(s.name||"TONY").toUpperCase(); $("user").textContent=(s.name||"TONY").toUpperCase();
+    const nm=(s.name||"Tony").toUpperCase();
+    $("brand").textContent=nm.split("").join(".")+".";
+    $("wakebrand").textContent='"HEY '+nm+'"'; $("prompt").dataset.name=nm;
     document.title=s.name||"Tony";
-    $("model").textContent=(s.offline?"OFFLINE · ":"")+(s.model||"").split("/").pop();
-    $("t-skills").textContent=s.skills; $("t-tasks").textContent=s.tasks.length;
-    $("t-mem").textContent=s.facts.length; $("t-appr").textContent=(s.approval||"").toUpperCase();
-    const online = s.model && s.model!=="(none)";
-    $("status").textContent=online?"OPTIMAL":"NO MODEL"; $("core-state").textContent=online?"CORE ACTIVE":"STANDBY";
-    $("core-sub").textContent=online?(s.offline?"local model":"neural net online"):"awaiting model";
-    renderVitals(s.system); renderLog(s.log); renderUpcoming(s.schedule);
+    const online=s.model&&s.model!=="(none)";
+    const st=$("status");
+    if(online){st.className="status";st.innerHTML=`<b>SYSTEMS NOMINAL</b> · ${esc((s.offline?"OFFLINE · ":"")+s.model.split("/").pop())} · ${s.skills} skills · approval ${esc(s.approval)}`;}
+    else{st.className="status bad";st.innerHTML=`<b>NO MODEL</b> · set GROQ_API_KEY or GEMINI_API_KEY`;}
+    renderSystems(s.providers,s.capabilities);
+    $("due").textContent=(s.deadlines_text||"").split("\n")[0].replace(/\s*\(.*/,"") || "nothing due";
+    $("tasks").innerHTML=(s.tasks&&s.tasks.length)?s.tasks.slice(0,6).map(t=>`<div class="li">${esc(t.title)}${t.priority==='high'?' ·!':''}</div>`).join(""):'<div class="muted">none</div>';
   }catch(e){}
 }
-function bar(lab,pct,val){const warn=pct>=85?" warn":"";
-  return `<div class="bar"><div class="lab"><span>${lab}</span><span class="n">${val}</span></div>
-    <div class="track"><div class="fill${warn}" style="width:${Math.max(2,Math.min(100,pct))}%"></div></div></div>`;}
-function renderVitals(sys){
-  if(!sys){$("vitals").innerHTML='<div class="empty">metrics unavailable (install psutil)</div>';return;}
-  $("vitals").innerHTML=bar("CPU LOAD",sys.cpu,sys.cpu+"%")
-    +bar("MEMORY",sys.mem_pct,sys.mem_used+" / "+sys.mem_total+" GB")
-    +bar("STORAGE",sys.disk_pct,sys.disk_free+" GB FREE");
-}
-function renderLog(log){
-  $("log").innerHTML=(log&&log.length)?log.map(e=>`<div class="e"><span class="t">[${esc(e.ts)}]</span>${esc(e.text)}</div>`).join("")
-    :'<div class="empty">no activity yet</div>';
-}
-function renderUpcoming(a){
-  $("upcoming").innerHTML=(a&&a.length)?a.map(x=>{
-    const d=new Date(x.start); const when=x.all_day?d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})
-      :d.toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
-    return `<div class="li"><span>${esc(x.title)}</span><span class="w">${when}</span></div>`;}).join("")
-    :'<div class="empty">nothing scheduled</div>';
+function sysItem(name,on){return `<div class="item"><span class="dot ${on?'on':''}"></span><span>${esc(name)}</span></div>`;}
+function renderSystems(prov,caps){
+  const p=(prov||[]).map(x=>sysItem(x.name,x.online)).join("");
+  const c=(caps||[]).map(x=>sysItem(x.name,x.on)).join("");
+  $("systems").innerHTML=p+c;
 }
 
-function showDialog(pending,turnId){
-  const wrap=document.createElement("div");wrap.className="dlg-wrap";const isAsk=pending.kind==="ask";
-  wrap.innerHTML=`<div class="dlg"><h3>${isAsk?"TONY ASKS":"⚠ AUTHORIZE ACTION"}</h3>
-    <pre>${esc(pending.text)}</pre>${isAsk?'<input id="dlg-in" placeholder="Response…" autocomplete="off">':''}
-    <div class="opts"></div></div>`;
+/* ---- toggles ---- */
+function paint(){
+  $("t-voice").classList.toggle("on",VOICE); $("t-wake").classList.toggle("on",WAKE);
+  $("f-voice").textContent=VOICE?"ON":"OFF"; $("f-wake").textContent=WAKE?"ON":"OFF";
+}
+$("t-voice").onclick=()=>{VOICE=!VOICE;try{localStorage.setItem("tony_voice",VOICE?"1":"0");}catch(e){}
+  if(!VOICE&&window.speechSynthesis)speechSynthesis.cancel();paint();};
+$("t-wake").onclick=()=>{WAKE=!WAKE;try{localStorage.setItem("tony_wake",WAKE?"1":"0");}catch(e){}paint();
+  if(WAKE)startWake(); else stopWake();};
+
+/* ---- speech recognition (tap to talk + hands-free) ---- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let recog=null, wakeRecog=null;
+function tapTalk(){
+  if(!SR){$("prompt").textContent="Voice input needs Chrome or Edge — type instead.";return;}
+  if(recog){recog.stop();return;}
+  recog=new SR();recog.lang="en-US";recog.interimResults=false;recog.maxAlternatives=1;
+  $("mic").classList.add("live");$("prompt").textContent="Listening…";
+  recog.onresult=e=>{const t=e.results[0][0].transcript;$("input").value=t;sendMsg();};
+  recog.onerror=()=>{$("prompt").textContent="Didn't catch that.";};
+  recog.onend=()=>{$("mic").classList.remove("live");recog=null;resetPrompt();};
+  recog.start();
+}
+function resetPrompt(){$("prompt").textContent="Say something, or type below.";}
+function startWake(){
+  if(!SR){$("prompt").textContent="Hands-free needs Chrome or Edge.";WAKE=false;paint();return;}
+  if(wakeRecog)return;
+  wakeRecog=new SR();wakeRecog.lang="en-US";wakeRecog.continuous=true;wakeRecog.interimResults=false;
+  const name=($("prompt").dataset.name||"TONY").toLowerCase();
+  wakeRecog.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim().toLowerCase();
+    const m=t.match(new RegExp("(?:hey |ok )?"+name+"[,\\s]+(.*)"));
+    if(m&&m[1]){$("input").value=m[1];sendMsg();}};
+  wakeRecog.onend=()=>{if(WAKE){try{wakeRecog.start();}catch(e){}}};  // keep listening
+  try{wakeRecog.start();}catch(e){}
+}
+function stopWake(){if(wakeRecog){const r=wakeRecog;wakeRecog=null;try{r.stop();}catch(e){}}}
+$("mic").onclick=tapTalk;
+addEventListener("keydown",e=>{if(e.code==="Space"&&document.activeElement!==$("input")){e.preventDefault();tapTalk();}});
+
+/* ---- approval dialog ---- */
+function showDialog(p,turnId){
+  const wrap=document.createElement("div");wrap.className="dlg-wrap";const isAsk=p.kind==="ask";
+  wrap.innerHTML=`<div class="dlg"><h3>${isAsk?"TONY ASKS":"⚠ AUTHORIZE"}</h3><pre>${esc(p.text)}</pre>
+    ${isAsk?'<input id="dlg-in" placeholder="Response…" autocomplete="off">':''}<div class="opts"></div></div>`;
   const opts=wrap.querySelector(".opts");
-  const respond=v=>{wrap.remove();fetch("/api/respond",{method:"POST",headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({turn_id:turnId,value:v})});};
-  if(isAsk){(pending.options||[]).forEach(o=>{const b=document.createElement("button");b.textContent=o;b.onclick=()=>respond(o);opts.appendChild(b);});
+  const respond=v=>{wrap.remove();fetch("/api/respond",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({turn_id:turnId,value:v})});};
+  if(isAsk){(p.options||[]).forEach(o=>{const b=document.createElement("button");b.textContent=o;b.onclick=()=>respond(o);opts.appendChild(b);});
     const g=document.createElement("button");g.textContent="SEND";g.onclick=()=>respond(wrap.querySelector("#dlg-in").value);opts.appendChild(g);}
   else{const n=document.createElement("button");n.className="no";n.textContent="DENY";n.onclick=()=>respond(false);
     const y=document.createElement("button");y.textContent="ALLOW";y.onclick=()=>respond(true);opts.append(n,y);}
   document.body.appendChild(wrap);const f=wrap.querySelector("#dlg-in");if(f)f.focus();return wrap;
 }
-async function pollTurn(turnId){
-  let shown=null;
-  while(true){
-    const t=await (await fetch("/api/turn?id="+turnId)).json();
-    if(t.pending&&!shown)shown=showDialog(t.pending,turnId);
+async function pollTurn(id){let shown=null;
+  while(true){const t=await (await fetch("/api/turn?id="+id)).json();
+    if(t.pending&&!shown)shown=showDialog(t.pending,id);
     if(!t.pending&&shown){shown.remove();shown=null;}
-    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");loadState();return;}
-    await new Promise(r=>setTimeout(r,500));
-  }
-}
-$("composer").addEventListener("submit",async e=>{
-  e.preventDefault();const msg=$("input").value.trim();if(!msg)return;
+    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");load();return;}
+    await new Promise(r=>setTimeout(r,500));}}
+async function sendMsg(){
+  const msg=$("input").value.trim();if(!msg)return;
   $("input").value="";$("send").disabled=true;addMsg(msg,"you");
   const think=addMsg("processing…","trace");
   try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
     think.remove();if(r.turn_id)await pollTurn(r.turn_id);else addMsg(r.error||"error","trace");
   }catch(e){think.remove();addMsg("comms link failed","trace");}
-  $("send").disabled=false;$("input").focus();
-});
-$("speakbtn").addEventListener("click",()=>{SPEAK=!SPEAK;try{localStorage.setItem("tony_speak",SPEAK?"1":"0");}catch(e){}
-  if(!SPEAK&&window.speechSynthesis)window.speechSynthesis.cancel();updSpeak();});
-updSpeak();
-loadState().then(()=>addMsg("Systems online. Awaiting your command.","tony"));
-setInterval(loadState,5000);
+  $("send").disabled=false;resetPrompt();}
+$("send").onclick=sendMsg;
+$("input").addEventListener("keydown",e=>{if(e.key==="Enter")sendMsg();});
+
+paint();
+if(WAKE)startWake();
+load().then(()=>addMsg("Systems online. Awaiting your command.","tony"));
+setInterval(load,6000);
 </script>
 </body>
 </html>

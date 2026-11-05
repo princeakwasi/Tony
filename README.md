@@ -205,7 +205,7 @@ remembers about you — all live. Risky actions pop up an allow/deny dialog (the
 else), and questions Tony asks mid-task appear as a prompt. It binds to `127.0.0.1` only and has no login, so keep
 it on your own machine — don't change `dashboard.host` to expose it to a network.
 
-Two looks: the default **clean** dashboard, or a sci-fi **HUD** (`dashboard.theme: hud`, or open `/?theme=hud`) with an animated core, live system vitals (CPU/RAM/disk), and a real activity-log feed. Both drive the same Tony; the HUD's panels show real data (no invented gauges).
+Two looks: a sci-fi **HUD** (the default — a J.A.R.V.I.S.-style glowing core on a starfield, a systems rail showing which providers and capabilities are live, tap-to-talk and hands-free voice, and your tasks/deadlines) and a plain **clean** dashboard (`dashboard.theme: clean`, or open `/?theme=clean`). Both drive the same Tony with real data. In the HUD, voice input uses the browser's speech recognition (Chrome/Edge); typing always works.
 
 ## Jarvis on your phone (Telegram)
 

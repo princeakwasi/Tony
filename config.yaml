@@ -124,7 +124,7 @@ planning:                        # daily planning ritual
 dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a local web page in your browser
   host: 127.0.0.1                # localhost only; it has no login, do not expose it to a network
   port: 8765
-  theme: clean                   # clean | hud (sci-fi heads-up display); or open /?theme=hud to try it
+  theme: hud                     # clean | hud (sci-fi heads-up display); or open /?theme=hud to try it
 
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup

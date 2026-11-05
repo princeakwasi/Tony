@@ -132,7 +132,31 @@ class Dashboard:
             "tasks": tasks, "schedule": agenda, "deadlines_text": ListDeadlines(ctx).run(days=30),
             "facts": facts, "reminders": reminders,
             "system": self.system(), "log": list(self.log),
+            "providers": self._providers(), "capabilities": self._capabilities(),
         }
+
+    def _providers(self) -> list[dict]:
+        """Which LLM providers are configured (online = a client exists in some chain / key is set)."""
+        r = self.app.router
+        labels: set[str] = set()
+        for chains in list(getattr(r, "_modes", {}).values()) + [getattr(r, "chains", {})]:
+            for chain in chains.values():
+                for b in chain:
+                    labels.add(b.label.split("/", 1)[0])
+        return [{"name": p, "online": p in labels} for p in ("groq", "gemini", "openrouter", "ollama")]
+
+    def _capabilities(self) -> list[dict]:
+        import os
+
+        cfg = self.app.cfg
+        has = lambda name: name in self.app.registry.skills
+        return [
+            {"name": "web search", "on": has("web_search")},
+            {"name": "google calendar", "on": bool(cfg.get("calendar", {}).get("ics_sources") or os.environ.get("JARVIS_ICS_URLS"))},
+            {"name": "email", "on": bool(cfg.get("email", {}).get("address"))},
+            {"name": "files", "on": has("read_file")},
+            {"name": "browser", "on": has("browse_web") and cfg.get("browser", {}).get("enabled", True)},
+        ]
 
     # ---- chat turns --------------------------------------------------------------
     def start_turn(self, message: str) -> str:
