@@ -25,7 +25,18 @@ class SkillRegistry:
     def __init__(self, skills: list[Skill], embedder: Embedder | None = None):
         self.skills: dict[str, Skill] = {s.name: s for s in skills}
         self.embedder = embedder or Embedder(None)
+        self._localize(skills)
         self._reindex()
+
+    def _localize(self, skills: list[Skill]) -> None:
+        """Rewrite the 'Jarvis' token in each skill's description/keywords to the configured assistant name."""
+        from jarvis.config import assistant_name
+        from .base import localize_skill
+
+        cfg = next((s.ctx.config for s in skills if getattr(s, "ctx", None) and s.ctx.config), {})
+        name = assistant_name(cfg)
+        for s in skills:
+            localize_skill(s, name)
 
     def _reindex(self) -> None:
         skills = list(self.skills.values())
@@ -41,7 +52,8 @@ class SkillRegistry:
         self._idf = {t: math.log(1 + n / c) for t, c in df.items()}
 
     def add(self, skills: list[Skill]) -> None:
-        """Register skills into a running Jarvis (e.g. a freshly approved custom skill) and rebuild the index."""
+        """Register skills into a running assistant (e.g. a freshly approved custom skill) and rebuild the index."""
+        self._localize(skills)
         for s in skills:
             self.skills[s.name] = s
         self._reindex()

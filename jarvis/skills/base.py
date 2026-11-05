@@ -37,12 +37,24 @@ class Skill:
     def describe_call(self, args: dict[str, Any]) -> str:
         return f"{self.name}({', '.join(f'{k}={v!r}' for k, v in args.items())})"
 
-    @classmethod
-    def schema(cls) -> dict[str, Any]:
+    def schema(self) -> dict[str, Any]:
+        # instance-level so a localized description (see localize_skill) reaches the model
         return {
             "type": "function",
-            "function": {"name": cls.name, "description": cls.description, "parameters": cls.parameters},
+            "function": {"name": self.name, "description": self.description, "parameters": self.parameters},
         }
+
+
+def localize_skill(skill: "Skill", name: str) -> "Skill":
+    """Make a skill speak the configured assistant name: replace the 'Jarvis' token in its (model-visible)
+    description and (retrieval) keywords with `name`. No-op when the name is Jarvis. Sets instance attributes,
+    leaving the class defaults untouched."""
+    if name and name != "Jarvis":
+        if "Jarvis" in skill.description:
+            skill.description = skill.description.replace("Jarvis", name)
+        if "Jarvis" in skill.keywords:
+            skill.keywords = skill.keywords.replace("Jarvis", name)
+    return skill
 
 
 class SkillError(Exception):
