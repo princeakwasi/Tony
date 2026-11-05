@@ -61,6 +61,13 @@ class TelegramAPI:
             raise RuntimeError(f"Telegram {method} failed: {data.get('description', r.text[:200])}")
         return data["result"]
 
+    def send_voice(self, chat_id: int, path: str) -> None:
+        with open(path, "rb") as f:
+            r = self.http.post(f"{self.base}/sendVoice", data={"chat_id": chat_id},
+                               files={"voice": ("reply.ogg", f, "audio/ogg")}, timeout=60)
+        if not r.json().get("ok"):
+            raise RuntimeError(f"sendVoice failed: {r.text[:200]}")
+
     def download(self, file_id: str) -> bytes:
         path = self.call("getFile", file_id=file_id)["file_path"]
         r = self.http.get(f"{self.file_base}/{path}", timeout=60)
@@ -332,7 +339,7 @@ class TelegramBot:
             self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
 
     # ---- work (runs on the worker thread, one at a time) -----------------------------------
-    def _agent_turn(self, chat_id: int, text: str) -> None:
+    def _agent_turn(self, chat_id: int, text: str, speak_reply: bool = False) -> None:
         from jarvis.llm.router import AllProvidersFailed
 
         channels.use(TelegramChannel(self, chat_id))
@@ -349,6 +356,28 @@ class TelegramBot:
             log.exception("telegram turn failed")
             answer = f"Something went wrong: {type(e).__name__}: {e}"
         self.send(chat_id, answer)
+        if speak_reply and self.app.cfg.get("telegram", {}).get("voice_replies"):
+            self._voice_reply(chat_id, answer)
+
+    def _voice_reply(self, chat_id: int, text: str) -> None:
+        """Send a spoken version of the answer back as a Telegram voice note (needs ffmpeg + an OS voice)."""
+        import os
+        import tempfile
+
+        from jarvis.speech_out import to_voice_ogg
+
+        engine = self.app.cfg.get("voice", {}).get("engine", "auto")
+        path = tempfile.NamedTemporaryFile(suffix=".ogg", delete=False).name
+        try:
+            if to_voice_ogg(text, path, engine=engine):
+                self.api.send_voice(chat_id, path)
+        except Exception:
+            log.warning("voice reply failed", exc_info=True)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def _voice_in(self, chat_id: int, file_id: str, answering: bool) -> None:
         try:
@@ -361,9 +390,9 @@ class TelegramBot:
         if self._answer_pending(chat_id, text):
             return
         if answering:   # the pending prompt vanished (timed out / answered elsewhere); treat it as a new turn
-            self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+            self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text, speak_reply=True)))
         else:
-            self._agent_turn(chat_id, text)
+            self._agent_turn(chat_id, text, speak_reply=True)
 
     def _publish(self, chat_id: int, draft_id: int) -> None:
         from jarvis.skills.base import SkillContext, SkillError

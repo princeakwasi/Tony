@@ -78,3 +78,35 @@ def test_speaker_reads_config_live():
         time.sleep(0.01)
     sp.stop()
     assert ran and "now spoken" in ran[0][1]
+
+
+def test_tts_file_command_per_os():
+    from jarvis.speech_out import build_tts_file_command
+    assert build_tts_file_command("hi", "/tmp/o.aiff", "Darwin")[:3] == ["say", "-o", "/tmp/o.aiff"]
+    win = build_tts_file_command("hi", "C:\\o.wav", "Windows")
+    assert win[0] == "powershell" and "SetOutputToWaveFile" in win[-1]
+
+
+def test_to_voice_ogg_returns_false_without_ffmpeg(monkeypatch):
+    from jarvis import speech_out
+    monkeypatch.setattr(speech_out.shutil, "which", lambda n: None)   # no ffmpeg
+    assert speech_out.to_voice_ogg("hello", "/tmp/out.ogg", system="Darwin") is False
+
+
+def test_to_voice_ogg_runs_tts_then_ffmpeg(monkeypatch, tmp_path):
+    from jarvis import speech_out
+    monkeypatch.setattr(speech_out.shutil, "which", lambda n: "/usr/bin/" + n)
+    calls = []
+    out = str(tmp_path / "out.ogg")
+
+    def fake_run(cmd, **k):
+        calls.append(cmd[0])
+        # first call = TTS to raw file; create it. second = ffmpeg -> create ogg
+        if cmd[0] == "say":
+            open(cmd[2], "wb").write(b"RAW")
+        elif cmd[0] == "ffmpeg":
+            open(cmd[cmd.index("-i") + 2] if False else out, "wb").write(b"OGG")
+
+    monkeypatch.setattr(speech_out.subprocess, "run", fake_run)
+    assert speech_out.to_voice_ogg("hello there", out, system="Darwin", engine="macos", run=fake_run) is True
+    assert "say" in calls and "ffmpeg" in calls and (tmp_path / "out.ogg").read_bytes() == b"OGG"

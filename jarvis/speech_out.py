@@ -55,6 +55,55 @@ def build_command(text: str, system: str, engine: str = "auto") -> list[str] | N
     return None
 
 
+def build_tts_file_command(text: str, out_path: str, system: str, engine: str = "auto") -> list[str] | None:
+    """argv to synthesize `text` into an audio file (AIFF on macOS, WAV elsewhere), or None if unavailable."""
+    eng = engine if engine != "auto" else {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(system, "")
+    if eng == "macos":
+        return ["say", "-o", out_path, text]
+    if eng == "windows":
+        script = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                  f"$s.SetOutputToWaveFile({_ps_quote(out_path)}); $s.Speak({_ps_quote(text)}); $s.Dispose()")
+        return ["powershell", "-NoProfile", "-Command", script]
+    if eng == "linux":
+        exe = shutil.which("espeak-ng") or shutil.which("espeak")
+        return [exe, "-w", out_path, text] if exe else None
+    return None
+
+
+def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str = "auto",
+                 max_chars: int = 600, run=subprocess.run) -> bool:
+    """Synthesize speech to an OGG/Opus file Telegram can play. Needs ffmpeg and an OS voice; returns False if either
+    is missing (the caller then just sends text)."""
+    import os
+    import tempfile
+
+    if not shutil.which("ffmpeg"):
+        return False
+    system = system or platform.system()
+    spoken = clean_for_speech(text, max_chars)
+    if not spoken:
+        return False
+    ext = ".aiff" if system == "Darwin" else ".wav"
+    raw = tempfile.NamedTemporaryFile(suffix=ext, delete=False).name
+    try:
+        cmd = build_tts_file_command(spoken, raw, system, engine)
+        if cmd is None:
+            return False
+        run(cmd, timeout=120, capture_output=True)
+        if not os.path.exists(raw) or os.path.getsize(raw) == 0:
+            return False
+        run(["ffmpeg", "-y", "-i", raw, "-c:a", "libopus", "-b:a", "32k", out_ogg], timeout=120, capture_output=True)
+        return os.path.exists(out_ogg) and os.path.getsize(out_ogg) > 0
+    except Exception as e:
+        log.warning("voice-note synthesis failed: %s", e)
+        return False
+    finally:
+        try:
+            os.unlink(raw)
+        except OSError:
+            pass
+
+
 class Speaker:
     """Serializes speech on one worker thread. Reads `voice` config live, so a /speak toggle takes effect at once."""
 
@@ -101,6 +150,20 @@ class Speaker:
                 self._run(cmd, timeout=120, capture_output=True)
             except Exception as e:  # missing binary, timeout
                 log.warning("speech failed: %s", e)
+
+    def say_blocking(self, text: str) -> None:
+        """Speak now and wait for it to finish — used by the voice loop so Tony doesn't talk over its own mic.
+        Ignores the speak toggle (voice mode always speaks)."""
+        spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)))
+        if not spoken:
+            return
+        cmd = build_command(spoken, self._system, self._v().get("engine", "auto"))
+        if cmd is None:
+            return
+        try:
+            self._run(cmd, timeout=120, capture_output=True)
+        except Exception as e:
+            log.warning("speech failed: %s", e)
 
     def stop(self) -> None:
         self._stop.set()

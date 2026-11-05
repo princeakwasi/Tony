@@ -346,6 +346,16 @@ The name the assistant calls itself is `assistant.name` in `config.yaml` (set to
 
 ## Voice: Tony talks back
 
+**Hands-free (wake word).** With the voice extra installed, run `jarvis voice`: say the wake word ("hey jarvis" by
+default), speak your command, and Tony transcribes it, acts, and answers out loud — then listens again. Approvals are
+spoken too ("… say yes or no"). Setup: `pip install -e '.[voice]'` then once
+`python -c "import openwakeword.utils; openwakeword.utils.download_models()"`. Configure under `voice.wake`
+(word, sensitivity, silence). Custom wake words beyond the built-ins ("hey jarvis", "alexa") need a trained model.
+
+**Telegram voice replies.** Set `telegram.voice_replies: true` (needs `ffmpeg`): when you send a voice note, Tony
+answers with a spoken voice note as well as text — so the whole exchange can be voice while you're away from the machine.
+
+
 Tony can speak its replies aloud, using your OS's built-in voice — free, offline, no downloads.
 
 ```bash

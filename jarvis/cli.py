@@ -178,6 +178,18 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["voice"]:
+        logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+        from jarvis.voice import run_service as voice_service, VoiceError
+        app = build_app(argv[1] if len(argv) > 1 else None, confirm=channels.confirm, ask=channels.ask)
+        if not app.router.chains.get("chat"):
+            console.print("[red]No chat providers available.[/red] Set GROQ_API_KEY / GEMINI_API_KEY, or use --offline.")
+            return 1
+        try:
+            return voice_service(app)
+        except VoiceError as e:
+            console.print(f"[red]{e}[/red]")
+            return 1
     if argv[:1] == ["dashboard"]:
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
         from jarvis.integrations.web import run_service as dash_service
@@ -201,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["blog-daily"]:
         from jarvis.blog_daily import main as blog_main
         return blog_main(argv[1] if len(argv) > 1 else None)
-    ap = argparse.ArgumentParser(prog="jarvis", epilog="subcommands: jarvis dashboard | jarvis telegram | jarvis audit-password | jarvis google-auth | jarvis blog-daily")
+    ap = argparse.ArgumentParser(prog="jarvis", epilog="subcommands: jarvis voice | jarvis dashboard | jarvis telegram | jarvis audit-password | jarvis google-auth | jarvis blog-daily")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("--offline", action="store_true", help="use only local Ollama models")
     ap.add_argument("--verbose", action="store_true", help="log LLM calls and errors")

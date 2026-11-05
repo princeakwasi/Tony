@@ -129,6 +129,7 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
   approve_by_text: true          # answer approvals by typing/saying yes or no (not only the buttons)
+  voice_replies: false           # reply to a voice note with a spoken voice note (needs ffmpeg + an OS voice)
 
 speech:                          # voice notes -> text
   provider: groq                 # any OpenAI-compatible provider with an audio endpoint
@@ -150,6 +151,11 @@ voice:                           # Tony speaking replies aloud (text-to-speech)
   speak: false                   # true, or run with --speak / toggle with /speak
   engine: auto                   # auto | macos | windows | linux | off
   max_chars: 600                 # don't read out more than this per reply
+  wake:                          # `jarvis voice`: say the wake word, then speak your command (needs the [voice] extra)
+    word: hey jarvis             # an openWakeWord built-in model (e.g. "hey jarvis", "alexa"); custom words need a trained model
+    sensitivity: 0.5             # 0-1; raise to trigger less, lower to trigger more
+    silence_ms: 900              # stop recording after this much silence
+    max_seconds: 15              # hard cap on one command
 
 files:
   allowed_dirs:                  # file skill is sandboxed to these

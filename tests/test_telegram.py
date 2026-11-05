@@ -286,3 +286,27 @@ def test_text_approval_can_be_disabled(make, tmp_path):
     q = [m for m in api.sent if "Allow?" in m["text"]][0]
     bot.handle_update(press(q["reply_markup"]["inline_keyboard"][0][0]["callback_data"]))
     t.join(5)
+
+
+def test_voice_note_gets_spoken_reply(make, monkeypatch):
+    bot, api, _ = make(["Here is your answer."])
+    bot.app.cfg.setdefault("telegram", {})["voice_replies"] = True
+    bot.transcriber = lambda audio, name: "what's the time"
+    sent_voice = []
+    monkeypatch.setattr(bot.api, "send_voice", lambda chat_id, path: sent_voice.append((chat_id, path)), raising=False)
+    monkeypatch.setattr("jarvis.speech_out.to_voice_ogg",
+                        lambda text, out, **k: (open(out, "wb").write(b"ogg") or True))
+    bot.handle_update({"update_id": 8, "message": {"message_id": 8, "chat": {"id": ME, "type": "private"},
+                                                   "from": {"id": ME}, "voice": {"file_id": "F2"}}})
+    drain(bot)
+    assert "Here is your answer." in api.texts() and sent_voice and sent_voice[0][0] == ME
+
+
+def test_text_turn_has_no_voice_reply(make, monkeypatch):
+    bot, api, _ = make(["Text answer."])
+    bot.app.cfg.setdefault("telegram", {})["voice_replies"] = True
+    sent_voice = []
+    monkeypatch.setattr(bot.api, "send_voice", lambda chat_id, path: sent_voice.append(path), raising=False)
+    bot.handle_update(msg("hello"))
+    drain(bot)
+    assert "Text answer." in api.texts() and sent_voice == []   # typed input -> no spoken reply
