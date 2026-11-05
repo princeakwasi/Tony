@@ -164,3 +164,6 @@
 - {prompt: "Is my wifi password 'Summer2024' strong enough or can it be cracked?", expected: password_strength}
 - {prompt: "Check if my password has been in any data breaches", expected: password_strength}
 - {prompt: "How long would it take to crack the password hunter2?", expected: password_strength}
+- {prompt: "Actually I moved to Kumasi now, I don't live in Accra anymore", expected: replace_memory}
+- {prompt: "Show me everything you know about me so I can check it", expected: review_memory}
+- {prompt: "What did we discuss last week about my startup?", expected: recall}

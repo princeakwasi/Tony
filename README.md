@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-113 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+115 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |

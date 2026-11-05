@@ -397,5 +397,6 @@ def run_service(app) -> int:
     finally:
         bot.stop()
         rt.stop()
+        app.agent.end_current_session()
         app.agent.wait_background(timeout=30)
     return 0

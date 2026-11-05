@@ -65,10 +65,22 @@ class Agent:
         )
 
     def reset(self) -> None:
+        if getattr(self, "session_id", None):
+            self._background(self.end_current_session, self.session_id, self.summary)
         self.session_id = self.memory.new_session()
         self.history: list[dict[str, Any]] = []
         self.summary = ""
         self.recent_skills: list[str] = []
+
+    def end_current_session(self, session_id: str | None = None, prior: str = "") -> None:
+        """Summarise a finished session so it's recallable later, then mark it ended. Safe to call at shutdown."""
+        sid = session_id or self.session_id
+        transcript = self.memory.session_transcript(sid)
+        if len(transcript) >= 2:
+            summary = summarise(self.router, prior or self.summary, transcript)
+            if summary:
+                self.memory.set_summary(sid, summary)
+        self.memory.end_session(sid)
 
     def inject_assistant(self, text: str) -> None:
         """Record something Jarvis said proactively so the user's next reply is understood in context."""
@@ -183,9 +195,10 @@ class Agent:
 
     def _learn(self, user_text: str, answer: str) -> None:
         mem = extract_memory(self.router, user_text, answer)
-        for fact in mem["facts"]:
-            fid, created = self.memory.upsert_fact(fact, source="auto")
-            self.on_event("learned", {"id": fid, "fact": fact, "created": created})
+        if mem["facts"]:
+            from jarvis.memory.reconcile import reconcile_facts
+            for r in reconcile_facts(self.memory, self.router, mem["facts"]):
+                self.on_event("learned", r)
         if mem["schedule"] or mem["followups"]:
             from jarvis.learning import capture_schedule
             for kind, data in capture_schedule(self.memory, mem):

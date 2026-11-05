@@ -70,6 +70,7 @@ agent:
 
 memory:
   db_path: ~/.jarvis/jarvis.db
+  review_days: 7                 # occasionally offer a 'is anything out of date?' memory check (0 = never)
 
 python:
   workdir: ~/jarvis-workspace    # run_python executes here, so scripts can read/write your files

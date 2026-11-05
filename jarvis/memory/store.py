@@ -14,18 +14,21 @@ from typing import Any
 
 from jarvis.llm.embed import Embedder, cosine, keyword_score, keywords
 
-DUPLICATE_THRESHOLD = 0.88   # cosine above which a new fact replaces an existing one
+DUPLICATE_THRESHOLD = 0.88   # cosine above which a new fact silently updates an existing one
+RELATED_THRESHOLD = 0.55     # cosine above which two facts are "about the same thing" (contradiction candidates)
 RELEVANCE_THRESHOLD = 0.30   # minimum cosine for a fact to be injected into the prompt
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, started TEXT NOT NULL, summary TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, started TEXT NOT NULL, summary TEXT DEFAULT '', ended TEXT);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, ts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS facts (
-  id INTEGER PRIMARY KEY, text TEXT NOT NULL, embedding BLOB, source TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
+  id INTEGER PRIMARY KEY, text TEXT NOT NULL, embedding BLOB, source TEXT, created TEXT NOT NULL, updated TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1, superseded_by INTEGER);
 CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, tags TEXT DEFAULT '', created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reminders (
   id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated TEXT NOT NULL);
 """
 FTS_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
@@ -61,6 +64,11 @@ class MemoryStore:
         self.embedder = embedder or Embedder(None)
         with self.lock:
             self.db.executescript(SCHEMA)
+            for table, col, decl in (("facts", "active", "INTEGER NOT NULL DEFAULT 1"),
+                                     ("facts", "superseded_by", "INTEGER"), ("sessions", "ended", "TEXT")):
+                cols = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+                if col not in cols:  # databases created before these columns existed
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
             try:
                 self.db.executescript(FTS_SCHEMA)
                 self.fts = True
@@ -88,6 +96,46 @@ class MemoryStore:
             self.db.execute("UPDATE sessions SET summary=? WHERE id=?", (summary, session_id))
             self.db.commit()
 
+    def end_session(self, session_id: str) -> None:
+        with self.lock:
+            self.db.execute("UPDATE sessions SET ended=? WHERE id=? AND ended IS NULL", (_now(), session_id))
+            self.db.commit()
+
+    def session_transcript(self, session_id: str) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute("SELECT role, content, ts FROM messages WHERE session_id=? ORDER BY id", (session_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def recent_summaries(self, limit: int = 10, exclude: str = "") -> list[dict[str, Any]]:
+        """Past sessions' summaries, newest first, so 'what did we discuss last week' works across sessions."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id, started, summary FROM sessions WHERE summary != '' AND id != ? ORDER BY started DESC LIMIT ?",
+                (exclude, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def search_summaries(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        terms = keywords(query)
+        hits = []
+        for s in self.recent_summaries(limit=200):
+            score = keyword_score(query, s["summary"])
+            if score > 0 or (terms and terms & keywords(s["summary"])):
+                hits.append((score, s))
+        hits.sort(key=lambda x: x[0], reverse=True)
+        return [s for _, s in hits[:limit]]
+
+    # ---- key/value (small durable settings: last review date, etc.) -----------
+    def kv_get(self, key: str, default: str = "") -> str:
+        with self.lock:
+            r = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else default
+
+    def kv_set(self, key: str, value: str) -> None:
+        with self.lock:
+            self.db.execute("INSERT INTO kv(key, value, updated) VALUES (?,?,?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated", (key, value, _now()))
+            self.db.commit()
+
     def search_messages(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         terms = sorted(keywords(query))
         if not terms:
@@ -111,8 +159,42 @@ class MemoryStore:
     # ---- facts ---------------------------------------------------------------
     def _all_facts(self) -> list[dict[str, Any]]:
         with self.lock:
-            rows = self.db.execute("SELECT id, text, embedding, source, updated FROM facts").fetchall()
+            rows = self.db.execute("SELECT id, text, embedding, source, updated FROM facts WHERE active=1").fetchall()
         return [{**dict(r), "embedding": _unpack(r["embedding"])} for r in rows]
+
+    def related_facts(self, text: str, threshold: float = RELATED_THRESHOLD, k: int = 8) -> list[dict[str, Any]]:
+        """Active facts about the same thing as `text` -- candidates a new fact might update or contradict.
+        Uses embeddings when available, else keyword overlap."""
+        vec = self.embedder.embed_one(text)
+        scored = []
+        for f in self._all_facts():
+            if f["text"].lower() == text.strip().lower():
+                continue
+            if vec and f["embedding"] and len(f["embedding"]) == len(vec):
+                s = cosine(vec, f["embedding"])
+            else:
+                s = keyword_score(text, f["text"])
+            if s >= threshold:
+                scored.append((s, f))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [{"id": f["id"], "text": f["text"], "score": round(s, 3)} for s, f in scored[:k]]
+
+    def supersede_facts(self, old_ids: list[int], new_text: str, source: str = "auto") -> int:
+        """Replace one or more facts with a corrected one: the old facts are kept but marked inactive (history),
+        linked to the new fact. Returns the new fact's id."""
+        new_id, _ = self.upsert_fact(new_text, source)
+        with self.lock:
+            for oid in old_ids:
+                if oid != new_id:
+                    self.db.execute("UPDATE facts SET active=0, superseded_by=?, updated=? WHERE id=?", (new_id, _now(), oid))
+            self.db.commit()
+        return new_id
+
+    def history_of(self, fact_id: int) -> list[dict[str, Any]]:
+        """Facts that were superseded by this one (what Jarvis used to believe)."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, text, updated FROM facts WHERE superseded_by=? ORDER BY updated", (fact_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def upsert_fact(self, text: str, source: str = "auto") -> tuple[int, bool]:
         """Insert a fact, or replace a near-duplicate. Returns (id, created)."""
@@ -160,9 +242,10 @@ class MemoryStore:
         scored.sort(key=lambda x: x[0], reverse=True)
         return [{"id": f["id"], "text": f["text"], "score": round(s, 3)} for s, f in scored[:k]]
 
-    def list_facts(self) -> list[dict[str, Any]]:
+    def list_facts(self, include_inactive: bool = False) -> list[dict[str, Any]]:
+        where = "" if include_inactive else " WHERE active=1"
         with self.lock:
-            return [dict(r) for r in self.db.execute("SELECT id, text, source, updated FROM facts ORDER BY id").fetchall()]
+            return [dict(r) for r in self.db.execute(f"SELECT id, text, source, updated, active FROM facts{where} ORDER BY id").fetchall()]
 
     def delete_fact(self, fact_id: int) -> bool:
         with self.lock:

@@ -29,6 +29,7 @@ class Proactive:
     def __init__(self, memory, followup_gap_minutes: int = 30, config: dict | None = None):
         self.memory = memory
         self.planning = (config or {}).get("planning", {"enabled": False})
+        self.review_days = int((config or {}).get("memory", {}).get("review_days", 7))
         self.gap = dt.timedelta(minutes=followup_gap_minutes)
         self._last_followup: dt.datetime | None = None
 
@@ -75,11 +76,28 @@ class Proactive:
             bits.append(plan_q)
         elif q:
             bits.append(q)
+        elif self._memory_review_due(now):
+            n = len(self.memory.list_facts())
+            bits.append(f"It's been a while since we checked my memory. I've got {n} things noted about you — "
+                        "want to review them so I can fix anything out of date? (say 'review memory')")
         elif deadlines:
             bits.append(f"How's {deadlines[0]['title']} coming along?")
         elif len(bits) == 1:
             bits.append("Nothing urgent on your schedule. What are you working on today?")
         return " ".join(bits)
+
+    def _memory_review_due(self, now: dt.datetime) -> bool:
+        days = self.review_days
+        if not days or len(self.memory.list_facts()) < 5:
+            return False
+        last = self.memory.kv_get("last_memory_review")
+        if not last:
+            self.memory.kv_set("last_memory_review", now.date().isoformat())  # start the clock, don't nag on day one
+            return False
+        try:
+            return (now.date() - dt.date.fromisoformat(last)).days >= days
+        except ValueError:
+            return False
 
     # ---- periodic tick -----------------------------------------------------------------
     def tick(self, now: dt.datetime | None = None) -> list[tuple[str, bool]]:
