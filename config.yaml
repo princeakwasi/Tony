@@ -26,6 +26,9 @@ roles:
     - {provider: groq, model: llama-3.3-70b-versatile}
     - {provider: gemini, model: gemini-2.0-flash}
     - {provider: ollama, model: "qwen2.5:7b-instruct"}
+  vision:                        # look_at_screen / describe_image (needs a multimodal model)
+    - {provider: gemini, model: gemini-2.0-flash}
+    - {provider: ollama, model: "qwen2.5vl:3b"}
   utility:                       # background jobs: fact extraction, summarisation
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
     - {provider: groq, model: llama-3.1-8b-instant}
@@ -34,6 +37,7 @@ roles:
 offline:
   chat: {provider: ollama, model: "qwen2.5:7b-instruct"}
   utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
+  vision: {provider: ollama, model: "qwen2.5vl:3b"}
 
 embeddings:
   provider: ollama
@@ -50,6 +54,16 @@ memory:
 
 python:
   workdir: ~/jarvis-workspace    # run_python executes here, so scripts can read/write your files
+
+email:                           # IMAP/SMTP with an app password; password from env, never here
+  address: ""                    # e.g. you@gmail.com
+  password_env: JARVIS_EMAIL_PASSWORD
+  imap_host: imap.gmail.com
+  smtp_host: smtp.gmail.com
+  smtp_port: 465
+
+calendar:
+  ics_sources: []                # local .ics paths; put secret iCal URLs in JARVIS_ICS_URLS instead
 
 files:
   allowed_dirs:                  # file skill is sandboxed to these

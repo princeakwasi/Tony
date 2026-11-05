@@ -11,6 +11,7 @@ class SkillContext:
     """Shared services handed to every skill at construction time."""
     config: dict[str, Any] = field(default_factory=dict)
     memory: Any = None  # jarvis.memory.MemoryStore
+    router: Any = None  # jarvis.llm.Router, for skills that need a model (e.g. vision)
 
 
 class Skill:

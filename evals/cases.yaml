@@ -57,3 +57,25 @@
 - {prompt: "Remind me at 17:30 to call mum", expected: set_reminder}
 - {prompt: "What reminders do I have?", expected: list_reminders}
 - {prompt: "Cancel reminder 3", expected: cancel_reminder}
+- {prompt: "What's on my screen right now?", expected: look_at_screen}
+- {prompt: "Look at this error on my screen and tell me how to fix it", expected: look_at_screen}
+- {prompt: "What's in the photo ~/Desktop/receipt.jpg? Read the total", expected: describe_image}
+- {prompt: "Do I have any new emails?", expected: check_email}
+- {prompt: "Check my inbox for messages from Kofi", expected: check_email}
+- {prompt: "Open email 1043 and read it to me", expected: read_email}
+- {prompt: "Send an email to ama@example.com saying I'll be late", expected: send_email}
+- {prompt: "What's on my calendar tomorrow?", expected: calendar_events}
+- {prompt: "Am I free on Friday afternoon? Check my schedule", expected: calendar_events}
+- {prompt: "Summarise this video https://www.youtube.com/watch?v=dQw4w9WgXcQ", expected: youtube_transcript}
+- {prompt: "Summarise the text I just copied", expected: read_clipboard}
+- {prompt: "Copy this address to my clipboard: 12 Ring Road, Accra", expected: copy_to_clipboard}
+- {prompt: "Generate a strong password for my bank account", expected: generate_password}
+- {prompt: "Pause the music", expected: media_control}
+- {prompt: "Turn the volume down", expected: media_control}
+- {prompt: "Skip to the next song", expected: media_control}
+- {prompt: "Why is my laptop so slow right now?", expected: top_processes}
+- {prompt: "Which programs are using the most memory?", expected: top_processes}
+- {prompt: "Chrome is frozen, force quit it", expected: kill_process}
+- {prompt: "Convert 5 miles to kilometers", expected: unit_convert}
+- {prompt: "What is 350 Fahrenheit in Celsius?", expected: unit_convert}
+- {prompt: "Download https://example.com/data/report.pdf", expected: download_file}

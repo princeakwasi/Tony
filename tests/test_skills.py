@@ -12,7 +12,9 @@ def test_discovery_finds_all_starter_skills(memory, embedder):
             "run_shell", "system_status", "open_url", "add_note", "search_notes", "delete_note",
             "remember", "recall", "weather", "currency_convert", "wikipedia", "news", "world_clock",
             "date_calc", "read_document", "run_python", "open_app", "set_reminder", "list_reminders",
-            "cancel_reminder"} <= set(reg.skills)
+            "cancel_reminder", "look_at_screen", "describe_image", "check_email", "read_email", "send_email",
+            "calendar_events", "youtube_transcript", "read_clipboard", "copy_to_clipboard", "generate_password",
+            "media_control", "top_processes", "kill_process", "unit_convert", "download_file"} <= set(reg.skills)
 
 
 def test_selection_ranks_relevant_skill_first(memory, embedder):

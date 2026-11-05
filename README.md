@@ -25,6 +25,16 @@ jarvis --offline        # local models only
 jarvis "what's 17% of 2340"   # one-shot
 ```
 
+### Optional integrations
+
+| Feature | Setup |
+|---|---|
+| Vision | Uses `GEMINI_API_KEY`, or offline: `ollama pull qwen2.5vl:3b`. Screenshots go to whichever model is first in `roles.vision`; Jarvis names it when asking permission. |
+| Email (Gmail) | Enable 2-Step Verification, create an [App Password](https://myaccount.google.com/apppasswords), `export JARVIS_EMAIL_PASSWORD=...`, set `email.address` in `config.yaml`. Other providers: change the IMAP/SMTP hosts. Reading never marks mail as read. |
+| Calendar | Google Calendar → Settings → your calendar → *Secret address in iCal format*. `export JARVIS_ICS_URLS=<url>` (comma-separate several). Read-only. |
+| Media keys (Linux) | `sudo apt install playerctl` |
+| Clipboard (Linux) | `sudo apt install xclip` (X11) or `wl-clipboard` (Wayland) |
+
 Providers whose key is missing are skipped automatically. If the cloud is down or rate-limited, Jarvis falls back
 down the chain in `config.yaml` to local Ollama.
 
@@ -55,11 +65,14 @@ user text
 
 | Area | Skills |
 |---|---|
-| Web & knowledge | `web_search` (always offered), `fetch_page`, `news`, `wikipedia` |
-| Everyday | `weather`, `currency_convert`, `world_clock`, `date_calc`, `calculator` |
-| Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` (fire in the terminal + desktop notification, even if missed while closed) |
+| Web & knowledge | `web_search` (always offered), `fetch_page`, `news`, `wikipedia`, `youtube_transcript`, `download_file` |
+| Vision | `look_at_screen`*, `describe_image` |
+| Email & calendar | `check_email`, `read_email`, `send_email`*, `calendar_events` |
+| Everyday | `weather`, `currency_convert`, `unit_convert`, `world_clock`, `date_calc`, `calculator` |
+| Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` (terminal + desktop notification, even if missed while closed) |
 | Files & docs | `read_file`, `list_dir`, `search_files`, `write_file`*, `read_document` (PDF, DOCX, CSV) |
-| Computer | `open_app`, `open_url`, `system_status`, `run_shell`*, `run_python`* |
+| Computer | `open_app`, `open_url`, `system_status`, `top_processes`, `kill_process`*, `media_control`, `run_shell`*, `run_python`* |
+| Clipboard | `read_clipboard`, `copy_to_clipboard`, `generate_password` (copied to clipboard, never shown to the model) |
 | Memory & notes | `remember`, `recall`, `add_note`, `search_notes`, `delete_note`* |
 
 \* asks for confirmation before running (the code/command is shown). File skills are sandboxed to `files.allowed_dirs`.

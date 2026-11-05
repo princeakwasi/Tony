@@ -27,6 +27,6 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     router = build_router(cfg, offline=offline)
     embedder = Embedder(build_embedder(cfg))
     memory = MemoryStore(db_path or cfg["memory"]["db_path"], embedder)
-    registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory), embedder)
+    registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory, router=router), embedder)
     agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn)
     return App(cfg, router, embedder, memory, registry, agent)
