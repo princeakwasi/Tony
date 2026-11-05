@@ -2,6 +2,9 @@
 # API keys are read from environment variables, never stored here.
 # Model names on free tiers change often -- check each provider's model list if a call 404s.
 
+assistant:
+  name: Tony                     # what the assistant calls itself (the `jarvis` command and ~/.jarvis paths don't change)
+
 providers:
   ollama:
     base_url: http://localhost:11434/v1

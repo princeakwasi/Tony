@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 
 
 def run_daily(ctx, notify=desktop_notify) -> list[str]:
+    from jarvis.config import assistant_name
+    name = assistant_name(ctx.config)
     cfg = ctx.config.get("blog", {})
     n = int(cfg.get("drafts_per_day", 1))
     region = cfg.get("region", "both")
@@ -23,7 +25,7 @@ def run_daily(ctx, notify=desktop_notify) -> list[str]:
         topics = BlogFindTopics(ctx).topics(region, count=n + 3)  # spares in case a topic has no readable sources
     except SkillError as e:
         results.append(f"Couldn't find topics: {e}")
-        notify("Jarvis blog", results[-1])
+        notify(f"{name} blog", results[-1])
         return results
     drafter = BlogDraftPost(ctx)
     for t in topics:
@@ -37,9 +39,9 @@ def run_daily(ctx, notify=desktop_notify) -> list[str]:
     ready = [r for r in results if r.startswith("Draft #")]
     if ready:
         ids = ", ".join(re.findall(r"#(\d+)", " ".join(ready)))
-        notify("Jarvis: blog draft ready", f"{ready[0][:150]} - open Jarvis and say 'review draft {ids.split(',')[0]}'")
+        notify(f"{name}: blog draft ready", f"{ready[0][:150]} - open {name} and say 'review draft {ids.split(',')[0]}'")
     else:
-        notify("Jarvis blog", "No draft today: couldn't read sources for the trending topics.")
+        notify(f"{name} blog", "No draft today: couldn't read sources for the trending topics.")
     return results
 
 

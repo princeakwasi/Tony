@@ -58,11 +58,14 @@ class Agent:
     @classmethod
     def from_config(cls, cfg: dict[str, Any], router, registry, memory, confirm, **kw) -> "Agent":
         a = cfg.get("agent", {})
-        return cls(
+        from jarvis.config import assistant_name
+        agent = cls(
             router, registry, memory, confirm,
             max_steps=a.get("max_steps", 6), top_k_skills=a.get("top_k_skills", 5),
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
+        agent.name = assistant_name(cfg)
+        return agent
 
     def reset(self) -> None:
         if getattr(self, "session_id", None):
@@ -107,7 +110,8 @@ class Agent:
                 extra = self.context_provider() or ""
             except Exception:
                 log.exception("context provider failed")
-        system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block(facts, self.summary), schedule_block=extra)
+        system = SYSTEM_PROMPT.format(name=getattr(self, "name", "Jarvis"), now=now_string(),
+                                      memory_block=memory_block(facts, self.summary), schedule_block=extra)
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *self.history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
         used: list[str] = []

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-SYSTEM_PROMPT = """You are Jarvis, a sharp, capable personal assistant running on the user's laptop.
+SYSTEM_PROMPT = """You are {name}, a sharp, capable personal assistant running on the user's laptop.
 
 Current time: {now}
 

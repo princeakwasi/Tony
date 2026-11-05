@@ -39,7 +39,7 @@ def main() -> int:
     cases = yaml.safe_load(open(a.cases, encoding="utf-8"))
     db = Path(tempfile.mkdtemp()) / "eval.db"
     app = build_app(a.config, offline=a.offline, db_path=db, learn=False)
-    system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block([], ""), schedule_block="")
+    system = SYSTEM_PROMPT.format(name="Jarvis", now=now_string(), memory_block=memory_block([], ""), schedule_block="")
     k = app.cfg.get("agent", {}).get("top_k_skills", 5)
     selected = {c["prompt"]: app.registry.select(c["prompt"], k) for c in cases}
     recall_hits = sum(c["expected"] == "none" or c["expected"] in {s.name for s in selected[c["prompt"]]} for c in cases)

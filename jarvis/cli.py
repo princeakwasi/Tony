@@ -31,11 +31,12 @@ HELP = """[bold]Commands[/bold]
 
 
 class UI:
-    def __init__(self):
+    def __init__(self, name: str = "Jarvis"):
         self.debug = False
+        self.name = name
 
     def ask(self, question: str, options: list[str]) -> str:
-        console.print(f"\n[bold cyan]Jarvis asks:[/bold cyan] {question}")
+        console.print(f"\n[bold cyan]{self.name} asks:[/bold cyan] {question}")
         for i, o in enumerate(options, 1):
             console.print(f"  [cyan]{i}[/cyan]. {o}")
         try:
@@ -48,7 +49,7 @@ class UI:
 
     def confirm(self, desc: str) -> bool:
         console.print()
-        return Confirm.ask(f"[yellow]⚠ Jarvis wants to[/yellow] [bold]{desc}[/bold]. Allow?", default=False)
+        return Confirm.ask(f"[yellow]⚠ {self.name} wants to[/yellow] [bold]{desc}[/bold]. Allow?", default=False)
 
     def event(self, kind: str, d: dict) -> None:
         if kind == "tool_start":
@@ -76,11 +77,13 @@ class UI:
 class TerminalOutput:
     def __init__(self, app):
         self.app = app
+        from jarvis.config import assistant_name
+        self.name = assistant_name(app.cfg)
 
     def notify(self, text: str, alert: bool) -> None:
-        console.print(f"\n[bold cyan]Jarvis:[/bold cyan] {text}")
+        console.print(f"\n[bold cyan]{self.name}:[/bold cyan] {text}")
         if alert:
-            desktop_notify("Jarvis", text)
+            desktop_notify(self.name, text)
 
     def blog_draft(self, draft_id: int) -> None:
         from jarvis.memory.personal import personal
@@ -88,7 +91,7 @@ class TerminalOutput:
         if p:
             console.print(f"\n[bold magenta]📰 Blog draft #{draft_id}:[/bold magenta] {p['title']} "
                           f"({p.get('originality')}% original). Say 'publish draft {draft_id}' after reviewing it.")
-            desktop_notify("Jarvis: blog draft ready", p["title"])
+            desktop_notify(f"{self.name}: blog draft ready", p["title"])
 
 
 def command(line: str, app, ui: UI) -> bool:
@@ -189,7 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO if a.verbose else logging.ERROR, format="%(levelname)s %(name)s: %(message)s")
-    ui = UI()
+    from jarvis.config import assistant_name, load_config
+    name = assistant_name(load_config(a.config))
+    ui = UI(name)
     channels.use(ui)  # confirmations/questions from terminal turns come back to the terminal
     app = build_app(a.config, offline=a.offline, confirm=channels.confirm, on_event=ui.event, ask=channels.ask)
     if not app.router.chains.get("chat"):
@@ -197,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     def ask(text: str) -> None:
-        console.print("[bold cyan]Jarvis:[/bold cyan] ", end="")
+        console.print(f"[bold cyan]{name}:[/bold cyan] ", end="")
         try:
             with app.lock:
                 app.agent.run(text, stream=lambda s: console.print(s, end="", markup=False, highlight=False))
@@ -225,9 +230,9 @@ def main(argv: list[str] | None = None) -> int:
             console.print(f"[yellow]Telegram not started: {e}[/yellow]")
     runtime = Runtime(app, outputs)
     runtime.start()
-    console.print(f"[bold cyan]Jarvis[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
+    console.print(f"[bold cyan]{name}[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
     greeting = app.agent.proactive.greeting()
-    console.print(f"\n[bold cyan]Jarvis:[/bold cyan] {greeting}")
+    console.print(f"\n[bold cyan]{name}:[/bold cyan] {greeting}")
     app.agent.inject_assistant(greeting)
     while True:
         try:

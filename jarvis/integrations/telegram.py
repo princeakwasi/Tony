@@ -1,8 +1,8 @@
-"""Jarvis on Telegram: chat by text or voice note, approve risky actions and blog drafts with buttons, and receive
+"""The assistant on Telegram: chat by text or voice note, approve risky actions and blog drafts with buttons, and receive
 proactive messages (morning plan question, deadline warnings, follow-ups, reminders) on your phone.
 
 Setup: create a bot with @BotFather, `export TELEGRAM_BOT_TOKEN=...`, run `jarvis telegram` (or `jarvis --telegram`
-alongside the terminal). On first start Jarvis prints a pairing code; send `/pair <code>` to your bot from your
+alongside the terminal). On first start the service prints a pairing code; send `/pair <code>` to your bot from your
 phone. Only paired accounts (or `telegram.allowed_user_ids`) can talk to it.
 
 Uses long polling, so it works behind home routers with no public address."""
@@ -74,7 +74,7 @@ class TelegramChannel:
 
     def confirm(self, desc: str) -> bool:
         token = self.bot.new_pending(self.chat_id, "confirm")
-        self.bot.send(self.chat_id, f"⚠️ Jarvis wants to {desc}\nAllow?",
+        self.bot.send(self.chat_id, f"⚠️ {self.bot.name} wants to {desc}\nAllow?",
                       buttons=[[("✅ Yes", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
         return bool(self.bot.wait(token, default=False))
 
@@ -91,6 +91,8 @@ class TelegramBot:
         self.app = app
         self.api = api
         self.state_path = Path(state_path).expanduser()
+        from jarvis.config import assistant_name
+        self.name = assistant_name(app.cfg)
         self.allowed = {int(x) for x in app.cfg.get("telegram", {}).get("allowed_user_ids", []) or []}
         self.paired: set[int] = set(self._load().get("paired", []))
         self.pair_code = f"{secrets.randbelow(10**6):06d}"
@@ -192,7 +194,7 @@ class TelegramBot:
                 if secrets.compare_digest(code, self.pair_code):
                     self.paired.add(user_id)
                     self._save()
-                    self.send(chat_id, "✅ Paired. I'm Jarvis, your assistant. Message me any time, or send a voice note.")
+                    self.send(chat_id, f"✅ Paired. I'm {self.name}, your assistant. Message me any time, or send a voice note.")
                     log.warning("telegram: paired user %s", user_id)
                 else:
                     self.send(chat_id, "Wrong pairing code.")
@@ -208,7 +210,7 @@ class TelegramBot:
             self.send(chat_id, "I can read text and voice notes.")
             return
         waiting = self._pending_ask_for(chat_id)
-        if waiting:  # this text answers a question Jarvis asked mid-task
+        if waiting:  # this text answers a question the assistant asked mid-task
             waiting.result = text
             waiting.event.set()
             return
@@ -383,7 +385,7 @@ def run_service(app) -> int:
     from jarvis.runtime import Runtime
 
     bot = from_env(app)
-    print(f"Jarvis on Telegram is running. Pairing code: {bot.pair_code}  (send '/pair {bot.pair_code}' to your bot)")
+    print(f"{bot.name} on Telegram is running. Pairing code: {bot.pair_code}  (send '/pair {bot.pair_code}' to your bot)")
     if bot.chats():
         print(f"Already paired with {len(bot.chats())} account(s).")
     rt = Runtime(app, [bot])

@@ -1,4 +1,4 @@
-# Jarvis
+# Tony
 
 A local-first personal assistant: an agent loop with pluggable skills, long-term memory, and a swappable LLM backend.
 Runs on free cloud tiers (Groq, Gemini, OpenRouter) or fully offline via Ollama.
@@ -266,6 +266,10 @@ read and understood — treat it exactly as you would a script someone sent you.
   search those summaries, not just raw messages.
 - **Periodic check-up.** Every `memory.review_days` (default 7) Jarvis offers, in its greeting, to show everything it
   knows so you can correct anything out of date (`review_memory`). Set `review_days: 0` to switch this off.
+
+## Renaming the assistant
+
+The name the assistant calls itself is `assistant.name` in `config.yaml` (set to `Tony`). It flows into the system prompt, greetings, prompts and Telegram messages. The `jarvis` command, the `~/.jarvis/` data directory and the `JARVIS_*` environment variables keep their names so your existing setup and database keep working.
 
 ## Commands
 

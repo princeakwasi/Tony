@@ -16,3 +16,7 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
 
 def expand(path: str) -> Path:
     return Path(path).expanduser().resolve()
+
+
+def assistant_name(cfg: dict) -> str:
+    return (cfg.get("assistant", {}) or {}).get("name") or "Jarvis"
