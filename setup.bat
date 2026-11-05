@@ -42,22 +42,33 @@ if not exist "%READY%" (
 REM 3. load saved settings (API keys etc.)
 set "ENVFILE=%USERPROFILE%\.jarvis\env"
 if not exist "%USERPROFILE%\.jarvis\" mkdir "%USERPROFILE%\.jarvis"
-if exist "%ENVFILE%" (
-  for /f "usebackq tokens=1* delims==" %%A in ("%ENVFILE%") do set "%%A=%%B"
+
+REM 3a. if the official env file is missing, adopt one you may have dropped next to
+REM     setup.bat or on the Desktop (named env, env.txt or .env). Saves you hunting for the path.
+if not exist "%ENVFILE%" (
+  for %%F in ("%~dp0env" "%~dp0env.txt" "%~dp0.env" "%USERPROFILE%\Desktop\env" "%USERPROFILE%\Desktop\env.txt") do (
+    if exist "%%~F" if not exist "%ENVFILE%" (
+      copy /y "%%~F" "%ENVFILE%" >nul
+      echo Imported your keys from "%%~F"
+    )
+  )
 )
 
-REM 4. first run with no model configured: offer to save a free Groq key
-if not defined GROQ_API_KEY if not defined GEMINI_API_KEY (
-  where ollama >nul 2>&1 || (
-    echo Tony needs an AI model. The quickest is a free Groq key ^(https://console.groq.com/keys^).
-    set /p "KEY=Paste a Groq API key (or press Enter to skip): "
-    if not "!KEY!"=="" (
-      echo GROQ_API_KEY=!KEY!>>"%ENVFILE%"
-      set "GROQ_API_KEY=!KEY!"
-      echo Saved to %ENVFILE%
-    )
-    echo.
+if exist "%ENVFILE%" (
+  for /f "usebackq eol=# tokens=1* delims==" %%A in ("%ENVFILE%") do set "%%A=%%B"
+)
+
+REM 4. still no cloud model configured: offer to save a free key right here
+if not defined GROQ_API_KEY if not defined GEMINI_API_KEY if not defined OPENROUTER_API_KEY (
+  echo Tony has no AI model key yet.
+  echo The quickest is a free Groq key: https://console.groq.com/keys
+  set /p "KEY=Paste a Groq API key here and press Enter (or just Enter to skip): "
+  if not "!KEY!"=="" (
+    >>"%ENVFILE%" echo GROQ_API_KEY=!KEY!
+    set "GROQ_API_KEY=!KEY!"
+    echo Saved. Tony will use this from now on.
   )
+  echo.
 )
 
 REM 5. start Tony in the browser dashboard (this window must stay open; it runs Tony).
