@@ -171,3 +171,6 @@
 - {prompt: "Add a skill to yourself that tells dad jokes", expected: create_skill}
 - {prompt: "What skills have you written for yourself?", expected: list_custom_skills}
 - {prompt: "Remove the roman numeral skill you made", expected: remove_custom_skill}
+- {prompt: "Switch to offline mode, I don't have internet", expected: set_model_mode}
+- {prompt: "Go back online, use the cloud models", expected: set_model_mode}
+- {prompt: "Are you using local or cloud models right now?", expected: set_model_mode}

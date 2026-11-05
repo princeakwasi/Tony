@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-118 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+119 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |
@@ -191,6 +191,10 @@ Then on your phone:
 
 The laptop must be on and running Jarvis for the bot to answer. For always-on, run `jarvis telegram` on any machine
 that stays on (an old laptop, a Raspberry Pi with 8GB, or a small cloud server) with cloud models configured.
+
+Say **"switch to offline"** and Jarvis uses only local Ollama models (private, no internet); **"go back online"**
+returns to the cloud models. `set_model_mode` does this at runtime without restarting; `jarvis --offline` still sets
+the starting mode. Ask "are you using local or cloud models?" for the current state.
 
 ## Rate limits and provider fallback
 

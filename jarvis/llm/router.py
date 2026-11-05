@@ -91,6 +91,20 @@ class Router:
         self.today = today or (lambda: dt.date.today().isoformat())
         self.last_used: dict[str, str] = {}
         self.state: dict[str, BackendState] = {}
+        self._modes: dict[str, dict[str, list[ChatBackend]]] = {}
+        self.mode: str = "online"
+
+    def set_mode(self, mode: str) -> None:
+        """Switch between 'online' (cloud models) and 'offline' (local Ollama) at runtime. The swap is visible to
+        everything holding this router (agent, skills, proactive) because chains is replaced in place."""
+        if mode not in self._modes:
+            raise ValueError(f"unknown mode '{mode}' (have: {', '.join(self._modes) or 'none'})")
+        self.chains = dict(self._modes[mode])
+        self.mode = mode
+
+    def available_modes(self) -> dict[str, bool]:
+        """Which modes actually have a usable chat chain right now."""
+        return {m: bool(chains.get("chat")) for m, chains in self._modes.items()}
 
     # ---- bookkeeping -------------------------------------------------------------
     def _st(self, b: ChatBackend) -> BackendState:
@@ -216,14 +230,9 @@ class Router:
         return False
 
 
-def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
+def _online_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     providers = cfg["providers"]
-    opts = {"limits": cfg.get("limits", {}), "max_wait": float(cfg.get("routing", {}).get("max_wait_seconds", 20))}
     chains: dict[str, list[ChatBackend]] = {}
-    if offline:
-        for role, spec in cfg["offline"].items():
-            chains[role] = [LLMClient.from_config(spec["provider"], spec["model"], providers)]
-        return Router(chains, **opts)
     for role, specs in cfg["roles"].items():
         chain = []
         for spec in specs:
@@ -233,7 +242,26 @@ def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
                 continue
             chain.append(client)
         chains[role] = chain
-    return Router(chains, **opts)
+    return chains
+
+
+def _offline_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
+    providers = cfg["providers"]
+    chains = {}
+    for role, spec in cfg.get("offline", {}).items():
+        client = LLMClient.from_config(spec["provider"], spec["model"], providers)
+        chains[role] = [client] if client else []
+    return chains
+
+
+def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
+    opts = {"limits": cfg.get("limits", {}), "max_wait": float(cfg.get("routing", {}).get("max_wait_seconds", 20))}
+    modes = {"online": _online_chains(cfg), "offline": _offline_chains(cfg)}
+    start = "offline" if offline else "online"
+    r = Router(dict(modes[start]), **opts)
+    r._modes = modes
+    r.mode = start
+    return r
 
 
 def build_embedder(cfg: dict[str, Any]) -> LLMClient | None:
