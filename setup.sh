@@ -17,8 +17,10 @@ for c in python3 python; do
   fi
 done
 if [ -z "$PY" ]; then
-  echo "Python 3.10+ is not installed."
-  echo "Install it from https://www.python.org/downloads/ (or your package manager), then double-click this again."
+  echo "Python 3.10 or newer wasn't found (macOS's built-in Python is often too old)."
+  echo "  macOS: install from https://www.python.org/downloads/  (or run: brew install python)"
+  echo "  Linux: install python3 (3.10+) with your package manager"
+  echo "Then double-click this again."
   read -r -p "Press Enter to close."
   exit 1
 fi
@@ -56,5 +58,7 @@ if [ -z "$GROQ_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && ! command -v ollama >/d
   echo
 fi
 
-# 5. go
-exec "$VENV_PY" -m jarvis
+# 5. start Tony (change '-m jarvis' to '-m jarvis --telegram' to also answer on your phone)
+"$VENV_PY" -m jarvis
+echo
+echo "Tony has stopped. Close this window, or double-click setup.command to start again."

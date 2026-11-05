@@ -11,7 +11,10 @@ save a free API key); every double-click after that just starts Tony.
 
 - **Windows:** double-click **`setup.bat`**.
 - **macOS:** double-click **`setup.command`**. The first time, macOS may say "unidentified developer" — right-click it,
-  choose **Open**, then **Open** again. (If it won't run, open Terminal in this folder and run `chmod +x setup.command` once.)
+  choose **Open**, then **Open** again. If you unzipped a download (rather than `git clone`), the executable bit can be
+  lost — open Terminal in this folder and run `chmod +x setup.command` once. Note: macOS's built-in Python is usually
+  3.9, which is too old; if the launcher asks, install Python 3.10+ from python.org or `brew install python`, then
+  double-click again.
 - **Linux:** make it runnable once (`chmod +x setup.sh`), then double-click **`setup.sh`** and choose *Run in Terminal*
   (or run `./setup.sh`).
 
