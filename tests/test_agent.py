@@ -1,0 +1,121 @@
+import json
+
+import pytest
+
+from conftest import ScriptedLLM, call
+from jarvis.agent import Agent
+from jarvis.agent.parsing import StreamGate, parse_arguments, parse_text_tool_calls
+from jarvis.llm.router import AllProvidersFailed, Router
+from jarvis.skills import SkillContext, SkillRegistry
+
+
+def make_agent(memory, embedder, chat, utility=None, confirm=lambda d: True, **kw):
+    router = Router({"chat": [chat], "utility": [utility or ScriptedLLM(['{"facts": []}'] * 10)]})
+    reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
+    return Agent(router, reg, memory, confirm, top_k_skills=20, **kw)
+
+
+def tool_msgs(llm, i=-1):
+    return [m for m in llm.calls[i]["messages"] if m["role"] == "tool"]
+
+
+def test_tool_then_answer(memory, embedder):
+    llm = ScriptedLLM([call("calculator", '{"expression": "6*7"}'), "It's 42."])
+    agent = make_agent(memory, embedder, llm)
+    out = []
+    assert agent.run("what is 6 times 7", stream=out.append) == "It's 42."
+    assert "6*7 = 42" in tool_msgs(llm)[0]["content"]
+    assert "".join(out) == "It's 42."
+
+
+def test_invalid_args_are_reported_back_for_repair(memory, embedder):
+    llm = ScriptedLLM([call("calculator", '{"expr": "1+1"}'), call("calculator", '{"expression": "1+1"}', id="c2"), "2"])
+    make_agent(memory, embedder, llm).run("1+1?")
+    assert "invalid arguments" in tool_msgs(llm, 1)[0]["content"]
+    assert "= 2" in tool_msgs(llm, 2)[1]["content"]
+
+
+def test_text_encoded_tool_call_is_recovered_and_not_streamed(memory, embedder):
+    llm = ScriptedLLM(['{"name": "calculator", "arguments": {"expression": "2+2"}}', "Four."])
+    out = []
+    assert make_agent(memory, embedder, llm).run("2+2", stream=out.append) == "Four."
+    assert "".join(out) == "Four."
+    assert "2+2 = 4" in tool_msgs(llm)[0]["content"]
+
+
+def test_risky_tool_denied(memory, embedder):
+    llm = ScriptedLLM([call("run_shell", '{"command": "rm -rf ~"}'), "Okay, I won't."])
+    asked = []
+    agent = make_agent(memory, embedder, llm, confirm=lambda d: asked.append(d) or False)
+    agent.run("delete everything")
+    assert asked == ["run: rm -rf ~"]
+    assert "declined" in tool_msgs(llm)[0]["content"]
+
+
+def test_duplicate_call_blocked(memory, embedder):
+    c = '{"expression": "1+1"}'
+    llm = ScriptedLLM([call("calculator", c), call("calculator", c, id="c2"), "2"])
+    make_agent(memory, embedder, llm).run("1+1")
+    assert "already made this exact call" in tool_msgs(llm, 2)[1]["content"]
+
+
+def test_step_limit_forces_final_answer(memory, embedder):
+    llm = ScriptedLLM([call("calculator", json.dumps({"expression": f"{i}+1"}), id=f"c{i}") for i in range(2)] + ["done"])
+    assert make_agent(memory, embedder, llm, max_steps=2).run("loop") == "done"
+    assert llm.calls[-1]["tools"] is None
+
+
+def test_learns_facts_and_uses_them_next_session(memory, embedder):
+    utility = ScriptedLLM(['{"facts": ["User prefers Python for scripting."]}', '{"facts": []}'])
+    llm = ScriptedLLM(["Noted.", "Use Python."])
+    agent = make_agent(memory, embedder, llm, utility=utility)
+    agent.run("I always prefer Python for scripting")
+    agent.wait_background(5)
+    agent.reset()
+    agent.run("which language for my scripting task?")
+    assert "User prefers Python for scripting." in llm.calls[-1]["messages"][0]["content"]
+
+
+def test_history_compaction_summarises(memory, embedder):
+    utility = ScriptedLLM(["S1: talked about farms", "S2: farms and goats"])
+    llm = ScriptedLLM(["x" * 300] * 3)
+    agent = make_agent(memory, embedder, llm, utility=utility, history_char_budget=500, learn=False)
+    for i in range(3):
+        agent.run(f"message {i}")
+    # compaction ran after turns 2 and 3; the second summary builds on the first
+    assert agent.summary == "S2: farms and goats"
+    assert "S1: talked about farms" in utility.calls[1]["messages"][0]["content"]
+    assert "S1: talked about farms" in llm.calls[-1]["messages"][0]["content"]  # summary injected into prompt
+    assert len(agent.history) == 2
+
+
+def test_router_falls_back():
+    bad = ScriptedLLM([ConnectionError("down")], label="groq/big")
+    good = ScriptedLLM(["hi"], label="ollama/small")
+    r = Router({"chat": [bad, good]})
+    assert r.chat("chat", []).content == "hi" and r.last_used["chat"] == "ollama/small"
+    with pytest.raises(AllProvidersFailed):
+        Router({"chat": [ScriptedLLM([ConnectionError("x")])]}).chat("chat", [])
+
+
+def test_parse_helpers():
+    known = {"web_search"}
+    assert parse_text_tool_calls('<tool_call>{"name":"web_search","arguments":{"query":"q"}}</tool_call>', known)[0].name == "web_search"
+    assert parse_text_tool_calls('```json\n{"function":{"name":"web_search","arguments":"{\\"query\\":\\"q\\"}"}}\n```', known)
+    assert parse_text_tool_calls('{"name":"rm_rf","arguments":{}}', known) == []
+    assert parse_text_tool_calls("plain answer", known) == []
+    assert parse_arguments("") == ({}, None)
+    assert parse_arguments('{"a":1}}')[0] == {"a": 1}
+    assert parse_arguments("nope")[1]
+
+
+def test_stream_gate():
+    out = []
+    g = StreamGate(out.append)
+    for ch in ["Hel", "lo"]:
+        g(ch)
+    assert "".join(out) == "Hello" and g.emitted
+    out2 = []
+    g2 = StreamGate(out2.append)
+    g2('{"name": "x"}')
+    assert out2 == [] and not g2.emitted

@@ -1,0 +1,173 @@
+"""The agent loop: retrieve memory -> select skills -> (model -> tools)* -> answer -> learn."""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from typing import Any, Callable
+
+from jarvis.llm.client import AssistantMessage
+from jarvis.memory.extractor import extract_facts, summarise
+from jarvis.memory.store import MemoryStore
+from jarvis.skills.base import SkillError
+from jarvis.skills.registry import SkillRegistry
+from jarvis.skills.system import now_string
+
+from .parsing import StreamGate, parse_arguments, parse_text_tool_calls
+from .prompts import SYSTEM_PROMPT, memory_block
+
+log = logging.getLogger(__name__)
+
+MAX_TOOL_RESULT = 8000
+Confirm = Callable[[str], bool]
+EventSink = Callable[[str, dict[str, Any]], None]
+
+
+class Agent:
+    def __init__(
+        self,
+        router,
+        registry: SkillRegistry,
+        memory: MemoryStore,
+        confirm: Confirm,
+        *,
+        max_steps: int = 6,
+        top_k_skills: int = 5,
+        history_char_budget: int = 12000,
+        facts_per_turn: int = 5,
+        learn: bool = True,
+        on_event: EventSink | None = None,
+    ):
+        self.router = router
+        self.registry = registry
+        self.memory = memory
+        self.confirm = confirm
+        self.max_steps = max_steps
+        self.top_k = top_k_skills
+        self.budget = history_char_budget
+        self.facts_per_turn = facts_per_turn
+        self.learn = learn
+        self.on_event = on_event or (lambda kind, data: None)
+        self._bg: list[threading.Thread] = []
+        self.reset()
+
+    @classmethod
+    def from_config(cls, cfg: dict[str, Any], router, registry, memory, confirm, **kw) -> "Agent":
+        a = cfg.get("agent", {})
+        return cls(
+            router, registry, memory, confirm,
+            max_steps=a.get("max_steps", 6), top_k_skills=a.get("top_k_skills", 5),
+            history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
+        )
+
+    def reset(self) -> None:
+        self.session_id = self.memory.new_session()
+        self.history: list[dict[str, Any]] = []
+        self.summary = ""
+
+    # ------------------------------------------------------------------------
+    def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
+        self.memory.add_message(self.session_id, "user", user_text)
+        facts = self.memory.relevant_facts(user_text, k=self.facts_per_turn)
+        skills = self.registry.select(user_text, self.top_k)
+        tools = [s.schema() for s in skills]
+        known = {s.name for s in skills}
+        self.on_event("context", {"facts": facts, "skills": sorted(known)})
+
+        system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block(facts, self.summary))
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *self.history, {"role": "user", "content": user_text}]
+        seen_calls: dict[str, str] = {}
+        answer: str | None = None
+
+        for step in range(self.max_steps):
+            gate = StreamGate(stream) if stream else None
+            msg = self.router.chat("chat", messages, tools=tools, stream_cb=gate)
+            self.on_event("llm", {"provider": msg.provider, "model": msg.model, "step": step})
+
+            calls = msg.tool_calls or parse_text_tool_calls(msg.content, known)
+            if not calls:
+                answer = msg.content.strip()
+                if gate and not gate.emitted and answer:
+                    stream(answer)
+                break
+            if not msg.tool_calls:  # recovered from text: normalise into a structured call
+                msg = AssistantMessage(content="", tool_calls=calls, provider=msg.provider, model=msg.model)
+            messages.append(msg.to_dict())
+            for call in calls:
+                result = self._execute(call.name, call.arguments, seen_calls)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+
+        if answer is None:  # out of steps: force a final answer without tools
+            messages.append({"role": "user", "content": "Stop using tools. Answer now with what you have."})
+            gate = StreamGate(stream) if stream else None
+            msg = self.router.chat("chat", messages, stream_cb=gate)
+            answer = msg.content.strip()
+            if gate and not gate.emitted and answer:
+                stream(answer)
+
+        self.memory.add_message(self.session_id, "assistant", answer)
+        self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]
+        self._compact_history()
+        if self.learn:
+            self._background(self._learn, user_text, answer)
+        return answer
+
+    # ------------------------------------------------------------------------
+    def _execute(self, name: str, raw_args: str, seen: dict[str, str]) -> str:
+        skill = self.registry.get(name)
+        if skill is None:
+            return f"ERROR: unknown tool '{name}'."
+        args, err = parse_arguments(raw_args)
+        if err:
+            return f"ERROR: {err}. Call {name} again with a valid JSON object."
+        problems = self.registry.validate(name, args)
+        if problems:
+            return f"ERROR: invalid arguments for {name}: {'; '.join(problems)}. Fix them and call again."
+
+        key = f"{name}:{json.dumps(args, sort_keys=True)}"
+        if key in seen:
+            return "ERROR: you already made this exact call; its result is above. Use it or try something different."
+
+        desc = skill.describe_call(args)
+        if skill.is_risky(args) and not self.confirm(desc):
+            self.on_event("denied", {"tool": name, "desc": desc})
+            seen[key] = "denied"
+            return "The user declined this action. Do not retry it; ask what they want instead."
+
+        self.on_event("tool_start", {"tool": name, "desc": desc})
+        try:
+            result = str(skill.run(**args))
+            ok = True
+        except SkillError as e:
+            result, ok = f"ERROR: {e}", False
+        except Exception as e:
+            log.exception("skill %s crashed", name)
+            result, ok = f"ERROR: {name} failed unexpectedly: {type(e).__name__}: {e}", False
+        if len(result) > MAX_TOOL_RESULT:
+            result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
+        seen[key] = result
+        self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})
+        return result
+
+    def _compact_history(self) -> None:
+        if sum(len(m["content"]) for m in self.history) <= self.budget:
+            return
+        cut = max(2, (len(self.history) // 2) // 2 * 2)  # oldest half, whole user/assistant pairs
+        old, self.history = self.history[:cut], self.history[cut:]
+        self.summary = summarise(self.router, self.summary, old)
+        self.memory.set_summary(self.session_id, self.summary)
+
+    def _learn(self, user_text: str, answer: str) -> None:
+        for fact in extract_facts(self.router, user_text, answer):
+            fid, created = self.memory.upsert_fact(fact, source="auto")
+            self.on_event("learned", {"id": fid, "fact": fact, "created": created})
+
+    def _background(self, fn, *args) -> None:
+        self._bg = [t for t in self._bg if t.is_alive()]
+        t = threading.Thread(target=fn, args=args, daemon=True)
+        t.start()
+        self._bg.append(t)
+
+    def wait_background(self, timeout: float | None = None) -> None:
+        for t in self._bg:
+            t.join(timeout)

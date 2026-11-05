@@ -1,0 +1,59 @@
+import hashlib
+import re
+
+import pytest
+
+from jarvis.llm.client import AssistantMessage, ToolCall
+from jarvis.llm.embed import Embedder
+from jarvis.memory import MemoryStore
+
+
+class HashEmbed:
+    """Deterministic bag-of-words embedding so similarity tests don't need a model."""
+    dim = 64
+
+    def embed(self, texts):
+        out = []
+        for t in texts:
+            v = [0.0] * self.dim
+            for w in re.findall(r"[a-z0-9]+", t.lower()):
+                v[int(hashlib.md5(w.encode()).hexdigest(), 16) % self.dim] += 1.0
+            out.append(v)
+        return out
+
+
+class ScriptedLLM:
+    """Returns queued AssistantMessages; records the requests it received."""
+    def __init__(self, replies, label="fake/model"):
+        self.replies = list(replies)
+        self.label = label
+        self.calls = []
+
+    def chat(self, messages, tools=None, stream_cb=None, temperature=0.3, json_mode=False):
+        self.calls.append({"messages": [dict(m) for m in messages], "tools": tools, "json_mode": json_mode})
+        r = self.replies.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        if isinstance(r, str):
+            r = AssistantMessage(content=r)
+        if stream_cb and r.content:
+            for i in range(0, len(r.content), 5):
+                stream_cb(r.content[i : i + 5])
+        r.provider, r.model = self.label.split("/")
+        return r
+
+
+def call(name, args="{}", id="c1"):
+    return AssistantMessage(tool_calls=[ToolCall(id, name, args)])
+
+
+@pytest.fixture
+def embedder():
+    return Embedder(HashEmbed())
+
+
+@pytest.fixture
+def memory(embedder):
+    m = MemoryStore(":memory:", embedder)
+    yield m
+    m.close()

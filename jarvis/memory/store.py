@@ -1,0 +1,204 @@
+"""SQLite-backed memory: sessions, message log (FTS5-searchable), long-term facts with embeddings, notes.
+
+Vector search is brute-force cosine in Python. That's fine up to tens of thousands of facts on a
+laptop; swap for sqlite-vec if it ever isn't."""
+from __future__ import annotations
+
+import datetime as dt
+import sqlite3
+import threading
+import uuid
+from array import array
+from pathlib import Path
+from typing import Any
+
+from jarvis.llm.embed import Embedder, cosine, keyword_score, keywords
+
+DUPLICATE_THRESHOLD = 0.88   # cosine above which a new fact replaces an existing one
+RELEVANCE_THRESHOLD = 0.30   # minimum cosine for a fact to be injected into the prompt
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, started TEXT NOT NULL, summary TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS facts (
+  id INTEGER PRIMARY KEY, text TEXT NOT NULL, embedding BLOB, source TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, tags TEXT DEFAULT '', created TEXT NOT NULL);
+"""
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+"""
+
+
+def _now() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _pack(v: list[float] | None) -> bytes | None:
+    return array("f", v).tobytes() if v else None
+
+
+def _unpack(b: bytes | None) -> list[float] | None:
+    if not b:
+        return None
+    a = array("f")
+    a.frombytes(b)
+    return a.tolist()
+
+
+class MemoryStore:
+    def __init__(self, db_path: str | Path, embedder: Embedder | None = None):
+        if str(db_path) != ":memory:":
+            Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+            db_path = str(Path(db_path).expanduser())
+        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        self.embedder = embedder or Embedder(None)
+        with self.lock:
+            self.db.executescript(SCHEMA)
+            try:
+                self.db.executescript(FTS_SCHEMA)
+                self.fts = True
+            except sqlite3.OperationalError:
+                self.fts = False
+            self.db.commit()
+
+    # ---- sessions / messages -------------------------------------------------
+    def new_session(self) -> str:
+        sid = uuid.uuid4().hex[:12]
+        with self.lock:
+            self.db.execute("INSERT INTO sessions(id, started) VALUES (?, ?)", (sid, _now()))
+            self.db.commit()
+        return sid
+
+    def add_message(self, session_id: str, role: str, content: str) -> None:
+        with self.lock:
+            self.db.execute(
+                "INSERT INTO messages(session_id, role, content, ts) VALUES (?,?,?,?)", (session_id, role, content, _now())
+            )
+            self.db.commit()
+
+    def set_summary(self, session_id: str, summary: str) -> None:
+        with self.lock:
+            self.db.execute("UPDATE sessions SET summary=? WHERE id=?", (summary, session_id))
+            self.db.commit()
+
+    def search_messages(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        terms = sorted(keywords(query))
+        if not terms:
+            return []
+        with self.lock:
+            if self.fts:
+                match = " OR ".join(f'"{t}"' for t in terms)
+                rows = self.db.execute(
+                    "SELECT m.role, m.content, m.ts FROM messages_fts f JOIN messages m ON m.id=f.rowid "
+                    "WHERE messages_fts MATCH ? ORDER BY bm25(messages_fts) LIMIT ?",
+                    (match, limit),
+                ).fetchall()
+            else:
+                where = " OR ".join("content LIKE ?" for _ in terms)
+                rows = self.db.execute(
+                    f"SELECT role, content, ts FROM messages WHERE {where} ORDER BY id DESC LIMIT ?",
+                    (*[f"%{t}%" for t in terms], limit),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- facts ---------------------------------------------------------------
+    def _all_facts(self) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute("SELECT id, text, embedding, source, updated FROM facts").fetchall()
+        return [{**dict(r), "embedding": _unpack(r["embedding"])} for r in rows]
+
+    def upsert_fact(self, text: str, source: str = "auto") -> tuple[int, bool]:
+        """Insert a fact, or replace a near-duplicate. Returns (id, created)."""
+        text = text.strip()
+        vec = self.embedder.embed_one(text)
+        best_id, best = None, 0.0
+        for f in self._all_facts():
+            if f["text"].lower() == text.lower():
+                best_id, best = f["id"], 1.0
+                break
+            if vec and f["embedding"] and len(f["embedding"]) == len(vec):
+                s = cosine(vec, f["embedding"])
+                if s > best:
+                    best_id, best = f["id"], s
+        with self.lock:
+            if best_id is not None and best >= DUPLICATE_THRESHOLD:
+                self.db.execute(
+                    "UPDATE facts SET text=?, embedding=?, source=?, updated=? WHERE id=?",
+                    (text, _pack(vec), source, _now(), best_id),
+                )
+                self.db.commit()
+                return best_id, False
+            cur = self.db.execute(
+                "INSERT INTO facts(text, embedding, source, created, updated) VALUES (?,?,?,?,?)",
+                (text, _pack(vec), source, _now(), _now()),
+            )
+            self.db.commit()
+            return cur.lastrowid, True
+
+    def relevant_facts(self, query: str, k: int = 5) -> list[dict[str, Any]]:
+        facts = self._all_facts()
+        if not facts:
+            return []
+        qv = self.embedder.embed_one(query)
+        scored = []
+        for f in facts:
+            if qv and f["embedding"] and len(f["embedding"]) == len(qv):
+                s = cosine(qv, f["embedding"])
+                if s >= RELEVANCE_THRESHOLD:
+                    scored.append((s, f))
+            else:
+                s = keyword_score(query, f["text"])
+                if s > 0:
+                    scored.append((s, f))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [{"id": f["id"], "text": f["text"], "score": round(s, 3)} for s, f in scored[:k]]
+
+    def list_facts(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return [dict(r) for r in self.db.execute("SELECT id, text, source, updated FROM facts ORDER BY id").fetchall()]
+
+    def delete_fact(self, fact_id: int) -> bool:
+        with self.lock:
+            cur = self.db.execute("DELETE FROM facts WHERE id=?", (fact_id,))
+            self.db.commit()
+            return cur.rowcount > 0
+
+    # ---- notes ---------------------------------------------------------------
+    def add_note(self, text: str, tags: str = "") -> int:
+        with self.lock:
+            cur = self.db.execute("INSERT INTO notes(text, tags, created) VALUES (?,?,?)", (text, tags, _now()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def search_notes(self, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
+        with self.lock:
+            if not query.strip():
+                rows = self.db.execute("SELECT * FROM notes ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            else:
+                terms = sorted(keywords(query)) or [query.strip()]
+                where = " OR ".join("(text LIKE ? OR tags LIKE ?)" for _ in terms)
+                params = [p for t in terms for p in (f"%{t}%", f"%{t}%")]
+                rows = self.db.execute(f"SELECT * FROM notes WHERE {where} ORDER BY id DESC LIMIT ?", (*params, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_note(self, note_id: int) -> bool:
+        with self.lock:
+            cur = self.db.execute("DELETE FROM notes WHERE id=?", (note_id,))
+            self.db.commit()
+            return cur.rowcount > 0
+
+    def stats(self) -> dict[str, int]:
+        with self.lock:
+            return {
+                t: self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                for t in ("sessions", "messages", "facts", "notes")
+            }
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "Local-first personal AI assistant with pluggable skills and persistent memory"
+requires-python = ">=3.10"
+dependencies = [
+  "openai>=1.40",
+  "pyyaml>=6.0",
+  "rich>=13.0",
+  "httpx>=0.27",
+  "beautifulsoup4>=4.12",
+  "ddgs>=9.0",
+  "jsonschema>=4.0",
+  "psutil>=5.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+jarvis = "jarvis.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["jarvis*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

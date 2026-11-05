@@ -1,0 +1,34 @@
+# expected: the tool the model should call first, or "none" for a direct answer.
+- {prompt: "What's the latest news about the James Webb telescope?", expected: web_search}
+- {prompt: "Who won the most recent Champions League final?", expected: web_search}
+- {prompt: "Find me reviews of the Framework 13 laptop", expected: web_search}
+- {prompt: "What's the current price of bitcoin?", expected: web_search}
+- {prompt: "Search for Python 3.13 new features", expected: web_search}
+- {prompt: "Read https://example.com and tell me what it says", expected: fetch_page}
+- {prompt: "Summarise this article: https://en.wikipedia.org/wiki/Ghana", expected: fetch_page}
+- {prompt: "What is 17.5% of 2340?", expected: calculator}
+- {prompt: "Calculate the square root of 7921 times pi", expected: calculator}
+- {prompt: "If I save 450 a month for 3 years at no interest, how much do I have? compute it", expected: calculator}
+- {prompt: "What's 2 to the power of 64?", expected: calculator}
+- {prompt: "Show me what files are in my Documents folder", expected: list_dir}
+- {prompt: "List the contents of ~/Desktop", expected: list_dir}
+- {prompt: "Open the file ~/Documents/todo.txt and read it to me", expected: read_file}
+- {prompt: "What does my notes.md on the Desktop say?", expected: read_file}
+- {prompt: "Find all PDF files in my Documents", expected: search_files}
+- {prompt: "Which of my text files mention 'invoice'?", expected: search_files}
+- {prompt: "Create a file called shopping.txt on my Desktop with eggs, milk, bread", expected: write_file}
+- {prompt: "How much battery do I have left?", expected: system_status}
+- {prompt: "Is my RAM nearly full?", expected: system_status}
+- {prompt: "Open youtube.com", expected: open_url}
+- {prompt: "Launch github in my browser", expected: open_url}
+- {prompt: "Note this down: call the bank on Monday about the card", expected: add_note}
+- {prompt: "Add a todo to buy a new charger", expected: add_note}
+- {prompt: "What notes do I have about the bank?", expected: search_notes}
+- {prompt: "Remember that my favourite language is Python", expected: remember}
+- {prompt: "Remember I work as a nurse at Korle Bu", expected: remember}
+- {prompt: "What did we talk about regarding my startup idea last week?", expected: recall}
+- {prompt: "Run 'git status' in my terminal", expected: run_shell}
+- {prompt: "Check my disk usage with df -h", expected: run_shell}
+- {prompt: "Write a haiku about the ocean", expected: none}
+- {prompt: "Explain what a hash map is in two sentences", expected: none}
+- {prompt: "Hi Jarvis, how are you?", expected: none}

@@ -1,0 +1,52 @@
+# Jarvis configuration.
+# API keys are read from environment variables, never stored here.
+# Model names on free tiers change often -- check each provider's model list if a call 404s.
+
+providers:
+  ollama:
+    base_url: http://localhost:11434/v1
+    api_key_env: null            # local, no key
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+
+# Each role is an ordered fallback chain. Providers whose API key is missing are skipped.
+# 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
+roles:
+  chat:                          # main reasoning + tool use
+    - {provider: groq, model: llama-3.3-70b-versatile}
+    - {provider: gemini, model: gemini-2.0-flash}
+    - {provider: ollama, model: "qwen2.5:7b-instruct"}
+  utility:                       # background jobs: fact extraction, summarisation
+    - {provider: ollama, model: "qwen2.5:3b-instruct"}
+    - {provider: groq, model: llama-3.1-8b-instant}
+
+# `jarvis --offline` replaces every chain with this.
+offline:
+  chat: {provider: ollama, model: "qwen2.5:7b-instruct"}
+  utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
+
+embeddings:
+  provider: ollama
+  model: nomic-embed-text
+
+agent:
+  max_steps: 6                   # tool-call rounds per request
+  top_k_skills: 5                # skills offered to the model per request (keeps small models accurate)
+  history_char_budget: 12000     # older turns are summarised beyond this
+  facts_per_turn: 5              # long-term facts injected into each prompt
+
+memory:
+  db_path: ~/.jarvis/jarvis.db
+
+files:
+  allowed_dirs:                  # file skill is sandboxed to these
+    - ~/Documents
+    - ~/Desktop
+    - ~/jarvis-workspace
