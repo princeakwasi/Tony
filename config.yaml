@@ -19,9 +19,13 @@ providers:
 user:
   location: ""                   # default city for weather, e.g. "Accra"
   country: ""                    # ISO 2-letter code for public holidays, e.g. GH
+  country_name: ""               # used to filter remote jobs open to you, e.g. "Ghana"
+  region: ""                     # e.g. "Africa", "EMEA"
+  profile: ""                    # your real skills/experience, used for proposals and idea validation
 
 money:
-  currency: USD                  # default currency for log_expense
+  currency: USD                  # default currency for log_expense / log_income / pricing
+  monthly_income_goal: 0         # income_report tracks progress toward this
 
 # Each role is an ordered fallback chain. Providers whose API key is missing are skipped.
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).

@@ -123,3 +123,17 @@
 - {prompt: "Pick a random winner from Ama, Kofi and Yaw", expected: random_pick}
 - {prompt: "Solve the equation 3x^2 - 12 = 0", expected: solve_math}
 - {prompt: "What is the derivative of x^3 * sin(x)?", expected: solve_math}
+- {prompt: "Find me remote Python jobs I can apply for from Ghana", expected: find_remote_jobs}
+- {prompt: "Are there any remote copywriting gigs hiring now?", expected: find_remote_jobs}
+- {prompt: "Is this legit? 'Earn $300 daily liking videos, pay $10 activation fee on Telegram'", expected: scam_check}
+- {prompt: "Someone offered me a crypto investment plan with guaranteed returns, is it a scam?", expected: scam_check}
+- {prompt: "Give me business ideas for small restaurants that people would pay for", expected: find_pain_points}
+- {prompt: "What problems do freelance designers complain about that I could build a product for?", expected: find_pain_points}
+- {prompt: "Is an invoicing app for market traders a viable business idea? Validate it", expected: validate_idea}
+- {prompt: "Write a proposal for this Upwork job: need a Django developer for an admin dashboard", expected: write_proposal}
+- {prompt: "Draft a cover letter for this job posting https://example.com/jobs/123", expected: write_proposal}
+- {prompt: "Build a landing page for my CV writing service for graduates", expected: create_landing_page}
+- {prompt: "Make me a 2-week TikTok content plan to get clients for my web design business", expected: content_plan}
+- {prompt: "How much should I charge per hour as a freelance developer if I want 2000 a month?", expected: pricing_calculator}
+- {prompt: "Client A just paid me 500 dollars for the website", expected: log_income}
+- {prompt: "How much have I earned this month and am I on track for my goal?", expected: income_report}

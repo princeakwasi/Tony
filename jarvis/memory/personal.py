@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS contacts (
 CREATE TABLE IF NOT EXISTS expenses (
   id INTEGER PRIMARY KEY, amount REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL,
   note TEXT DEFAULT '', day TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS income (
+  id INTEGER PRIMARY KEY, amount REAL NOT NULL, currency TEXT NOT NULL, source TEXT NOT NULL,
+  stream TEXT NOT NULL, day TEXT NOT NULL, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS procedures (
   name TEXT PRIMARY KEY COLLATE NOCASE, description TEXT DEFAULT '', steps TEXT NOT NULL, updated TEXT NOT NULL);
 """
@@ -106,6 +109,13 @@ class PersonalData:
 
     def expenses_between(self, start: str, end: str) -> list[dict]:
         return self._q("SELECT * FROM expenses WHERE day>=? AND day<=? ORDER BY day", (start, end))
+
+    def log_income(self, amount: float, currency: str, source: str, stream: str, day: str | None = None) -> int:
+        return self._x("INSERT INTO income(amount, currency, source, stream, day, created) VALUES (?,?,?,?,?,?)",
+                       (amount, currency.upper(), source, stream.lower(), day or dt.date.today().isoformat(), _now())).lastrowid
+
+    def income_between(self, start: str, end: str) -> list[dict]:
+        return self._q("SELECT * FROM income WHERE day>=? AND day<=? ORDER BY day", (start, end))
 
     def delete_expense(self, eid: int) -> bool:
         return self._x("DELETE FROM expenses WHERE id=?", (eid,)).rowcount > 0

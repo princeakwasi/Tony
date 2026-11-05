@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-82 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+92 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
 
 | Area | Skills |
@@ -80,6 +80,7 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
 | Vision | `look_at_screen`*, `describe_image` |
 | Files | `read_file`, `read_document`, `list_dir`, `search_files`, `find_large_files`, `write_file`*, `move_file`*, `delete_file`* (to trash), `create_folder`, `organize_folder` (*when applying), `zip_files`, `extract_archive`, `download_file` |
 | Computer | `open_app`, `open_url`, `system_status`, `top_processes`, `kill_process`*, `media_control`, `network_status`, `run_shell`*, `run_python`* |
+| Earning | `find_remote_jobs` (Remotive, RemoteOK, Arbeitnow; filtered to jobs open to your location), `scam_check`, `find_pain_points` (Reddit + HN complaints -> product ideas), `validate_idea` (blunt scorecard + 7-day test), `write_proposal` (uses only your real experience), `create_landing_page`, `content_plan`, `pricing_calculator`, `log_income`, `income_report` (net + goal progress) |
 | Utilities | `read_clipboard`, `copy_to_clipboard`, `generate_password`, `qr_code`, `http_request` (*for non-GET) |
 
 \* asks for confirmation before running (the code/command is shown). File skills are sandboxed to `files.allowed_dirs`.
@@ -106,6 +107,15 @@ class Weather(Skill):
 
 Write the description for retrieval: say what it does and the words a user would use to ask for it.
 Then add a few cases to `evals/cases.yaml`.
+
+### Earning workflow
+
+Set `user.profile` (your real skills), `user.country_name`, `money.currency` and `money.monthly_income_goal` in
+`config.yaml`, then for example:
+
+- *"Find remote React jobs open to me"* → *"write a proposal for the second one"* → paste it, fill the `[ADD: ...]` gaps
+- *"Find pain points for small clinics"* → *"validate the appointment-reminder idea"* → *"build a landing page for it"*
+- *"Teach yourself: when I say 'hustle check', show my income report, find 5 new remote Python jobs and list my open tasks"*
 
 ## Commands
 

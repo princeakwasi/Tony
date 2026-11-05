@@ -138,3 +138,104 @@ class CryptoPrice(Skill):
             raise SkillError(f"no price in '{currency}'")
         chg = p.get(f"{cur}_24h_change")
         return f"{cid}: {p[cur]:,.6g} {cur.upper()}" + (f" ({chg:+.2f}% 24h)" if chg is not None else "")
+
+
+class PricingCalculator(Skill):
+    name = "pricing_calculator"
+    description = ("Work out what to charge as a freelancer: hourly, day and project rates from income goal, costs, tax and "
+                   "realistic billable hours.")
+    keywords = "price pricing rate charge how much should I charge hourly freelance quote project fee"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "target_monthly_income": {"type": "number", "exclusiveMinimum": 0, "description": "take-home goal per month"},
+            "monthly_costs": {"type": "number", "minimum": 0, "default": 0, "description": "internet, software, power, etc."},
+            "tax_percent": {"type": "number", "minimum": 0, "maximum": 70, "default": 15},
+            "billable_hours_per_week": {"type": "number", "exclusiveMinimum": 0, "maximum": 80, "default": 20},
+            "weeks_off_per_year": {"type": "number", "minimum": 0, "maximum": 26, "default": 4},
+            "project_hours": {"type": "number", "minimum": 0, "description": "optional: estimate for a specific project"},
+            "currency": {"type": "string"},
+        },
+        "required": ["target_monthly_income"],
+    }
+
+    def run(self, target_monthly_income: float, monthly_costs: float = 0, tax_percent: float = 15,
+            billable_hours_per_week: float = 20, weeks_off_per_year: float = 4, project_hours: float | None = None,
+            currency: str | None = None) -> str:
+        cur = (currency or self.ctx.config.get("money", {}).get("currency", "USD")).upper()
+        yearly_needed = (target_monthly_income + monthly_costs) * 12 / (1 - tax_percent / 100)
+        hours = billable_hours_per_week * (52 - weeks_off_per_year)
+        floor = yearly_needed / hours
+        rec = floor * 1.25  # buffer for unpaid gaps, revisions, slow months
+        lines = [
+            f"To take home {target_monthly_income:,.0f} {cur}/month after {tax_percent:g}% tax and {monthly_costs:,.0f} {cur} costs,",
+            f"you must bill {yearly_needed:,.0f} {cur}/year over ~{hours:,.0f} billable hours.",
+            f"  Minimum hourly:     {floor:,.2f} {cur}",
+            f"  Recommended hourly: {rec:,.2f} {cur} (+25% buffer for gaps and revisions)",
+            f"  Day rate (6 billable h): {rec * 6:,.0f} {cur}",
+        ]
+        if project_hours:
+            lines.append(f"  Project of ~{project_hours:g}h: quote {rec * project_hours * 1.2:,.0f} {cur} "
+                         f"(includes 20% scope contingency); never below {floor * project_hours:,.0f} {cur}")
+        lines.append("Note: billable hours are usually 50-60% of working hours; finding clients and admin take the rest.")
+        return "\n".join(lines)
+
+
+class LogIncome(Skill):
+    name = "log_income"
+    description = "Record money the user earned (client payment, salary, sales, side hustle) with source and income stream."
+    keywords = "earned income got paid payment received client paid revenue sale made money"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number", "exclusiveMinimum": 0},
+            "source": {"type": "string", "description": "who paid, e.g. client name or platform"},
+            "stream": {"type": "string", "description": "income stream, e.g. freelance, job, product, content", "default": "other"},
+            "date": {"type": "string"},
+            "currency": {"type": "string"},
+        },
+        "required": ["amount", "source"],
+    }
+
+    def run(self, amount: float, source: str, stream: str = "other", date: str | None = None, currency: str | None = None) -> str:
+        cur = (currency or self.ctx.config.get("money", {}).get("currency", "USD")).upper()
+        day = _parse_date(date, "date").isoformat() if date else None
+        iid = personal(self.ctx.memory).log_income(amount, cur, source, stream, day)
+        return f"Logged income #{iid}: {amount:,.2f} {cur} from {source} ({stream})."
+
+
+class IncomeReport(Skill):
+    name = "income_report"
+    description = "Income by stream for a period, net after logged expenses, and progress toward the user's monthly income goal."
+    keywords = "income report earnings how much did I earn revenue profit net goal progress side hustle"
+    parameters = {"type": "object", "properties": {"period": {"type": "string", "enum": PERIODS, "default": "this_month"}}}
+
+    def run(self, period: str = "this_month") -> str:
+        start, end = period_range(period)
+        pd = personal(self.ctx.memory)
+        inc = pd.income_between(start.isoformat(), end.isoformat())
+        exp = pd.expenses_between(start.isoformat(), end.isoformat())
+        if not inc:
+            return f"No income logged for {period.replace('_', ' ')}. Use log_income when you get paid."
+        by_stream: dict[tuple[str, str], float] = defaultdict(float)
+        tot_in: dict[str, float] = defaultdict(float)
+        tot_out: dict[str, float] = defaultdict(float)
+        for r in inc:
+            by_stream[(r["currency"], r["stream"])] += r["amount"]
+            tot_in[r["currency"]] += r["amount"]
+        for r in exp:
+            tot_out[r["currency"]] += r["amount"]
+        lines = [f"Income {period.replace('_', ' ')} ({start} to {end}):"]
+        for (cur, s), v in sorted(by_stream.items(), key=lambda x: -x[1]):
+            lines.append(f"  {s:<14} {v:>12,.2f} {cur}")
+        for cur, v in tot_in.items():
+            lines.append(f"Total {v:,.2f} {cur}; expenses {tot_out.get(cur, 0):,.2f}; net {v - tot_out.get(cur, 0):,.2f} {cur}")
+        goal = self.ctx.config.get("money", {}).get("monthly_income_goal")
+        gcur = self.ctx.config.get("money", {}).get("currency", "USD").upper()
+        if goal and period == "this_month" and gcur in tot_in:
+            today = dt.date.today()
+            pct = 100 * tot_in[gcur] / goal
+            pace = 100 * today.day / 30
+            lines.append(f"Goal: {tot_in[gcur]:,.0f}/{goal:,.0f} {gcur} ({pct:.0f}%), "
+                         + ("on track" if pct >= pace else f"behind pace ({pace:.0f}% of the month gone)"))
+        return "\n".join(lines)

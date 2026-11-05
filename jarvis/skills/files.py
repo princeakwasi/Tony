@@ -43,6 +43,7 @@ class ReadFile(_FileSkill):
 
 class ListDir(_FileSkill):
     name = "list_dir"
+    keywords = "show files folder contents what is in directory ls browse"
     description = "List files and folders in a directory inside the user's allowed folders."
     parameters = {"type": "object", "properties": {"path": {"type": "string", "default": "."}}}
 
