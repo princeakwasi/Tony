@@ -1,0 +1,248 @@
+import datetime as dt
+import json
+import time
+
+import httpx
+import pytest
+
+from conftest import ScriptedLLM
+from jarvis import blog_daily
+from jarvis.integrations import google_auth, social
+from jarvis.llm.client import AssistantMessage
+from jarvis.llm.router import Router
+from jarvis.memory.personal import personal
+from jarvis.scheduler import DailyJob
+from jarvis.skills import SkillContext, SkillError
+from jarvis.skills import blog
+
+GN_RSS = """<rss><channel><title>Top stories - Google News</title>
+<item><title>Cedi gains against dollar as BoG intervenes - Citi Newsroom</title><link>https://news.google.com/a</link>
+<pubDate>{now}</pubDate><source url="https://citinewsroom.com">Citi Newsroom</source></item>
+<item><title>BoG intervention pushes cedi gains against the dollar - MyJoyOnline</title><link>https://news.google.com/b</link>
+<pubDate>{now}</pubDate><source url="https://myjoyonline.com">MyJoyOnline</source></item>
+<item><title>Black Stars squad named for World Cup qualifier - GhanaWeb</title><link>https://news.google.com/c</link>
+<pubDate>{old}</pubDate><source url="https://ghanaweb.com">GhanaWeb</source></item>
+</channel></rss>"""
+TRENDS = """<rss xmlns:ht="https://trends.google.com/trending/rss"><channel>
+<item><title>cedi dollar</title><ht:approx_traffic>20,000+</ht:approx_traffic></item></channel></rss>"""
+
+
+def rfc(d):
+    return d.strftime("%a, %d %b %Y %H:%M:%S +0000")
+
+
+@pytest.fixture
+def ctx(memory, tmp_path):
+    return SkillContext(memory=memory, config={"python": {"workdir": str(tmp_path)},
+                                               "blog": {"blogger_blog_id": "123", "facebook_page_id": "999",
+                                                        "feeds": {"ghana": ["https://gn/gh"], "world": []}},
+                                               "google": {"client_secret": str(tmp_path / "cs.json"), "token": str(tmp_path / "tok.json")}})
+
+
+def test_fetch_headlines_and_trends(monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(blog, "get_text", lambda url, timeout=12: TRENDS if "trends" in url else GN_RSS.format(now=rfc(now), old=rfc(now)))
+    hs = blog.fetch_headlines("https://gn/gh")
+    assert hs[0]["title"] == "Cedi gains against dollar as BoG intervenes" and hs[0]["source"] == "Citi Newsroom"
+    assert blog.fetch_trends("GH") == [{"query": "cedi dollar", "traffic": 20000}]
+
+
+def test_cluster_ranks_multi_outlet_trending_fresh_story_first():
+    now = dt.datetime.now().astimezone()
+    hs = [{"title": "Cedi gains against dollar as BoG intervenes", "source": "Citi", "when": now, "link": "a", "region": "ghana"},
+          {"title": "BoG intervention pushes cedi gains against the dollar", "source": "Joy", "when": now, "link": "b", "region": "ghana"},
+          {"title": "Black Stars squad named for World Cup qualifier", "source": "GhanaWeb", "when": now - dt.timedelta(hours=30), "link": "c", "region": "ghana"}]
+    ranked = blog.cluster_topics(hs, [{"query": "cedi dollar", "traffic": 20000}], posted=[])
+    assert ranked[0]["count"] == 2 and ranked[0]["trend_traffic"] == 20000 and set(ranked[0]["sources"]) == {"Citi", "Joy"}
+    assert "Black Stars" in ranked[1]["title"]
+    again = blog.cluster_topics(hs, [], posted=["Cedi gains against dollar as BoG intervenes"])
+    assert len(again) == 1 and "Black Stars" in again[0]["title"]
+
+
+def test_find_topics_skill(ctx, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(blog, "get_text", lambda url, timeout=12: TRENDS if "trends" in url else GN_RSS.format(now=rfc(now), old=rfc(now)))
+    out = blog.BlogFindTopics(ctx).run(region="ghana")
+    assert out.startswith("1. [ghana] Cedi gains") and "2 reports" in out and "20,000+ searches" in out
+
+
+DRAFT = """TITLE: Why the cedi is gaining on the dollar this week
+META: The Bank of Ghana stepped in. Here's what it means for prices.
+LABELS: Ghana, Economy, Cedi
+SOCIAL: The cedi is up against the dollar. What changed, and will prices follow?
+BODY:
+<h2>What happened</h2><p>The cedi strengthened this week <a href="https://citi/x">according to Citi Newsroom</a>, after the central
+bank sold dollars to banks. {extra}</p><script>alert(1)</script><p onclick="x()">Traders say "demand cooled after the
+announcement" while importers wait to see if it lasts.</p><h2>Sources</h2><ul><li><a href="https://citi/x">Citi</a></li></ul>"""
+SOURCE = ("the bank of ghana said on monday it would sell more dollars to commercial banks to ease pressure on the local "
+          "currency and support importers through the festive season " * 3 + " demand cooled after the announcement")
+
+
+def test_parse_and_sanitize_draft():
+    d = blog.parse_draft(DRAFT.format(extra=""))
+    assert d["title"].startswith("Why the cedi") and d["labels"] == ["Ghana", "Economy", "Cedi"]
+    assert "<script>" not in d["html"] and "onclick" not in d["html"] and 'target="_blank"' in d["html"]
+    with pytest.raises(SkillError):
+        blog.parse_draft("sorry")
+
+
+def test_copy_check_ignores_quotes_and_catches_lifted_text():
+    clean = blog.parse_draft(DRAFT.format(extra=""))["html"]
+    assert blog.copied_passages(clean, [SOURCE]) == []  # the quoted 6 words are allowed
+    lifted = blog.parse_draft(DRAFT.format(extra="It said it would sell more dollars to commercial banks to ease pressure on the local currency."))["html"]
+    hits = blog.copied_passages(lifted, [SOURCE])
+    assert hits and "commercial banks to ease pressure on the local currency" in hits[0]
+
+
+def test_draft_post_retries_when_copied(ctx, monkeypatch):
+    monkeypatch.setattr(blog, "_news_sources", lambda topic, n: [{"url": "https://citi/x", "title": "", "source": "Citi"},
+                                                               {"url": "https://citi/y", "title": "", "source": "Citi"},
+                                                               {"url": "https://joy/z", "title": "", "source": "Joy"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    lifted = DRAFT.format(extra="It said it would sell more dollars to commercial banks to ease pressure on the local currency.")
+    llm = ScriptedLLM([lifted, DRAFT.format(extra="Analysts expect the effect to fade by January.")])
+    ctx.router = Router({"chat": [llm]})
+    out = blog.BlogDraftPost(ctx).run(topic="Cedi gains against dollar")
+    assert out.startswith("Draft #1 ready") and "Copy-check: passed" in out and "2 sources" in out  # deduped by domain
+    assert "copied these passages" in llm.calls[1]["messages"][0]["content"]
+    post = personal(ctx.memory).get_blog_post(1)
+    assert post["status"] == "draft" and "fade by January" in post["html"] and json.loads(post["sources"]) == ["https://citi/x", "https://joy/z"]
+    assert (ctx.config and (blog.expand(str(ctx.config["python"]["workdir"])) / "blog-drafts" / "draft-1.html").exists())
+
+
+def test_draft_needs_readable_sources(ctx, monkeypatch):
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [])
+    ctx.router = Router({"chat": [ScriptedLLM([])]})
+    with pytest.raises(SkillError, match="couldn't read any source"):
+        blog.BlogDraftPost(ctx).run(topic="x")
+
+
+@pytest.fixture
+def signed_in(ctx, tmp_path):
+    (tmp_path / "cs.json").write_text(json.dumps({"installed": {"client_id": "cid", "client_secret": "sec"}}))
+    (tmp_path / "tok.json").write_text(json.dumps({"refresh_token": "r", "access_token": "AT", "expires_at": time.time() + 3600}))
+
+
+def test_publish_to_blogger_and_share(ctx, signed_in, monkeypatch):
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="Cedi story", html="<p>x</p>", labels='["Ghana"]', social="Teaser", warnings="")
+    calls = []
+
+    def fake_request(method, url, headers=None, json=None, **kw):
+        calls.append((method, url, headers, json))
+        return httpx.Response(200, json={"id": "p1", "url": "https://myblog.blogspot.com/2026/11/cedi.html"}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(blog.httpx, "request", fake_request)
+    monkeypatch.setattr(social, "post_to_facebook_page", lambda m, l, page, v: f"https://www.facebook.com/{page}_1")
+    monkeypatch.setattr(social, "post_to_x", lambda t, l: (_ for _ in ()).throw(social.SocialError("X not set up")))
+    p = blog.BlogPublish(ctx)
+    desc = p.describe_call({"draft_id": pid})
+    assert p.risky and "Blogger, Facebook Page, X" in desc and "Cedi story" in desc and "draft-1.html" in desc
+    out = p.run(draft_id=pid)
+    assert "Published: https://myblog.blogspot.com" in out and "Facebook: https://www.facebook.com/999_1" in out and "X: not shared" in out
+    m, url, headers, body = calls[0]
+    assert m == "POST" and url.endswith("/blogs/123/posts/") and headers["Authorization"] == "Bearer AT" and body["labels"] == ["Ghana"]
+    assert personal(ctx.memory).get_blog_post(pid)["status"] == "published"
+    assert "already live" in p.run(draft_id=pid)
+
+
+def test_google_token_refresh(tmp_path, monkeypatch):
+    (tmp_path / "cs.json").write_text(json.dumps({"installed": {"client_id": "cid", "client_secret": "sec"}}))
+    (tmp_path / "tok.json").write_text(json.dumps({"refresh_token": "r", "access_token": "old", "expires_at": 0}))
+    sent = {}
+
+    def fake_post(url, data=None, timeout=None):
+        sent.update(data)
+        return httpx.Response(200, json={"access_token": "new", "expires_in": 3600}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(google_auth.httpx, "post", fake_post)
+    a = google_auth.GoogleAuth(str(tmp_path / "cs.json"), str(tmp_path / "tok.json"))
+    assert a.access_token() == "new" and sent["grant_type"] == "refresh_token" and sent["client_id"] == "cid"
+    assert a.access_token() == "new" and json.loads((tmp_path / "tok.json").read_text())["refresh_token"] == "r"
+    with pytest.raises(google_auth.GoogleAuthError, match="google-auth"):
+        google_auth.GoogleAuth(str(tmp_path / "cs.json"), str(tmp_path / "none.json")).access_token()
+
+
+def test_oauth1_matches_twitter_reference_vector():
+    params = {"status": "Hello Ladies + Gentlemen, a signed OAuth request!", "include_entities": "true",
+              "oauth_consumer_key": "xvz1evFS4wEEPTGEFPHBog", "oauth_nonce": "kYjzVBB8Y0ZFabxSWbWovY3uYSQ2pTgmZeNu2VS4cg",
+              "oauth_signature_method": "HMAC-SHA1", "oauth_timestamp": "1318622958",
+              "oauth_token": "370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb", "oauth_version": "1.0"}
+    assert social.oauth1_signature("POST", "https://api.twitter.com/1.1/statuses/update.json", params,
+                                   "kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw",
+                                   "LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE") == "hCtSmYh+iHYCEqBWrE7C7hYmtUk="
+
+
+def test_post_to_x_and_fit(monkeypatch):
+    for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"):
+        monkeypatch.setenv(k, "v")
+    seen = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None, **kw):
+        seen.update(url=url, json=json, auth=headers["Authorization"])
+        return httpx.Response(201, json={"data": {"id": "42"}}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(social.httpx, "post", fake_post)
+    assert social.post_to_x("x" * 400, "https://b.co/p") == "https://x.com/i/web/status/42"
+    tweet = seen["json"]["text"]
+    assert tweet.endswith(" https://b.co/p") and len(tweet) - len("https://b.co/p") + social.URL_LEN <= 280
+    assert seen["auth"].startswith("OAuth ") and 'oauth_signature="' in seen["auth"]
+    monkeypatch.delenv("X_API_KEY")
+    with pytest.raises(social.SocialError, match="X not set up"):
+        social.post_to_x("hi")
+
+
+def test_post_to_facebook(monkeypatch):
+    monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "tok")
+    seen = {}
+
+    def fake_post(url, data=None, timeout=None, **kw):
+        seen.update(url=url, data=data)
+        return httpx.Response(200, json={"id": "999_7"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(social.httpx, "post", fake_post)
+    assert social.post_to_facebook_page("hi", "https://b/p", "999") == "https://www.facebook.com/999_7"
+    assert seen["url"] == "https://graph.facebook.com/v21.0/999/feed" and seen["data"]["link"] == "https://b/p"
+
+
+ADSENSE = {"headers": [{"name": "DATE", "type": "DIMENSION"}, {"name": "ESTIMATED_EARNINGS", "type": "METRIC_CURRENCY", "currencyCode": "USD"},
+                       {"name": "PAGE_VIEWS"}, {"name": "CLICKS"}, {"name": "PAGE_VIEWS_RPM", "currencyCode": "USD"}],
+           "rows": [{"cells": [{"value": "2026-11-04"}, {"value": "0.84"}, {"value": "410"}, {"value": "3"}, {"value": "2.05"}]}],
+           "totals": {"cells": [{}, {"value": "0.84"}, {"value": "410"}, {"value": "3"}, {"value": "2.05"}]}}
+
+
+def test_blog_stats_with_adsense(ctx, signed_in, monkeypatch):
+    def fake_request(method, url, headers=None, params=None, **kw):
+        return httpx.Response(200, json={"counts": [{"timeRange": "SEVEN_DAYS", "count": "1520"}, {"timeRange": "ALL_TIME", "count": "40210"}]},
+                              request=httpx.Request(method, url))
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        body = {"accounts": [{"name": "accounts/pub-1"}]} if url.endswith("/accounts") else ADSENSE
+        assert headers["Authorization"] == "Bearer AT"
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(blog.httpx, "request", fake_request)
+    monkeypatch.setattr(blog.httpx, "get", fake_get)
+    out = blog.BlogStats(ctx).run()
+    assert "7 days 1,520" in out and "all time 40,210" in out
+    assert "AdSense: 0.84 USD estimated, 410 page views, 3 clicks, RPM 2.05 USD" in out
+
+
+def test_daily_job_due_and_persisted(tmp_path):
+    j = DailyJob("07:30", lambda: None, tmp_path / "last")
+    assert not j.due(dt.datetime(2026, 11, 5, 7, 0)) and j.due(dt.datetime(2026, 11, 5, 8, 0))
+    j.mark(dt.datetime(2026, 11, 5, 8, 0))
+    assert not j.due(dt.datetime(2026, 11, 5, 23, 0)) and j.due(dt.datetime(2026, 11, 6, 7, 31))
+
+
+def test_run_daily_drafts_and_notifies(ctx, monkeypatch):
+    monkeypatch.setattr(blog.BlogFindTopics, "topics", lambda self, region, count: [{"title": "Unreadable"}, {"title": "Cedi story"}])
+
+    def fake_run(self, topic, source_urls=None):
+        if topic == "Unreadable":
+            raise SkillError("couldn't read any source articles")
+        return 'Draft #7 ready: "Cedi story"\nmore'
+
+    monkeypatch.setattr(blog.BlogDraftPost, "run", fake_run)
+    notes = []
+    out = blog_daily.run_daily(ctx, notify=lambda t, m: notes.append((t, m)))
+    assert out == ['Draft #7 ready: "Cedi story"'] and "review draft 7" in notes[0][1]

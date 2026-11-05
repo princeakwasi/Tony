@@ -73,6 +73,22 @@ email:                           # IMAP/SMTP with an app password; password from
 calendar:
   ics_sources: []                # local .ics paths; put secret iCal URLs in JARVIS_ICS_URLS instead
 
+google:                          # OAuth for Blogger + AdSense; run `jarvis google-auth` once
+  client_secret: ~/.jarvis/google_client_secret.json
+  token: ~/.jarvis/google_token.json
+
+blog:
+  blogger_blog_id: ""            # number in your Blogger dashboard URL: blogger.com/blog/posts/<THIS>
+  region: both                   # ghana | world | both
+  trends_geo: GH                 # Google Trends country
+  daily_draft_time: ""           # e.g. "07:30" -> drafts are prepared daily and you're notified to approve
+  drafts_per_day: 1
+  facebook_page_id: ""           # token goes in env FACEBOOK_PAGE_TOKEN
+  facebook_api_version: v21.0
+  adsense_account: ""            # optional, e.g. accounts/pub-1234567890; auto-detected if empty
+  adsense_currency: USD
+  # feeds: {ghana: [...], world: [...]}   # override the default news feeds
+
 files:
   allowed_dirs:                  # file skill is sandboxed to these
     - ~/Documents

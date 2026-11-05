@@ -102,7 +102,20 @@ def command(line: str, app, ui: UI) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="jarvis")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["google-auth"]:
+        from jarvis.config import load_config
+        from jarvis.integrations.google_auth import GoogleAuthError, from_config
+        try:
+            from_config(load_config(argv[1] if len(argv) > 1 else None)).login()
+        except GoogleAuthError as e:
+            console.print(f"[red]{e}[/red]")
+            return 1
+        return 0
+    if argv[:1] == ["blog-daily"]:
+        from jarvis.blog_daily import main as blog_main
+        return blog_main(argv[1] if len(argv) > 1 else None)
+    ap = argparse.ArgumentParser(prog="jarvis", epilog="subcommands: jarvis google-auth | jarvis blog-daily")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("--offline", action="store_true", help="use only local Ollama models")
     ap.add_argument("--verbose", action="store_true", help="log LLM calls and errors")
@@ -135,6 +148,19 @@ def main(argv: list[str] | None = None) -> int:
 
     watcher = ReminderWatcher(app.memory, fire)
     watcher.start()
+    daily = None
+    blog_at = app.cfg.get("blog", {}).get("daily_draft_time")
+    if blog_at:
+        from jarvis.blog_daily import run_daily
+        from jarvis.scheduler import DailyJob
+        from jarvis.skills.base import SkillContext
+
+        def blog_job():
+            results = run_daily(SkillContext(config=app.cfg, memory=app.memory, router=app.router))
+            console.print("\n[bold magenta]📰 Daily blog:[/bold magenta] " + " | ".join(results))
+
+        daily = DailyJob(blog_at, blog_job, "~/.jarvis/blog_daily_last")
+        daily.start()
     console.print(f"[bold cyan]Jarvis[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
     while True:
         try:
@@ -152,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             console.print("\n[dim](interrupted)[/dim]")
     watcher.stop()
+    if daily:
+        daily.stop()
     console.print("[dim]Saving memory…[/dim]")
     app.agent.wait_background(timeout=30)
     return 0

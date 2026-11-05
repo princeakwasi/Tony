@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS expenses (
 CREATE TABLE IF NOT EXISTS income (
   id INTEGER PRIMARY KEY, amount REAL NOT NULL, currency TEXT NOT NULL, source TEXT NOT NULL,
   stream TEXT NOT NULL, day TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blog_posts (
+  id INTEGER PRIMARY KEY, topic TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, labels TEXT DEFAULT '[]',
+  summary TEXT DEFAULT '', social TEXT DEFAULT '', sources TEXT DEFAULT '[]', warnings TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'draft', url TEXT DEFAULT '', shares TEXT DEFAULT '', created TEXT NOT NULL, published TEXT);
 CREATE TABLE IF NOT EXISTS procedures (
   name TEXT PRIMARY KEY COLLATE NOCASE, description TEXT DEFAULT '', steps TEXT NOT NULL, updated TEXT NOT NULL);
 """
@@ -119,6 +123,23 @@ class PersonalData:
 
     def delete_expense(self, eid: int) -> bool:
         return self._x("DELETE FROM expenses WHERE id=?", (eid,)).rowcount > 0
+
+    # ---- blog ----------------------------------------------------------------
+    def add_blog_draft(self, **f: Any) -> int:
+        cols = [*f, "created"]
+        return self._x(f"INSERT INTO blog_posts({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", (*f.values(), _now())).lastrowid
+
+    def get_blog_post(self, pid: int) -> dict | None:
+        r = self._q("SELECT * FROM blog_posts WHERE id=?", (pid,))
+        return r[0] if r else None
+
+    def update_blog_post(self, pid: int, **f: Any) -> None:
+        self._x(f"UPDATE blog_posts SET {', '.join(f'{k}=?' for k in f)} WHERE id=?", (*f.values(), pid))
+
+    def blog_posts(self, status: str = "", limit: int = 20) -> list[dict]:
+        if status:
+            return self._q("SELECT * FROM blog_posts WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit))
+        return self._q("SELECT * FROM blog_posts ORDER BY id DESC LIMIT ?", (limit,))
 
     # ---- procedures ------------------------------------------------------------
     def save_procedure(self, name: str, steps: str, description: str = "") -> bool:

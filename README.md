@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-92 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+100 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
 
 | Area | Skills |
@@ -81,6 +81,7 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
 | Files | `read_file`, `read_document`, `list_dir`, `search_files`, `find_large_files`, `write_file`*, `move_file`*, `delete_file`* (to trash), `create_folder`, `organize_folder` (*when applying), `zip_files`, `extract_archive`, `download_file` |
 | Computer | `open_app`, `open_url`, `system_status`, `top_processes`, `kill_process`*, `media_control`, `network_status`, `run_shell`*, `run_python`* |
 | Earning | `find_remote_jobs` (Remotive, RemoteOK, Arbeitnow; filtered to jobs open to your location), `scam_check`, `find_pain_points` (Reddit + HN complaints -> product ideas), `validate_idea` (blunt scorecard + 7-day test), `write_proposal` (uses only your real experience), `create_landing_page`, `content_plan`, `pricing_calculator`, `log_income`, `income_report` (net + goal progress) |
+| Blog & social | `blog_find_topics` (Ghana + world: Google News, Google Trends, Joy/Citi/3News, BBC, Al Jazeera), `blog_draft_post` (original, sourced, copy-checked), `blog_publish`* (Blogger + Facebook Page + X), `blog_posts`, `share_to_facebook_page`*, `share_to_x`*, `blog_stats` (views + AdSense), `adsense_earnings` |
 | Utilities | `read_clipboard`, `copy_to_clipboard`, `generate_password`, `qr_code`, `http_request` (*for non-GET) |
 
 \* asks for confirmation before running (the code/command is shown). File skills are sandboxed to `files.allowed_dirs`.
@@ -116,6 +117,34 @@ Set `user.profile` (your real skills), `user.country_name`, `money.currency` and
 - *"Find remote React jobs open to me"* → *"write a proposal for the second one"* → paste it, fill the `[ADD: ...]` gaps
 - *"Find pain points for small clinics"* → *"validate the appointment-reminder idea"* → *"build a landing page for it"*
 - *"Teach yourself: when I say 'hustle check', show my income report, find 5 new remote Python jobs and list my open tasks"*
+
+## Blog automation setup
+
+**How it works:** every day at `blog.daily_draft_time` Jarvis picks the hottest new Ghana/world story (outlets covering it +
+Google Trends + freshness, skipping topics already posted), reads several reports, writes an original post with linked
+sources and an added "what it means for Ghanaians" angle, checks it for passages copied from the sources (rewrites once if
+any), saves a draft, and notifies you. You review the preview and say *"publish draft 12"*; Jarvis posts it to Blogger and
+shares it to your Facebook Page and X. *"How's the blog doing?"* reports views and AdSense earnings.
+
+Publishing always needs your approval. Fully automatic reworded-news sites break AdSense's content policies and Google's
+scaled-content spam policy; that's how blogs get rejected or demonetised.
+
+1. **Blogger:** create a blog at blogger.com. Put the number from the dashboard URL (`blogger.com/blog/posts/<ID>`) in
+   `blog.blogger_blog_id`. Add About, Contact and Privacy Policy pages (AdSense requires them; Jarvis can draft them).
+2. **Google API access** (Blogger + AdSense stats): at console.cloud.google.com create a project → *APIs & Services* →
+   enable **Blogger API v3** and **AdSense Management API** → *OAuth consent screen* (External, add yourself as a test
+   user) → *Credentials* → *Create OAuth client ID* → **Desktop app** → download the JSON to
+   `~/.jarvis/google_client_secret.json`. Then run `jarvis google-auth` and approve in the browser.
+3. **Facebook Page:** apps can only post to Pages, not personal profiles. Create a Page, then at developers.facebook.com
+   create an app, and use the Graph API Explorer to get a **long-lived Page access token** with `pages_manage_posts` and
+   `pages_read_engagement`. `export FACEBOOK_PAGE_TOKEN=...` and set `blog.facebook_page_id`.
+4. **X:** at developer.x.com create a project/app with **Read and Write** permission, generate the API key/secret and an
+   access token/secret *after* setting write permission. Export `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`,
+   `X_ACCESS_SECRET`. Check the current API tier's posting limits.
+5. **AdSense:** apply at adsense.google.com once the blog has a few dozen solid posts. After approval, `blog_stats` and
+   `adsense_earnings` show earnings automatically.
+6. **Daily drafts:** set `blog.daily_draft_time: "07:30"`. They're prepared while Jarvis is running; if it isn't, schedule
+   `jarvis blog-daily` with cron (macOS/Linux) or Task Scheduler (Windows).
 
 ## Commands
 

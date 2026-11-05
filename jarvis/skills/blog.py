@@ -1,0 +1,515 @@
+"""Blog pipeline: trending topics -> original sourced draft -> human approval -> Blogger -> Facebook Page + X -> stats.
+
+Design rule: Jarvis drafts, the user approves. Fully automatic rewritten-news publishing violates AdSense's content
+policies and Google's scaled-content spam policy, which gets sites rejected or demonetised."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
+
+import httpx
+from bs4 import BeautifulSoup
+
+from jarvis.config import expand
+from jarvis.integrations import social
+from jarvis.integrations.google_auth import GoogleAuthError, from_config as google_auth
+from jarvis.llm.embed import stems
+from jarvis.memory.personal import personal
+
+from ._http import get_text
+from .base import Skill, SkillError
+from .research import _need_router
+from .web import FetchPage
+
+DEFAULT_FEEDS = {
+    "ghana": [
+        "https://news.google.com/rss?hl=en-GH&gl=GH&ceid=GH:en",
+        "https://www.myjoyonline.com/feed/",
+        "https://citinewsroom.com/feed/",
+        "https://3news.com/feed/",
+    ],
+    "world": [
+        "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-GH&gl=GH&ceid=GH:en",
+        "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "https://www.aljazeera.com/xml/rss/all.xml",
+    ],
+}
+TRENDS_FEEDS = ["https://trends.google.com/trending/rss?geo={geo}", "https://trends.google.com/trends/trendingsearches/daily/rss?geo={geo}"]
+HT = "{https://trends.google.com/trending/rss}"
+
+
+def blog_cfg(ctx) -> dict:
+    return ctx.config.get("blog", {})
+
+
+def _clean_title(t: str) -> str:
+    return re.sub(r"\s+[-|–]\s+[^-|–]{2,40}$", "", (t or "").strip())  # drop " - Publisher" suffix
+
+
+def fetch_headlines(url: str) -> list[dict]:
+    root = ET.fromstring(get_text(url, timeout=12))
+    out = []
+    for it in root.iter("item"):
+        src = it.find("source")
+        try:
+            when = parsedate_to_datetime(it.findtext("pubDate", "")).astimezone()
+        except (TypeError, ValueError):
+            when = None
+        out.append({"title": _clean_title(it.findtext("title", "")), "link": it.findtext("link", ""),
+                    "source": src.text if src is not None and src.text else url.split("/")[2], "when": when})
+    return out
+
+
+def fetch_trends(geo: str) -> list[dict]:
+    for tmpl in TRENDS_FEEDS:
+        try:
+            root = ET.fromstring(get_text(tmpl.format(geo=geo), timeout=12))
+        except Exception:
+            continue
+        out = []
+        for it in root.iter("item"):
+            traffic = (it.findtext(f"{HT}approx_traffic") or it.findtext("{https://trends.google.com/trends/trendingsearches/daily}approx_traffic") or "0")
+            out.append({"query": it.findtext("title", ""), "traffic": int(re.sub(r"\D", "", traffic) or 0)})
+        if out:
+            return out
+    return []
+
+
+def _jaccard(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def cluster_topics(headlines: list[dict], trends: list[dict], posted: list[str], now: dt.datetime | None = None) -> list[dict]:
+    """Group near-duplicate headlines across outlets; more outlets + Google Trends match + freshness = hotter."""
+    now = now or dt.datetime.now().astimezone()
+    clusters: list[dict] = []
+    for h in headlines:
+        terms = stems(h["title"])
+        if len(terms) < 3:
+            continue
+        best = max(clusters, key=lambda c: _jaccard(terms, c["terms"]), default=None)
+        if best and _jaccard(terms, best["terms"]) >= 0.3:
+            best["items"].append(h)
+            best["terms"] |= terms
+        else:
+            clusters.append({"terms": set(terms), "items": [h], "region": h.get("region", "")})
+    posted_terms = [stems(p) for p in posted]
+    ranked = []
+    for c in clusters:
+        if any(_jaccard(c["terms"], p) >= 0.35 for p in posted_terms):
+            continue
+        sources = {i["source"] for i in c["items"]}
+        newest = max((i["when"] for i in c["items"] if i["when"]), default=None)
+        age_h = (now - newest).total_seconds() / 3600 if newest else 24
+        trend = max((t["traffic"] for t in trends if stems(t["query"]) and stems(t["query"]) <= c["terms"]), default=0)
+        score = 2 * len(sources) + (3 if trend else 0) + min(trend / 50000, 3) + max(0, 3 - age_h / 8)
+        ranked.append({"title": c["items"][0]["title"], "sources": sorted(sources), "count": len(c["items"]),
+                       "region": c["region"], "age_hours": round(age_h, 1), "trend_traffic": trend, "score": round(score, 2),
+                       "links": [i["link"] for i in c["items"][:3]]})
+    ranked.sort(key=lambda r: r["score"], reverse=True)
+    return ranked
+
+
+class BlogFindTopics(Skill):
+    name = "blog_find_topics"
+    description = ("Find today's trending news topics for the blog (Ghana, world, or both) from Google News, Google Trends and "
+                   "Ghanaian news sites, ranked by how many outlets cover them and freshness; skips topics already posted.")
+    keywords = "blog trending news topics today ghana world what to write post ideas hot stories"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "region": {"type": "string", "enum": ["ghana", "world", "both"], "default": "both"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
+        },
+    }
+
+    def topics(self, region: str = "both", count: int = 8) -> list[dict]:
+        feeds = {**DEFAULT_FEEDS, **blog_cfg(self.ctx).get("feeds", {})}
+        regions = ["ghana", "world"] if region == "both" else [region]
+        jobs = [(r, u) for r in regions for u in feeds.get(r, [])]
+        headlines = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [(r, pool.submit(fetch_headlines, u)) for r, u in jobs]
+            ft = pool.submit(fetch_trends, blog_cfg(self.ctx).get("trends_geo", "GH"))
+            for r, f in futures:
+                try:
+                    headlines += [{**h, "region": r} for h in f.result()]
+                except Exception:
+                    pass
+            trends = ft.result()
+        if not headlines:
+            raise SkillError("couldn't load any news feeds (offline?)")
+        posted = [p["topic"] for p in personal(self.ctx.memory).blog_posts(limit=200)]
+        ranked = cluster_topics(headlines, trends, posted)
+        if region == "both":  # keep a mix: interleave best Ghana and world stories
+            gh = [t for t in ranked if t["region"] == "ghana"]
+            wd = [t for t in ranked if t["region"] == "world"]
+            mixed = [t for pair in zip(gh, wd) for t in pair] + gh[len(wd):] + wd[len(gh):]
+            ranked = mixed
+        return ranked[:count]
+
+    def run(self, region: str = "both", count: int = 8) -> str:
+        ts = self.topics(region, count)
+        if not ts:
+            return "No new trending topics found (everything hot was already posted)."
+        return "\n".join(
+            f"{i+1}. [{t['region']}] {t['title']}\n   {t['count']} reports from {', '.join(t['sources'][:4])}; "
+            f"{t['age_hours']}h old" + (f"; Google Trends ~{t['trend_traffic']:,}+ searches" if t["trend_traffic"] else "")
+            for i, t in enumerate(ts)) + "\nNext: blog_draft_post with the chosen topic."
+
+
+# ------------------------------------------------------------------- drafting
+
+DRAFT_PROMPT = """You are the editor of a Ghanaian news-and-analysis blog. Write an ORIGINAL post about: {topic}
+
+Use the source reports below for facts only. Hard rules:
+- Do not copy sentences or near-copies from the sources. Explain in your own structure and words.
+- Every key fact must be attributed and linked, e.g. <a href="URL">according to Citi Newsroom</a>.
+- At most one short direct quote per source (under 25 words), in quotation marks, attributed.
+- Add genuine value the sources don't: context/background, what it means for ordinary Ghanaians (prices, jobs, daily
+  life), and what to watch next. Mark anything uncertain as unconfirmed. No invented facts, numbers or quotes.
+- 600-900 words. Clear subheadings. Neutral, readable tone. No clickbait.
+
+Return EXACTLY this format:
+TITLE: <headline, max 70 chars, specific>
+META: <search description, max 155 chars>
+LABELS: <3-5 comma-separated labels, include Ghana or World>
+SOCIAL: <a 1-2 sentence teaser for Facebook/X, max 200 chars, no hashtag spam (max 2)>
+BODY:
+<HTML using only <h2>, <p>, <ul>, <li>, <a>, <strong>, <em>, <blockquote>; end with a "Sources" <ul> of the links>
+
+Source reports:
+{sources}"""
+
+ALLOWED_TAGS = {"h2", "h3", "p", "ul", "ol", "li", "a", "strong", "em", "b", "i", "blockquote", "br"}
+QUOTE_RE = re.compile(r"[\"“”][^\"“”]{0,300}[\"“”]")
+
+
+def parse_draft(text: str) -> dict:
+    m = {k: re.search(rf"^{k}:\s*(.+)$", text, re.M) for k in ("TITLE", "META", "LABELS", "SOCIAL")}
+    body = text.split("BODY:", 1)[1].strip() if "BODY:" in text else ""
+    body = re.sub(r"^```(?:html)?\s*|\s*```$", "", body)
+    if not m["TITLE"] or len(body) < 200:
+        raise SkillError("the model's draft was malformed or too short; try again or use a stronger model")
+    return {"title": m["TITLE"].group(1).strip()[:100], "meta": m["META"].group(1).strip()[:160] if m["META"] else "",
+            "labels": [l.strip() for l in (m["LABELS"].group(1) if m["LABELS"] else "").split(",") if l.strip()][:5],
+            "social": m["SOCIAL"].group(1).strip()[:240] if m["SOCIAL"] else "", "html": sanitize_html(body)}
+
+
+def sanitize_html(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(True):
+        if tag.name in {"script", "style", "iframe", "object", "embed", "form"}:
+            tag.decompose()
+        elif tag.name not in ALLOWED_TAGS:
+            tag.unwrap()
+        else:
+            href = tag.get("href") if tag.name == "a" else None
+            tag.attrs = {}
+            if href and href.startswith(("http://", "https://")):
+                tag.attrs = {"href": href, "target": "_blank", "rel": "noopener"}
+    return str(soup).strip()
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def copied_passages(post_html: str, sources: list[str], n: int = 10) -> list[str]:
+    """Runs of >= n consecutive words shared with a source, ignoring quoted text (attributed quotes are allowed)."""
+    text = QUOTE_RE.sub(" ", BeautifulSoup(post_html, "html.parser").get_text(" "))
+    words = _words(text)
+    src_grams = set()
+    for s in sources:
+        w = _words(s)
+        src_grams.update(tuple(w[i:i + n]) for i in range(len(w) - n + 1))
+    hits, i = [], 0
+    while i <= len(words) - n:
+        if tuple(words[i:i + n]) in src_grams:
+            j = i + n
+            while j < len(words) and tuple(words[j - n + 1:j + 1]) in src_grams:
+                j += 1
+            hits.append(" ".join(words[i:j]))
+            i = j
+        else:
+            i += 1
+    return hits
+
+
+def _news_sources(topic: str, n: int) -> list[dict]:
+    try:
+        from ddgs import DDGS
+        return [{"title": r.get("title", ""), "url": r.get("url", ""), "source": r.get("source", "")}
+                for r in DDGS().news(topic, max_results=n) if r.get("url")]
+    except Exception:
+        return []
+
+
+class BlogDraftPost(Skill):
+    name = "blog_draft_post"
+    description = ("Research a news topic from several outlets and write an original, sourced blog post draft (title, body, labels, "
+                   "social teaser) with a copy-check against the sources. Saves a draft for the user to review and approve.")
+    keywords = "blog draft write post article news story blogger"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "topic": {"type": "string"},
+            "source_urls": {"type": "array", "items": {"type": "string"}, "description": "optional specific article links"},
+        },
+        "required": ["topic"],
+    }
+
+    def run(self, topic: str, source_urls: list[str] | None = None) -> str:
+        router = _need_router(self.ctx)
+        found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in (source_urls or [])]
+        found += _news_sources(topic, 6)
+        seen, picked = set(), []
+        for s in found:
+            dom = s["url"].split("/")[2] if "//" in s["url"] else s["url"]
+            if s["url"] not in seen and dom not in {p["domain"] for p in picked}:
+                seen.add(s["url"])
+                picked.append({**s, "domain": dom})
+        picked = picked[:4]
+        fetcher = FetchPage(self.ctx)
+
+        def read(s):
+            try:
+                return fetcher.run(url=s["url"], max_chars=4000)
+            except Exception:
+                return ""
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            texts = list(pool.map(read, picked))
+        usable = [(s, t) for s, t in zip(picked, texts) if len(t) > 300]
+        if not usable:
+            raise SkillError(f"couldn't read any source articles about '{topic}'; give source_urls or pick another topic")
+        src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
+        prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block)
+        draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5).content)
+        copied = copied_passages(draft["html"], [t for _, t in usable])
+        if copied:  # one rewrite attempt with the offending passages named
+            fix = (prompt + "\n\nYour previous draft copied these passages from the sources; rewrite them in your own words:\n- "
+                   + "\n- ".join(copied[:8]))
+            draft = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6).content)
+            copied = copied_passages(draft["html"], [t for _, t in usable])
+        warnings = f"{len(copied)} passage(s) still closely match a source; edit before publishing" if copied else ""
+        pd = personal(self.ctx.memory)
+        pid = pd.add_blog_draft(topic=topic, title=draft["title"], html=draft["html"], labels=json.dumps(draft["labels"]),
+                                summary=draft["meta"], social=draft["social"], warnings=warnings,
+                                sources=json.dumps([s["url"] for s, _ in usable]))
+        preview = self.write_preview(pid, draft)
+        words = len(BeautifulSoup(draft["html"], "html.parser").get_text(" ").split())
+        return (f"Draft #{pid} ready: \"{draft['title']}\" ({words} words, {len(usable)} sources, labels: {', '.join(draft['labels'])})\n"
+                f"Teaser: {draft['social']}\nPreview: {preview}\n"
+                + (f"WARNING: {warnings}: {copied[:3]}\n" if warnings else "Copy-check: passed.\n")
+                + "Ask the user to review it; publish with blog_publish only after they approve.")
+
+    def write_preview(self, pid: int, d: dict) -> str:
+        folder = expand(self.ctx.config.get("python", {}).get("workdir", "~/jarvis-workspace")) / "blog-drafts"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"draft-{pid}.html"
+        path.write_text(f"<!doctype html><meta charset='utf-8'><title>{d['title']}</title>"
+                        f"<body style='max-width:720px;margin:2em auto;font-family:system-ui;line-height:1.6'>"
+                        f"<h1>{d['title']}</h1><p><em>{d['meta']}</em></p>{d['html']}</body>", encoding="utf-8")
+        return str(path)
+
+
+# ------------------------------------------------------------------- publishing
+
+def blogger_request(ctx, method: str, path: str, **kw) -> dict:
+    blog_id = blog_cfg(ctx).get("blogger_blog_id")
+    if not blog_id:
+        raise SkillError("set blog.blogger_blog_id in config.yaml (the number in your Blogger dashboard URL)")
+    try:
+        headers = google_auth(ctx.config).headers()
+    except GoogleAuthError as e:
+        raise SkillError(str(e)) from e
+    r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers, timeout=30, **kw)
+    if r.status_code >= 300:
+        raise SkillError(f"Blogger API error {r.status_code}: {r.text[:300]}")
+    return r.json()
+
+
+class BlogPublish(Skill):
+    name = "blog_publish"
+    description = ("Publish an approved blog draft (by draft number) to the Blogger site, then share it to the Facebook Page and X. "
+                   "Only after the user has reviewed and approved the draft.")
+    keywords = "publish post blog approve go live blogger share draft"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "draft_id": {"type": "integer"},
+            "share_facebook": {"type": "boolean", "default": True},
+            "share_x": {"type": "boolean", "default": True},
+        },
+        "required": ["draft_id"],
+    }
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        p = personal(self.ctx.memory).get_blog_post(args.get("draft_id", -1)) if self.ctx.memory else None
+        if not p:
+            return f"publish draft #{args.get('draft_id')}"
+        where = ["Blogger"] + (["Facebook Page"] if args.get("share_facebook", True) else []) + (["X"] if args.get("share_x", True) else [])
+        warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
+        return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
+                f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / f'draft-{p['id']}.html'}{warn}\n")
+
+    def run(self, draft_id: int, share_facebook: bool = True, share_x: bool = True) -> str:
+        pd = personal(self.ctx.memory)
+        p = pd.get_blog_post(draft_id)
+        if not p:
+            raise SkillError(f"no draft #{draft_id}")
+        if p["status"] == "published":
+            return f"Draft #{draft_id} is already live: {p['url']}"
+        res = blogger_request(self.ctx, "POST", "/posts/", json={
+            "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})
+        url = res.get("url", "")
+        pd.update_blog_post(draft_id, status="published", url=url, published=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+        lines = [f"Published: {url}"]
+        shares = {}
+        teaser = p["social"] or p["title"]
+        if share_facebook:
+            try:
+                shares["facebook"] = social.post_to_facebook_page(teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
+                                                                  blog_cfg(self.ctx).get("facebook_api_version", "v21.0"))
+                lines.append(f"Facebook: {shares['facebook']}")
+            except social.SocialError as e:
+                lines.append(f"Facebook: not shared ({e})")
+        if share_x:
+            try:
+                shares["x"] = social.post_to_x(teaser, url)
+                lines.append(f"X: {shares['x']}")
+            except social.SocialError as e:
+                lines.append(f"X: not shared ({e})")
+        pd.update_blog_post(draft_id, shares=json.dumps(shares))
+        return "\n".join(lines)
+
+
+class BlogPosts(Skill):
+    name = "blog_posts"
+    description = "List the blog's drafts awaiting approval and recently published posts."
+    keywords = "blog drafts posts pending approval published list"
+    parameters = {"type": "object", "properties": {"status": {"type": "string", "enum": ["draft", "published", "all"], "default": "all"}}}
+
+    def run(self, status: str = "all") -> str:
+        ps = personal(self.ctx.memory).blog_posts("" if status == "all" else status)
+        return "\n".join(f"#{p['id']} [{p['status']}] {p['title']}" + (f" - {p['url']}" if p["url"] else "")
+                         + (f"  ⚠ {p['warnings']}" if p["warnings"] and p["status"] == "draft" else "") for p in ps) or "No posts yet."
+
+
+class ShareToFacebook(Skill):
+    name = "share_to_facebook_page"
+    description = "Post a message (optionally with a link) to the user's Facebook Page."
+    keywords = "facebook page share post fb"
+    parameters = {"type": "object", "properties": {"message": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["message"]}
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        return f"post to your Facebook Page: {args.get('message')} {args.get('link', '')}"
+
+    def run(self, message: str, link: str = "") -> str:
+        try:
+            return "Posted: " + social.post_to_facebook_page(message, link, blog_cfg(self.ctx).get("facebook_page_id", ""),
+                                                             blog_cfg(self.ctx).get("facebook_api_version", "v21.0"))
+        except social.SocialError as e:
+            raise SkillError(str(e)) from e
+
+
+class ShareToX(Skill):
+    name = "share_to_x"
+    description = "Post to the user's X (Twitter) account; long text is trimmed to fit 280 characters with the link."
+    keywords = "twitter x tweet post share"
+    parameters = {"type": "object", "properties": {"text": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["text"]}
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        return f"tweet: {social.fit_tweet(args.get('text', ''), args.get('link', ''))}"
+
+    def run(self, text: str, link: str = "") -> str:
+        try:
+            return "Posted: " + social.post_to_x(text, link)
+        except social.SocialError as e:
+            raise SkillError(str(e)) from e
+
+
+# ------------------------------------------------------------------- stats
+
+def adsense_report(ctx, date_range: str = "LAST_7_DAYS") -> dict:
+    try:
+        headers = google_auth(ctx.config).headers()
+    except GoogleAuthError as e:
+        raise SkillError(str(e)) from e
+    base = "https://adsense.googleapis.com/v2"
+    account = blog_cfg(ctx).get("adsense_account", "")
+    if not account:
+        r = httpx.get(f"{base}/accounts", headers=headers, timeout=20)
+        if r.status_code >= 300:
+            raise SkillError(f"AdSense API error {r.status_code}: {r.text[:200]}")
+        accts = r.json().get("accounts", [])
+        if not accts:
+            raise SkillError("no AdSense account on this Google login (has your AdSense application been approved?)")
+        account = accts[0]["name"]
+    params = [("dateRange", date_range), ("dimensions", "DATE"), ("currencyCode", blog_cfg(ctx).get("adsense_currency", "USD"))]
+    params += [("metrics", m) for m in ("ESTIMATED_EARNINGS", "PAGE_VIEWS", "CLICKS", "PAGE_VIEWS_RPM")]
+    r = httpx.get(f"{base}/{account}/reports:generate", params=params, headers=headers, timeout=30)
+    if r.status_code >= 300:
+        raise SkillError(f"AdSense API error {r.status_code}: {r.text[:200]}")
+    return r.json()
+
+
+def format_adsense(rep: dict) -> str:
+    names = [h["name"] for h in rep.get("headers", [])]
+    cur = next((h.get("currencyCode") for h in rep.get("headers", []) if h.get("currencyCode")), "")
+    rows = [dict(zip(names, (c.get("value", "") for c in r.get("cells", [])))) for r in rep.get("rows", [])]
+    tot = dict(zip(names, (c.get("value", "") for c in rep.get("totals", {}).get("cells", []))))
+    if not rows:
+        return "AdSense: no data for this period yet."
+    lines = [f"  {r.get('DATE','')}: {float(r.get('ESTIMATED_EARNINGS') or 0):.2f} {cur}, {r.get('PAGE_VIEWS','0')} ad page views, "
+             f"{r.get('CLICKS','0')} clicks" for r in rows[-7:]]
+    return (f"AdSense: {float(tot.get('ESTIMATED_EARNINGS') or 0):.2f} {cur} estimated, {tot.get('PAGE_VIEWS', '?')} page views, "
+            f"{tot.get('CLICKS', '?')} clicks, RPM {float(tot.get('PAGE_VIEWS_RPM') or 0):.2f} {cur}\n" + "\n".join(lines))
+
+
+ADSENSE_RANGES = {"today": "TODAY", "yesterday": "YESTERDAY", "last_7_days": "LAST_7_DAYS", "last_30_days": "LAST_30_DAYS",
+                  "this_month": "MONTH_TO_DATE", "this_year": "YEAR_TO_DATE"}
+
+
+class AdsenseEarnings(Skill):
+    name = "adsense_earnings"
+    description = "How much AdSense has earned (estimated earnings, page views, clicks, RPM) for a period."
+    keywords = "adsense earnings revenue money ads income blog how much made google ads rpm clicks"
+    parameters = {"type": "object", "properties": {"period": {"type": "string", "enum": list(ADSENSE_RANGES), "default": "last_7_days"}}}
+
+    def run(self, period: str = "last_7_days") -> str:
+        return format_adsense(adsense_report(self.ctx, ADSENSE_RANGES[period]))
+
+
+class BlogStats(Skill):
+    name = "blog_stats"
+    description = "Blog performance report: page views (7 days, 30 days, all time), posts published this week, and AdSense earnings if set up."
+    keywords = "blog stats views viewers traffic visitors readers report performance blogger how many"
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        lines = []
+        try:
+            pv = blogger_request(self.ctx, "GET", "/pageviews", params=[("range", "7DAYS"), ("range", "30DAYS"), ("range", "all")])
+            label = {"SEVEN_DAYS": "7 days", "THIRTY_DAYS": "30 days", "ALL_TIME": "all time"}
+            lines.append("Blog views: " + ", ".join(f"{label.get(c['timeRange'], c['timeRange'])} {int(c['count']):,}" for c in pv.get("counts", [])))
+        except SkillError as e:
+            lines.append(f"Blog views: unavailable ({e})")
+        week_ago = (dt.datetime.now().astimezone() - dt.timedelta(days=7)).isoformat()
+        posts = personal(self.ctx.memory).blog_posts("published", limit=100)
+        recent = [p for p in posts if (p["published"] or "") >= week_ago]
+        drafts = personal(self.ctx.memory).blog_posts("draft", limit=100)
+        lines.append(f"Published this week: {len(recent)} (total {len(posts)}); drafts awaiting approval: {len(drafts)}")
+        try:
+            lines.append(format_adsense(adsense_report(self.ctx, "LAST_7_DAYS")))
+        except SkillError as e:
+            lines.append(f"AdSense: unavailable ({e})")
+        return "\n".join(lines)

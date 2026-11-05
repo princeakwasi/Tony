@@ -137,3 +137,12 @@
 - {prompt: "How much should I charge per hour as a freelance developer if I want 2000 a month?", expected: pricing_calculator}
 - {prompt: "Client A just paid me 500 dollars for the website", expected: log_income}
 - {prompt: "How much have I earned this month and am I on track for my goal?", expected: income_report}
+- {prompt: "What's trending in Ghana today that I can write about on the blog?", expected: blog_find_topics}
+- {prompt: "Find hot world news topics for today's blog post", expected: blog_find_topics}
+- {prompt: "Write a blog post about the cedi gaining against the dollar", expected: blog_draft_post}
+- {prompt: "Publish draft 3 to the blog", expected: blog_publish}
+- {prompt: "Show me the blog drafts waiting for approval", expected: blog_posts}
+- {prompt: "Share this on my Facebook page: new post on the cedi https://myblog.blogspot.com/x", expected: share_to_facebook_page}
+- {prompt: "Tweet that our new article is live", expected: share_to_x}
+- {prompt: "How many viewers did the blog get this week?", expected: blog_stats}
+- {prompt: "How much has AdSense paid us this month?", expected: adsense_earnings}

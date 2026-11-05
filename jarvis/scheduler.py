@@ -42,3 +42,46 @@ class ReminderWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+class DailyJob:
+    """Runs fn once per day at HH:MM local time (or on start if today's run was missed). Last run date is persisted."""
+
+    def __init__(self, at: str, fn: Callable[[], None], state_path, interval: float = 30):
+        import datetime as _dt
+        from pathlib import Path
+
+        self.at = _dt.datetime.strptime(at, "%H:%M").time()
+        self.fn = fn
+        self.state = Path(state_path).expanduser()
+        self.interval = interval
+        self._stop = threading.Event()
+
+    def due(self, now=None) -> bool:
+        import datetime as _dt
+
+        now = now or _dt.datetime.now()
+        last = self.state.read_text().strip() if self.state.is_file() else ""
+        return now.time() >= self.at and last != now.date().isoformat()
+
+    def mark(self, now=None) -> None:
+        import datetime as _dt
+
+        self.state.parent.mkdir(parents=True, exist_ok=True)
+        self.state.write_text((now or _dt.datetime.now()).date().isoformat())
+
+    def start(self) -> None:
+        def loop():
+            while not self._stop.is_set():
+                if self.due():
+                    self.mark()  # mark first so a crash doesn't cause a retry storm
+                    try:
+                        self.fn()
+                    except Exception:
+                        log.exception("daily job failed")
+                self._stop.wait(self.interval)
+
+        threading.Thread(target=loop, daemon=True, name="daily-job").start()
+
+    def stop(self) -> None:
+        self._stop.set()
