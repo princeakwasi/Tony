@@ -30,7 +30,7 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory, router=router, ask=ask), embedder)
     from jarvis.proactive import Proactive
 
-    proactive = Proactive(memory)
+    proactive = Proactive(memory, config=cfg)
     agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn,
                               context_provider=proactive.prompt_context)
     agent.proactive = proactive

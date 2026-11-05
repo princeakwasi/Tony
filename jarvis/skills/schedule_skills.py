@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 
 from jarvis.memory.personal import personal
-from jarvis.memory.schedule import KINDS, POINT_IN_TIME, RECURRENCES, schedule
+from jarvis.memory.schedule import FLEXIBLE, KINDS, POINT_IN_TIME, RECURRENCES, schedule
 from jarvis.timeparse import TimeParseError, humanize_delta, parse_when
 
 from .base import Skill, SkillError
@@ -263,7 +263,7 @@ class FindFreeTime(Skill):
         except ValueError as e:
             raise SkillError("day_start/day_end must be HH:MM") from e
         busy = [(o["occ_start"], o["occ_end"], o["title"]) for o in schedule(self.ctx.memory).agenda(lo, hi)
-                if o["kind"] not in POINT_IN_TIME and not o["all_day"] and o["occ_end"] > o["occ_start"]]
+                if o["kind"] not in POINT_IN_TIME | FLEXIBLE and not o["all_day"] and o["occ_end"] > o["occ_start"]]
         busy += [(w, w + dt.timedelta(minutes=60), line) for w, line in ListSchedule(self.ctx)._calendar(lo, hi) if "all day" not in line]
         now = dt.datetime.now().astimezone()
         cursor = max(lo, now) if d == now.date() else lo

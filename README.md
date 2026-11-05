@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-109 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+112 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |
@@ -73,6 +73,7 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` 
 | Learning | `save_procedure`, `run_procedure`, `list_procedures`, `delete_procedure`* (teach named routines in plain language), `remember`, `recall`, `list_memories`, `forget_memory`* |
 | Daily life | `daily_briefing`, `weather`, `calendar_events`, `public_holidays`, `world_clock`, `date_calc` |
 | Schedule & deadlines | `add_schedule_item` (deadlines, exams, classes, shifts, appointments; repeating; clash detection), `list_schedule` (one agenda: schedule + tasks + reminders + calendar), `list_deadlines` (countdowns, overdue), `update_schedule_item`, `delete_schedule_item`*, `find_free_time`, `schedule_followup`, `list_followups` |
+| Daily planning | `plan_my_day` (time-blocks your priorities around fixed commitments), `show_day_plan`, `review_my_day` (marks done, carries the rest to tomorrow, streaks) |
 | Conversation | `ask_user` (Jarvis asks you mid-task when a detail would change the result) |
 | Tasks & reminders | `add_task`, `list_tasks`, `complete_task`, `update_task`, `delete_task`*, `set_reminder`, `list_reminders`, `cancel_reminder`, `add_note`, `search_notes`, `delete_note`* |
 | People | `save_contact`, `find_contact`, `upcoming_birthdays` |
@@ -169,9 +170,22 @@ Jarvis behaves like a partner, not a command line:
   9am", "20 Nov", "in 3 days", "end of the month"; day-first by default (`user.date_order: MDY` to change). A date
   whose weekday doesn't match (e.g. "Sunday 30 November" when the 30th is a Monday) makes Jarvis ask you.
 
+## Daily planning ritual
+
+- **Morning** (`planning.morning_time`, or your first launch after it, before 13:00): Jarvis shows what's already fixed
+  and asks *"What's your plan for today? Tell me your top priorities and roughly how long each takes."*
+- **You answer in your own words** ("thesis chapter 2 first, about 2 hours, then emails, gym at 6"). The model only
+  extracts items, durations and priority; a deterministic scheduler places them in the free gaps around classes,
+  meetings and shifts, most important first, with 10-minute buffers. Your own times are kept, clashes are flagged,
+  and anything that doesn't fit is named so you can move it to tomorrow. Telling it a new plan replaces the old one.
+- **During the day**: a nudge 5 minutes before each block (`planning.block_reminders`). `/plan` shows progress.
+- **Evening** (`planning.evening_time`): *"How did today go? Here's what you planned: 1... 2... 3... Which numbers
+  did you finish?"* Finished items complete matching tasks; unfinished ones become tasks due tomorrow unless you drop
+  them; consecutive reviewed days count as a streak.
+
 ## Commands
 
-`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/schedule`, `/reset`, `/debug`, `/help`, `/exit`.
+`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/schedule`, `/plan`, `/reset`, `/debug`, `/help`, `/exit`.
 
 ## Measuring smartness
 

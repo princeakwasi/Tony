@@ -23,13 +23,14 @@ CREATE TABLE IF NOT EXISTS followups (
   id INTEGER PRIMARY KEY, question TEXT NOT NULL, context TEXT DEFAULT '', due TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL);
 """
-KINDS = ["deadline", "exam", "class", "meeting", "appointment", "event", "shift", "other"]
+KINDS = ["deadline", "exam", "class", "meeting", "appointment", "event", "shift", "plan", "other"]
 RECURRENCES = ["none", "daily", "weekdays", "weekly", "biweekly", "monthly"]
 DEFAULT_REMINDERS = {  # minutes before
     "deadline": [4320, 1440, 180, 0], "exam": [4320, 1440, 120], "meeting": [1440, 30], "appointment": [1440, 60],
-    "event": [1440, 60], "class": [30], "shift": [60], "other": [60],
+    "event": [1440, 60], "class": [30], "shift": [60], "plan": [5], "other": [60],
 }
 POINT_IN_TIME = {"deadline"}  # no duration; never "busy" for free-time purposes
+FLEXIBLE = {"plan"}          # self-planned blocks: movable, so not hard clashes or busy time
 
 
 def _iso(d: dt.datetime) -> str:
@@ -138,7 +139,7 @@ class ScheduleStore:
         if end <= start:
             return []
         return [o for o in self.agenda(start - dt.timedelta(days=1), end)
-                if o["id"] != exclude and o["kind"] not in POINT_IN_TIME and not o["all_day"]
+                if o["id"] != exclude and o["kind"] not in POINT_IN_TIME | FLEXIBLE and not o["all_day"]
                 and o["occ_start"] < end and o["occ_end"] > start]
 
     # ---- alerts ----------------------------------------------------------------

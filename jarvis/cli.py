@@ -24,6 +24,7 @@ HELP = """[bold]Commands[/bold]
   /notes                          list recent notes
   /reminders                      list upcoming reminders
   /schedule                       today's agenda and upcoming deadlines
+  /plan                           today's plan and progress
   /reset                          start a new conversation (memory is kept)
   /debug                          toggle tool/memory trace
   /help, /exit"""
@@ -104,6 +105,10 @@ def command(line: str, app, ui: UI) -> bool:
     elif cmd == "notes":
         for n in app.memory.search_notes(""):
             console.print(f"#{n['id']} {n['text']}")
+    elif cmd == "plan":
+        from jarvis.skills.base import SkillContext
+        from jarvis.skills.planning_skills import ShowDayPlan
+        console.print(ShowDayPlan(SkillContext(config=app.cfg, memory=app.memory)).run())
     elif cmd == "schedule":
         from jarvis.skills.schedule_skills import ListDeadlines, ListSchedule
         from jarvis.skills.base import SkillContext

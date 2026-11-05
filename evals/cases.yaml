@@ -157,3 +157,7 @@
 - {prompt: "When am I free on Wednesday?", expected: find_free_time}
 - {prompt: "Check in with me after my driving test on Saturday to ask how it went", expected: schedule_followup}
 - {prompt: "What check-ins have you planned for me?", expected: list_followups}
+- {prompt: "Today I want to finish thesis chapter 2, reply to emails and go to the gym at 6pm", expected: plan_my_day}
+- {prompt: "Plan my day: revise for the exam first, then laundry and call Kofi", expected: plan_my_day}
+- {prompt: "What's next on my plan for today?", expected: show_day_plan}
+- {prompt: "I finished 1 and 3 today, drop the laundry", expected: review_my_day}

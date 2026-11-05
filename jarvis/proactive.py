@@ -26,8 +26,9 @@ def _label(minutes: int) -> str:
 
 
 class Proactive:
-    def __init__(self, memory, followup_gap_minutes: int = 30):
+    def __init__(self, memory, followup_gap_minutes: int = 30, config: dict | None = None):
         self.memory = memory
+        self.planning = (config or {}).get("planning", {"enabled": False})
         self.gap = dt.timedelta(minutes=followup_gap_minutes)
         self._last_followup: dt.datetime | None = None
 
@@ -68,8 +69,11 @@ class Proactive:
                 f"{o['title']} {humanize_delta(o['occ_start'], now)} ({o['occ_start']:%a %H:%M})" for o in deadlines[:4]) + ".")
         if overdue:
             bits.append(f"Overdue: {', '.join(t['title'] for t in overdue[:3])}.")
-        q = self._take_followup(now)
-        if q:
+        plan_q = self._planning_question(now, greeting=True)
+        q = None if plan_q else self._take_followup(now)
+        if plan_q:
+            bits.append(plan_q)
+        elif q:
             bits.append(q)
         elif deadlines:
             bits.append(f"How's {deadlines[0]['title']} coming along?")
@@ -93,10 +97,43 @@ class Proactive:
                 loc = f" @ {a['location']}" if a.get("location") else ""
                 msg = f"📅 {_label(a['offset']).capitalize()}: {a['title']}{loc} ({when:%a %H:%M})."
             out.append((msg, True))
-        q = self._take_followup(now)
-        if q:
-            out.append((q, False))
+        plan_q = self._planning_question(now)
+        if plan_q:
+            out.append((plan_q, True))
+        else:
+            q = self._take_followup(now)
+            if q:
+                out.append((q, False))
         return out
+
+    # ---- daily planning ritual -----------------------------------------------------
+    def _planning_question(self, now: dt.datetime, greeting: bool = False) -> str | None:
+        if not self.planning.get("enabled", False):
+            return None
+        from jarvis.memory.planning import plans
+        from jarvis.skills.planning_skills import fmt_plan
+
+        ps = plans(self.memory)
+        today = now.date()
+        p = ps.get(today) or {}
+        morning = dt.time.fromisoformat(self.planning.get("morning_time", "07:30"))
+        evening = dt.time.fromisoformat(self.planning.get("evening_time", "20:30"))
+        if (not p.get("items") and not p.get("asked_morning") and morning <= now.time() < dt.time(13, 0)):
+            ps.mark(today, asked_morning=1)
+            st = schedule(self.memory)
+            fixed = [o for o in st.agenda(now, now.replace(hour=23, minute=59)) if o["kind"] not in ("deadline", "plan")]
+            dl = [o for o in st.agenda(now, now + dt.timedelta(days=3)) if o["kind"] in ("deadline", "exam")]
+            ctx = []
+            if fixed and not greeting:  # the greeting already listed these
+                ctx.append("You already have " + ", ".join(f"{o['title']} at {o['occ_start']:%H:%M}" for o in fixed[:4]))
+            if dl and not greeting:
+                ctx.append(f"{dl[0]['title']} is due {humanize_delta(dl[0]['occ_start'], now)}")
+            lead = ("" if greeting else "Morning check-in. ") + (". ".join(ctx) + ". " if ctx else "")
+            return lead + "What's your plan for today? Tell me your top priorities and roughly how long each takes, and I'll block out your day."
+        if p.get("items") and not p.get("reviewed") and not p.get("asked_evening") and now.time() >= evening:
+            ps.mark(today, asked_evening=1)
+            return "How did today go? Here's what you planned:\n" + fmt_plan(p["items"]) + "\nWhich numbers did you finish?"
+        return None
 
     def _take_followup(self, now: dt.datetime) -> str | None:
         if self._last_followup and now - self._last_followup < self.gap:

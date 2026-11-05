@@ -92,6 +92,14 @@ blog:
   adsense_currency: USD
   # feeds: {ghana: [...], world: [...]}   # override the default news feeds
 
+planning:                        # daily planning ritual
+  enabled: true
+  morning_time: "07:30"          # Jarvis asks for your plan (or at first launch after this, before 13:00)
+  evening_time: "20:30"          # Jarvis reviews the day with you
+  day_start: "08:00"             # blocks are placed between these times
+  day_end: "21:00"
+  block_reminders: true          # nudge 5 minutes before each planned block
+
 files:
   allowed_dirs:                  # file skill is sandboxed to these
     - ~/Documents
