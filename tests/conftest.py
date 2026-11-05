@@ -10,7 +10,7 @@ from jarvis.memory import MemoryStore
 
 class HashEmbed:
     """Deterministic bag-of-words embedding so similarity tests don't need a model."""
-    dim = 64
+    dim = 1024
 
     def embed(self, texts):
         out = []

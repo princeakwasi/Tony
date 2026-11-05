@@ -46,7 +46,7 @@ class SkillRegistry:
         return self.skills.get(name)
 
     def _doc(self, s: Skill) -> str:
-        return f"{s.name.replace('_', ' ')}: {s.description}"
+        return f"{s.name.replace('_', ' ')}: {s.description} {s.keywords}".strip()
 
     def select(self, query: str, k: int) -> list[Skill]:
         pinned = [s for s in self.skills.values() if s.always_offer]

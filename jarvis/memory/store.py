@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS facts (
   id INTEGER PRIMARY KEY, text TEXT NOT NULL, embedding BLOB, source TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, tags TEXT DEFAULT '', created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reminders (
+  id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
 """
 FTS_SCHEMA = """
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, content='messages', content_rowid='id');
@@ -192,11 +194,40 @@ class MemoryStore:
             self.db.commit()
             return cur.rowcount > 0
 
+    # ---- reminders -----------------------------------------------------------
+    # `due` is stored as an aware ISO timestamp converted to UTC so string comparison orders correctly.
+    def add_reminder(self, text: str, due: dt.datetime) -> int:
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT INTO reminders(text, due, created) VALUES (?,?,?)",
+                (text, due.astimezone(dt.timezone.utc).isoformat(timespec="seconds"), _now()),
+            )
+            self.db.commit()
+            return cur.lastrowid
+
+    def _reminder_rows(self, where: str, params: tuple = ()) -> list[dict[str, Any]]:
+        with self.lock:
+            rows = self.db.execute(f"SELECT id, text, due FROM reminders WHERE {where} ORDER BY due", params).fetchall()
+        return [{**dict(r), "due": dt.datetime.fromisoformat(r["due"]).astimezone()} for r in rows]
+
+    def pending_reminders(self) -> list[dict[str, Any]]:
+        return self._reminder_rows("done=0")
+
+    def due_reminders(self, now: dt.datetime | None = None) -> list[dict[str, Any]]:
+        now = (now or dt.datetime.now().astimezone()).astimezone(dt.timezone.utc).isoformat(timespec="seconds")
+        return self._reminder_rows("done=0 AND due<=?", (now,))
+
+    def complete_reminder(self, rid: int) -> bool:
+        with self.lock:
+            cur = self.db.execute("UPDATE reminders SET done=1 WHERE id=? AND done=0", (rid,))
+            self.db.commit()
+            return cur.rowcount > 0
+
     def stats(self) -> dict[str, int]:
         with self.lock:
             return {
                 t: self.db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                for t in ("sessions", "messages", "facts", "notes")
+                for t in ("sessions", "messages", "facts", "notes", "reminders")
             }
 
     def close(self) -> None:

@@ -5,6 +5,7 @@ from .base import Skill, SkillError
 
 class AddNote(Skill):
     name = "add_note"
+    keywords = "note down jot todo write down idea"
     description = "Save a note, idea, todo or reminder text for the user to look up later."
     parameters = {
         "type": "object",

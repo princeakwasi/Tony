@@ -19,6 +19,7 @@ class Skill:
     parameters: ClassVar[dict[str, Any]] = {"type": "object", "properties": {}}
     risky: ClassVar[bool] = False       # requires user confirmation before running
     always_offer: ClassVar[bool] = False  # bypass relevance selection (keep this rare)
+    keywords: ClassVar[str] = ""          # extra retrieval terms/synonyms; not shown to the model
 
     def __init__(self, ctx: SkillContext):
         self.ctx = ctx

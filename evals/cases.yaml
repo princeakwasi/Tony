@@ -32,3 +32,28 @@
 - {prompt: "Write a haiku about the ocean", expected: none}
 - {prompt: "Explain what a hash map is in two sentences", expected: none}
 - {prompt: "Hi Jarvis, how are you?", expected: none}
+- {prompt: "What's the weather like in Kumasi?", expected: weather}
+- {prompt: "Will it rain in London tomorrow?", expected: weather}
+- {prompt: "How hot is it going to be this week in Lagos?", expected: weather}
+- {prompt: "Convert 250 US dollars to Ghana cedis", expected: currency_convert}
+- {prompt: "How much is 1000 euros in pounds?", expected: currency_convert}
+- {prompt: "Who was Kwame Nkrumah?", expected: wikipedia}
+- {prompt: "Give me an encyclopedia summary of photosynthesis", expected: wikipedia}
+- {prompt: "What are today's top headlines?", expected: news}
+- {prompt: "Any news about electric cars this week?", expected: news}
+- {prompt: "What time is it in Tokyo right now?", expected: world_clock}
+- {prompt: "Is it night time in New York now?", expected: world_clock}
+- {prompt: "How many days until 2027-01-01?", expected: date_calc}
+- {prompt: "What date is 90 days from today?", expected: date_calc}
+- {prompt: "What day of the week was 1957-03-06?", expected: date_calc}
+- {prompt: "Summarise the PDF ~/Documents/report.pdf", expected: read_document}
+- {prompt: "What does my CV.docx on the Desktop say about my experience?", expected: read_document}
+- {prompt: "Analyse ~/Documents/sales.csv with pandas and give me the monthly totals", expected: run_python}
+- {prompt: "Write and run a script that generates 10 random secure passwords", expected: run_python}
+- {prompt: "Open Spotify", expected: open_app}
+- {prompt: "Launch VS Code", expected: open_app}
+- {prompt: "Remind me in 20 minutes to check the oven", expected: set_reminder}
+- {prompt: "Set a timer for 5 minutes", expected: set_reminder}
+- {prompt: "Remind me at 17:30 to call mum", expected: set_reminder}
+- {prompt: "What reminders do I have?", expected: list_reminders}
+- {prompt: "Cancel reminder 3", expected: cancel_reminder}

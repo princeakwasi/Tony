@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import platform
+import re
+import shutil
+import subprocess
 import webbrowser
 
 from .base import Skill, SkillError
@@ -9,6 +13,7 @@ from .base import Skill, SkillError
 
 class SystemStatus(Skill):
     name = "system_status"
+    keywords = "ram memory cpu battery disk storage full laptop computer performance"
     description = "Get computer status: battery level and charging, CPU and memory usage, disk space, OS."
     parameters = {"type": "object", "properties": {}}
 
@@ -38,6 +43,40 @@ class OpenUrl(Skill):
         if not webbrowser.open(url):
             raise SkillError("no browser available")
         return f"Opened {url}"
+
+
+class OpenApp(Skill):
+    name = "open_app"
+    keywords = "launch start open application program app"
+    description = "Launch a desktop application on the computer, e.g. Spotify, VS Code, calculator, terminal, file manager."
+    parameters = {"type": "object", "properties": {"app": {"type": "string", "description": "application name"}}, "required": ["app"]}
+
+    def run(self, app: str) -> str:
+        app = app.strip()
+        if not re.fullmatch(r"[\w .+-]{1,60}", app):
+            raise SkillError("invalid application name")
+        system = platform.system()
+        try:
+            if system == "Darwin":
+                r = subprocess.run(["open", "-a", app], capture_output=True, text=True, timeout=15)
+                if r.returncode:
+                    raise SkillError(f"couldn't open '{app}': {r.stderr.strip()}")
+            elif system == "Windows":
+                os.startfile(app)  # type: ignore[attr-defined]  # resolves PATH and registered App Paths
+            else:
+                candidates = [app, app.lower(), app.lower().replace(" ", "-"), app.lower().replace(" ", "")]
+                exe = next((shutil.which(c) for c in candidates if shutil.which(c)), None)
+                if exe:
+                    subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                elif shutil.which("gtk-launch"):
+                    r = subprocess.run(["gtk-launch", candidates[2]], capture_output=True, text=True, timeout=15)
+                    if r.returncode:
+                        raise SkillError(f"couldn't find an app called '{app}'")
+                else:
+                    raise SkillError(f"couldn't find an app called '{app}'")
+        except OSError as e:
+            raise SkillError(f"couldn't open '{app}': {e}") from e
+        return f"Opened {app}."
 
 
 def now_string() -> str:

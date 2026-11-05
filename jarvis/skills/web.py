@@ -10,6 +10,8 @@ UA = "Mozilla/5.0 (compatible; JarvisAssistant/0.1)"
 
 class WebSearch(Skill):
     name = "web_search"
+    always_offer = True
+    keywords = "google look up find online internet latest current who won reviews price"
     description = "Search the internet for current information, news, facts, prices, docs. Returns titles, URLs and snippets."
     parameters = {
         "type": "object",
@@ -36,6 +38,7 @@ class WebSearch(Skill):
 
 class FetchPage(Skill):
     name = "fetch_page"
+    keywords = "url link http https website article webpage summarise read"
     description = "Download a web page by URL and return its readable text. Use after web_search to read a result."
     parameters = {
         "type": "object",

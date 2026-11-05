@@ -7,6 +7,7 @@ from .base import Skill, SkillError
 
 class Shell(Skill):
     name = "run_shell"
+    keywords = "terminal command line bash git pip ls df"
     description = "Run a shell command on the user's computer and return its output. Always asks the user first."
     parameters = {
         "type": "object",

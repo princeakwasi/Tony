@@ -32,22 +32,30 @@ def main() -> int:
     ap.add_argument("--config")
     ap.add_argument("--offline", action="store_true")
     ap.add_argument("--only", help="provider/model label to test")
+    ap.add_argument("--selection-only", action="store_true", help="only measure skill retrieval (no LLM calls)")
     ap.add_argument("--cases", default=str(Path(__file__).with_name("cases.yaml")))
     a = ap.parse_args()
 
     cases = yaml.safe_load(open(a.cases, encoding="utf-8"))
     db = Path(tempfile.mkdtemp()) / "eval.db"
     app = build_app(a.config, offline=a.offline, db_path=db, learn=False)
-    backends = [b for b in app.router.chains.get("chat", []) if not a.only or b.label == a.only]
-    if not backends:
-        print("No backends to test (missing API keys? wrong --only label?)")
-        return 1
-
     system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block([], ""))
     k = app.cfg.get("agent", {}).get("top_k_skills", 5)
     selected = {c["prompt"]: app.registry.select(c["prompt"], k) for c in cases}
     recall_hits = sum(c["expected"] == "none" or c["expected"] in {s.name for s in selected[c["prompt"]]} for c in cases)
-    print(f"skill selection recall@{k}: {recall_hits}/{len(cases)} (embeddings {'on' if app.embedder.available else 'OFF - keyword fallback'})\n")
+    print(f"skill selection recall@{k}: {recall_hits}/{len(cases)} (embeddings {'on' if app.embedder.available else 'OFF - keyword fallback'})")
+    for c in cases:
+        names = [s.name for s in selected[c["prompt"]]]
+        if c["expected"] != "none" and c["expected"] not in names:
+            print(f"  not offered: {c['expected']:<16} | {c['prompt'][:60]}  (got {', '.join(names)})")
+    print()
+    if a.selection_only:
+        return 0
+
+    backends = [b for b in app.router.chains.get("chat", []) if not a.only or b.label == a.only]
+    if not backends:
+        print("No backends to test (missing API keys? wrong --only label?)")
+        return 1
 
     for b in backends:
         single = Router({"chat": [b]})

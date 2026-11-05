@@ -10,6 +10,9 @@ from rich.table import Table
 
 from jarvis.app import build_app
 from jarvis.llm.router import AllProvidersFailed
+from jarvis.notify import desktop_notify
+from jarvis.scheduler import ReminderWatcher
+from jarvis.skills.reminders import fmt_due
 
 console = Console()
 
@@ -19,6 +22,7 @@ HELP = """[bold]Commands[/bold]
   /memory                         list long-term facts
   /forget <id>                    delete a fact
   /notes                          list recent notes
+  /reminders                      list upcoming reminders
   /reset                          start a new conversation (memory is kept)
   /debug                          toggle tool/memory trace
   /help, /exit"""
@@ -81,6 +85,12 @@ def command(line: str, app, ui: UI) -> bool:
     elif cmd == "notes":
         for n in app.memory.search_notes(""):
             console.print(f"#{n['id']} {n['text']}")
+    elif cmd == "reminders":
+        rs = app.memory.pending_reminders()
+        if not rs:
+            console.print("No upcoming reminders.")
+        for r in rs:
+            console.print(f"#{r['id']} {fmt_due(r['due'])}: {r['text']}")
     elif cmd == "model":
         if len(args) == 2:
             console.print("Pinned." if app.router.pin(args[0], args[1]) else "Not in that chain. See /model.")
@@ -119,6 +129,12 @@ def main(argv: list[str] | None = None) -> int:
         app.agent.wait_background(timeout=60)
         return 0
 
+    def fire(r: dict) -> None:
+        console.print(f"\n\a[bold magenta]⏰ Reminder:[/bold magenta] {r['text']}")
+        desktop_notify("Jarvis reminder", r["text"])
+
+    watcher = ReminderWatcher(app.memory, fire)
+    watcher.start()
     console.print(f"[bold cyan]Jarvis[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
     while True:
         try:
@@ -135,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             ask(line)
         except KeyboardInterrupt:
             console.print("\n[dim](interrupted)[/dim]")
+    watcher.stop()
     console.print("[dim]Saving memory…[/dim]")
     app.agent.wait_background(timeout=30)
     return 0

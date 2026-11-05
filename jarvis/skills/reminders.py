@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import datetime as dt
+
+from .base import Skill, SkillError
+
+FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%H:%M")
+
+
+def parse_when(in_minutes: float | None, at: str | None, now: dt.datetime | None = None) -> dt.datetime:
+    now = now or dt.datetime.now().astimezone()
+    if in_minutes is not None:
+        if in_minutes <= 0:
+            raise SkillError("in_minutes must be positive")
+        return now + dt.timedelta(minutes=in_minutes)
+    if not at:
+        raise SkillError("give either in_minutes or at")
+    at = at.strip()
+    try:
+        d = dt.datetime.fromisoformat(at)
+        return d.astimezone() if d.tzinfo else d.replace(tzinfo=now.tzinfo)
+    except ValueError:
+        pass
+    for fmt in FORMATS:
+        try:
+            d = dt.datetime.strptime(at, fmt)
+        except ValueError:
+            continue
+        if fmt == "%H:%M":  # time only: today, or tomorrow if already past
+            d = now.replace(hour=d.hour, minute=d.minute, second=0, microsecond=0)
+            return d if d > now else d + dt.timedelta(days=1)
+        return d.replace(tzinfo=now.tzinfo)
+    raise SkillError(f"can't read time '{at}'; use 'YYYY-MM-DD HH:MM' or in_minutes")
+
+
+def fmt_due(d: dt.datetime) -> str:
+    today = dt.datetime.now().astimezone().date()
+    day = "today" if d.date() == today else "tomorrow" if d.date() == today + dt.timedelta(days=1) else f"{d:%a %d %b}"
+    return f"{day} at {d:%H:%M}"
+
+
+class SetReminder(Skill):
+    name = "set_reminder"
+    keywords = "remind timer alarm alert later minutes hours"
+    description = ("Set a reminder or timer that alerts the user later. Use in_minutes for relative times "
+                   "('in 20 minutes' -> 20, 'in 2 hours' -> 120) or at for clock times ('YYYY-MM-DD HH:MM' or 'HH:MM').")
+    parameters = {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string", "description": "what to remind about"},
+            "in_minutes": {"type": "number"},
+            "at": {"type": "string"},
+        },
+        "required": ["text"],
+    }
+
+    def run(self, text: str, in_minutes: float | None = None, at: str | None = None) -> str:
+        due = parse_when(in_minutes, at)
+        if due < dt.datetime.now().astimezone():
+            raise SkillError(f"{due:%Y-%m-%d %H:%M} is in the past")
+        rid = self.ctx.memory.add_reminder(text, due)
+        return f"Reminder #{rid} set for {fmt_due(due)}: {text}"
+
+
+class ListReminders(Skill):
+    name = "list_reminders"
+    description = "List the user's upcoming reminders and timers."
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        rs = self.ctx.memory.pending_reminders()
+        return "\n".join(f"#{r['id']} {fmt_due(r['due'])}: {r['text']}" for r in rs) or "No upcoming reminders."
+
+
+class CancelReminder(Skill):
+    name = "cancel_reminder"
+    description = "Cancel an upcoming reminder or timer by its number."
+    parameters = {"type": "object", "properties": {"reminder_id": {"type": "integer"}}, "required": ["reminder_id"]}
+
+    def run(self, reminder_id: int) -> str:
+        if not self.ctx.memory.complete_reminder(reminder_id):
+            raise SkillError(f"no pending reminder #{reminder_id}")
+        return f"Cancelled reminder #{reminder_id}."

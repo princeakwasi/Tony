@@ -15,6 +15,7 @@ class Remember(Skill):
 
 class Recall(Skill):
     name = "recall"
+    keywords = "remember discussed talked last week before previously"
     description = "Search long-term memory and past conversations, e.g. 'what did we discuss about X', 'what do you know about me'."
     parameters = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
 

@@ -16,6 +16,9 @@ providers:
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
 
+user:
+  location: ""                   # default city for weather, e.g. "Accra"
+
 # Each role is an ordered fallback chain. Providers whose API key is missing are skipped.
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
 roles:
@@ -38,12 +41,15 @@ embeddings:
 
 agent:
   max_steps: 6                   # tool-call rounds per request
-  top_k_skills: 5                # skills offered to the model per request (keeps small models accurate)
+  top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
   history_char_budget: 12000     # older turns are summarised beyond this
   facts_per_turn: 5              # long-term facts injected into each prompt
 
 memory:
   db_path: ~/.jarvis/jarvis.db
+
+python:
+  workdir: ~/jarvis-workspace    # run_python executes here, so scripts can read/write your files
 
 files:
   allowed_dirs:                  # file skill is sandboxed to these

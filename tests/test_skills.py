@@ -10,19 +10,22 @@ def test_discovery_finds_all_starter_skills(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
     assert {"web_search", "fetch_page", "calculator", "read_file", "list_dir", "search_files", "write_file",
             "run_shell", "system_status", "open_url", "add_note", "search_notes", "delete_note",
-            "remember", "recall"} <= set(reg.skills)
+            "remember", "recall", "weather", "currency_convert", "wikipedia", "news", "world_clock",
+            "date_calc", "read_document", "run_python", "open_app", "set_reminder", "list_reminders",
+            "cancel_reminder"} <= set(reg.skills)
 
 
 def test_selection_ranks_relevant_skill_first(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
-    picked = [s.name for s in reg.select("evaluate this math expression", k=3)]
-    assert picked[0] == "calculator"
-    assert len(picked) == 3
+    picked = reg.select("evaluate this math expression", k=3)
+    assert picked[0].name == "web_search"  # always offered, listed first
+    ranked = [s.name for s in picked if not s.always_offer]
+    assert ranked[0] == "calculator" and len(ranked) == 3
 
 
 def test_selection_keyword_fallback_without_embeddings(memory):
     reg = SkillRegistry.discover(SkillContext(memory=memory))
-    assert reg.select("search the internet for news", k=3)[0].name == "web_search"
+    assert [s.name for s in reg.select("convert dollars to euros", k=3)][1] == "currency_convert"
 
 
 def test_validate_reports_missing_and_wrong_types(memory):

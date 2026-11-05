@@ -29,6 +29,7 @@ class _FileSkill(Skill):
 
 class ReadFile(_FileSkill):
     name = "read_file"
+    keywords = "open file contents txt md notes.md say"
     description = "Read a text file from the user's allowed folders."
     parameters = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
 

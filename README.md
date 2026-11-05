@@ -53,9 +53,18 @@ user text
 
 ## Skills
 
-`web_search`, `fetch_page`, `calculator`, `read_file`, `list_dir`, `search_files`, `write_file`*, `run_shell`*,
-`system_status`, `open_url`, `add_note`, `search_notes`, `delete_note`*, `remember`, `recall`.
-\* asks for confirmation before running. File skills are sandboxed to `files.allowed_dirs`.
+| Area | Skills |
+|---|---|
+| Web & knowledge | `web_search` (always offered), `fetch_page`, `news`, `wikipedia` |
+| Everyday | `weather`, `currency_convert`, `world_clock`, `date_calc`, `calculator` |
+| Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` (fire in the terminal + desktop notification, even if missed while closed) |
+| Files & docs | `read_file`, `list_dir`, `search_files`, `write_file`*, `read_document` (PDF, DOCX, CSV) |
+| Computer | `open_app`, `open_url`, `system_status`, `run_shell`*, `run_python`* |
+| Memory & notes | `remember`, `recall`, `add_note`, `search_notes`, `delete_note`* |
+
+\* asks for confirmation before running (the code/command is shown). File skills are sandboxed to `files.allowed_dirs`.
+`run_python` is not a security sandbox; the confirmation is the guard. All external APIs used are free and keyless
+(Open-Meteo, open.er-api.com, Wikipedia, DuckDuckGo).
 
 ### Adding a skill
 
@@ -69,6 +78,7 @@ class Weather(Skill):
     description = "Current weather for a city."   # the model and the skill selector both read this
     parameters = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
     risky = False
+    keywords = "forecast rain temperature hot cold"   # optional: retrieval synonyms, not shown to the model
 
     def run(self, city: str) -> str:
         ...  # return text; raise SkillError("reason") for expected failures
@@ -79,13 +89,14 @@ Then add a few cases to `evals/cases.yaml`.
 
 ## Commands
 
-`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reset`, `/debug`, `/help`, `/exit`.
+`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/reset`, `/debug`, `/help`, `/exit`.
 
 ## Measuring smartness
 
 ```bash
 python evals/run_evals.py            # every backend in the chat chain
 python evals/run_evals.py --offline
+python evals/run_evals.py --selection-only   # retrieval only, no LLM calls
 ```
 
 Reports skill-selection recall and per-model tool-choice accuracy. Use it before changing prompts, models or
