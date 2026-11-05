@@ -3,6 +3,22 @@
 A local-first personal assistant: an agent loop with pluggable skills, long-term memory, and a swappable LLM backend.
 Runs on free cloud tiers (Groq, Gemini, OpenRouter) or fully offline via Ollama.
 
+
+## Quick start — just double-click
+
+The first double-click sets everything up (a private Python environment, Tony and its dependencies, and it offers to
+save a free API key); every double-click after that just starts Tony.
+
+- **Windows:** double-click **`setup.bat`**.
+- **macOS:** double-click **`setup.command`**. The first time, macOS may say "unidentified developer" — right-click it,
+  choose **Open**, then **Open** again. (If it won't run, open Terminal in this folder and run `chmod +x setup.command` once.)
+- **Linux:** make it runnable once (`chmod +x setup.sh`), then double-click **`setup.sh`** and choose *Run in Terminal*
+  (or run `./setup.sh`).
+
+You need Python 3.10+ installed first (the launcher links you to the download if it's missing). On first run it asks for
+a free Groq API key (from https://console.groq.com/keys) — paste it and Tony works; leave it blank to use a local
+Ollama model instead. To have it also answer on your phone, edit the last line to `-m jarvis --telegram`.
+
 ## Setup (laptop, 12GB RAM)
 
 ```bash
