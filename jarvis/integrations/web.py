@@ -1,0 +1,238 @@
+"""A local web dashboard for Tony: chat in the browser and see tasks, schedule, deadlines, memory and reminders.
+
+Dependency-free (Python's http.server). Bound to localhost by default — it has no authentication, so it must not
+be exposed to a network. Chat runs on a worker thread; approval prompts from risky tools surface to the browser as
+a dialog (the same pending/respond pattern as the Telegram bot) and the agent waits for the click.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from jarvis import channels
+
+log = logging.getLogger(__name__)
+PAGE = Path(__file__).with_name("dashboard.html")
+RESPONSE_WAIT = 300  # seconds to wait for the user to answer an approval dialog
+
+
+class Turn:
+    def __init__(self, message: str):
+        self.id = uuid.uuid4().hex[:12]
+        self.message = message
+        self.status = "running"          # running | awaiting | done | error
+        self.answer = ""
+        self.pending: dict | None = None  # {kind: confirm|ask, text, options}
+        self.event = threading.Event()
+        self.response = None
+
+
+class WebChannel:
+    """Routes a turn's confirmations/questions to the browser and blocks until it answers."""
+
+    def __init__(self, turn: Turn):
+        self.turn = turn
+
+    def _await(self, pending: dict):
+        self.turn.response = None
+        self.turn.pending = pending
+        self.turn.status = "awaiting"
+        self.turn.event.clear()
+        got = self.turn.event.wait(RESPONSE_WAIT)
+        self.turn.pending = None
+        self.turn.status = "running"
+        return self.turn.response if got else None
+
+    def confirm(self, desc: str) -> bool:
+        return self._await({"kind": "confirm", "text": desc}) is True
+
+    def ask(self, question: str, options: list[str]) -> str | None:
+        return self._await({"kind": "ask", "text": question, "options": options})
+
+
+class Dashboard:
+    def __init__(self, app):
+        self.app = app
+        self.turns: dict[str, Turn] = {}
+        self._lock = threading.Lock()
+
+    # ---- data the dashboard shows ------------------------------------------------
+    def state(self) -> dict:
+        from jarvis.config import assistant_name
+        from jarvis.memory.personal import personal
+        from jarvis.memory.schedule import schedule
+        from jarvis.skills.schedule_skills import ListDeadlines, ListSchedule
+        from jarvis.skills.base import SkillContext
+
+        app = self.app
+        pd = personal(app.memory)
+        ctx = SkillContext(config=app.cfg, memory=app.memory)
+        tasks = [{"id": t["id"], "title": t["title"], "due": t["due"], "priority": t["priority"], "project": t["project"]}
+                 for t in pd.list_tasks("open")[:40]]
+        sched = schedule(app.memory)
+        import datetime as dt
+        now = dt.datetime.now().astimezone()
+        agenda = [{"title": o["title"], "kind": o["kind"], "start": o["occ_start"].isoformat(timespec="minutes"),
+                   "all_day": bool(o["all_day"])}
+                  for o in sched.agenda(now, now + dt.timedelta(days=7))[:30]]
+        facts = [{"id": f["id"], "text": f["text"]} for f in app.memory.list_facts()[:60]]
+        reminders = [{"id": r["id"], "text": r["text"], "due": r["due"].isoformat(timespec="minutes")}
+                     for r in app.memory.pending_reminders()[:20]]
+        return {
+            "name": assistant_name(app.cfg),
+            "approval": app.agent.approval.mode,
+            "model": (app.router.describe().get("chat") or ["(none)"])[0],
+            "offline": app.router.mode == "offline" if hasattr(app.router, "mode") else False,
+            "skills": len(app.registry.skills),
+            "tasks": tasks, "schedule": agenda, "deadlines_text": ListDeadlines(ctx).run(days=30),
+            "facts": facts, "reminders": reminders,
+        }
+
+    # ---- chat turns --------------------------------------------------------------
+    def start_turn(self, message: str) -> str:
+        turn = Turn(message)
+        with self._lock:
+            self.turns[turn.id] = turn
+            # keep only the most recent handful
+            for old in list(self.turns)[:-8]:
+                self.turns.pop(old, None)
+        threading.Thread(target=self._run, args=(turn,), daemon=True).start()
+        return turn.id
+
+    def _run(self, turn: Turn) -> None:
+        from jarvis.llm.router import AllProvidersFailed
+
+        channels.use(WebChannel(turn))
+        try:
+            with self.app.lock:
+                turn.answer = self.app.agent.run(turn.message)
+            turn.status = "done"
+        except AllProvidersFailed as e:
+            turn.answer = f"No AI model is reachable right now ({str(e).splitlines()[-1][:160]})."
+            turn.status = "error"
+        except Exception as e:  # pragma: no cover - defensive
+            log.exception("web turn failed")
+            turn.answer = f"Something went wrong: {type(e).__name__}: {e}"
+            turn.status = "error"
+
+    def turn_state(self, turn_id: str) -> dict | None:
+        t = self.turns.get(turn_id)
+        if not t:
+            return None
+        return {"status": t.status, "answer": t.answer, "pending": t.pending}
+
+    def respond(self, turn_id: str, value) -> bool:
+        t = self.turns.get(turn_id)
+        if not t or t.status != "awaiting":
+            return False
+        t.response = value
+        t.event.set()
+        return True
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    @property
+    def dash(self) -> Dashboard:
+        return self.server.dashboard  # type: ignore[attr-defined]
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj).encode(), "application/json")
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except json.JSONDecodeError:
+            return {}
+
+    def do_GET(self):
+        if self.path == "/" or self.path.startswith("/?"):
+            try:
+                html = PAGE.read_text(encoding="utf-8")
+            except OSError:
+                html = "<h1>dashboard.html missing</h1>"
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if self.path == "/api/state":
+            return self._json(self.dash.state())
+        if self.path.startswith("/api/turn"):
+            tid = self.path.split("id=", 1)[1] if "id=" in self.path else ""
+            st = self.dash.turn_state(tid)
+            return self._json(st) if st else self._json({"error": "unknown turn"}, 404)
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        data = self._body()
+        if self.path == "/api/chat":
+            msg = (data.get("message") or "").strip()
+            if not msg:
+                return self._json({"error": "empty message"}, 400)
+            return self._json({"turn_id": self.dash.start_turn(msg)})
+        if self.path == "/api/respond":
+            ok = self.dash.respond(data.get("turn_id", ""), data.get("value"))
+            return self._json({"ok": ok})
+        self._json({"error": "not found"}, 404)
+
+
+class DashboardServer:
+    def __init__(self, app, host: str = "127.0.0.1", port: int = 8765):
+        self.dashboard = Dashboard(app)
+        self.httpd = ThreadingHTTPServer((host, port), Handler)
+        self.httpd.dashboard = self.dashboard  # type: ignore[attr-defined]
+        self.host, self.port = host, self.httpd.server_address[1]
+
+    @property
+    def url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    def serve_forever(self):
+        self.httpd.serve_forever()
+
+    def start(self):
+        threading.Thread(target=self.serve_forever, daemon=True, name="dashboard").start()
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+def run_service(app, open_browser: bool = True) -> int:
+    import webbrowser
+
+    cfg = app.cfg.get("dashboard", {})
+    srv = DashboardServer(app, cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765)))
+    from jarvis.runtime import Runtime
+    rt = Runtime(app, [])
+    rt.start()
+    srv.start()
+    print(f"Tony's dashboard is running at {srv.url}  (Ctrl-C to stop)")
+    if open_browser:
+        try:
+            webbrowser.open(srv.url)
+        except Exception:
+            pass
+    try:
+        import time
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.stop()
+        rt.stop()
+        from jarvis.app import close_browser
+        close_browser(app)
+        app.agent.end_current_session()
+    return 0

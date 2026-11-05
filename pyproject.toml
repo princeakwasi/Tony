@@ -37,6 +37,9 @@ browser = ["playwright>=1.40"]
 [project.scripts]
 jarvis = "jarvis.cli:main"
 
+[tool.setuptools.package-data]
+"jarvis.integrations" = ["*.html"]
+
 [tool.setuptools.packages.find]
 include = ["jarvis*"]
 

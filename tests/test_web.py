@@ -1,0 +1,123 @@
+import json
+import time
+
+import httpx
+import pytest
+
+from conftest import ScriptedLLM, call
+from jarvis import channels
+from jarvis.agent import Agent
+from jarvis.app import App
+from jarvis.approval import ApprovalPolicy
+from jarvis.integrations.web import DashboardServer
+from jarvis.llm.router import Router
+from jarvis.memory.personal import personal
+from jarvis.skills import SkillContext, SkillRegistry
+
+
+def make_app(memory, embedder, replies, approval="actions"):
+    llm = ScriptedLLM(replies)
+    router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'] * 20)]})
+    cfg = {"approval": {"mode": approval}}
+    ctx = SkillContext(config=cfg, memory=memory, router=router)
+    reg = SkillRegistry.discover(ctx, embedder)
+    ctx.registry = reg
+    agent = Agent(router, reg, memory, confirm=channels.confirm, top_k_skills=40, learn=False)
+    agent.approval = ApprovalPolicy(approval)
+    return App(cfg, router, embedder, memory, reg, agent)
+
+
+@pytest.fixture
+def server(memory, embedder):
+    app = make_app(memory, embedder, ["Hello from Tony."])
+    srv = DashboardServer(app, "127.0.0.1", 0)
+    srv.start()
+    yield srv, app
+    srv.stop()
+
+
+def get(srv, path):
+    return httpx.get(srv.url + path, timeout=5).json()
+
+
+def post(srv, path, body):
+    return httpx.post(srv.url + path, json=body, timeout=5).json()
+
+
+def wait_for(fn, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def test_serves_the_page(server):
+    srv, _ = server
+    r = httpx.get(srv.url + "/", timeout=5)
+    assert r.status_code == 200 and "<title>Tony</title>" in r.text and "Message Tony" in r.text
+
+
+def test_state_reflects_real_data(server):
+    srv, app = server
+    personal(app.memory).add_task("submit visa", priority="high")
+    app.memory.upsert_fact("User lives in Kumasi.")
+    s = get(srv, "/api/state")
+    assert s["name"] and s["approval"] == "actions" and s["skills"] > 100
+    assert any(t["title"] == "submit visa" and t["priority"] == "high" for t in s["tasks"])
+    assert any("Kumasi" in f["text"] for f in s["facts"])
+
+
+def test_chat_turn_runs_and_returns_answer(server):
+    srv, _ = server
+    tid = post(srv, "/api/chat", {"message": "hi"})["turn_id"]
+    done = wait_for(lambda: (lambda t: t if t["status"] in ("done", "error") else None)(get(srv, "/api/turn?id=" + tid)))
+    assert done["status"] == "done" and done["answer"] == "Hello from Tony."
+
+
+def test_empty_message_rejected(server):
+    srv, _ = server
+    assert httpx.post(srv.url + "/api/chat", json={"message": "  "}, timeout=5).status_code == 400
+
+
+def test_approval_dialog_flow_decline(memory, embedder):
+    # a risky tool must surface as a pending confirm; declining stops it
+    app = make_app(memory, embedder, [call("run_shell", '{"command": "rm -rf /"}'), "Okay, I won't."])
+    srv = DashboardServer(app, "127.0.0.1", 0)
+    srv.start()
+    try:
+        tid = post(srv, "/api/chat", {"message": "delete everything"})["turn_id"]
+        pending = wait_for(lambda: (lambda t: t["pending"] if t.get("pending") else None)(get(srv, "/api/turn?id=" + tid)))
+        assert pending["kind"] == "confirm" and "rm -rf /" in pending["text"]
+        assert post(srv, "/api/respond", {"turn_id": tid, "value": False})["ok"] is True
+        done = wait_for(lambda: (lambda t: t if t["status"] == "done" else None)(get(srv, "/api/turn?id=" + tid)))
+        assert done["answer"] == "Okay, I won't."
+    finally:
+        srv.stop()
+
+
+def test_approval_dialog_flow_allow(memory, embedder, tmp_path):
+    app = make_app(memory, embedder, [call("write_file", json.dumps({"path": "note.txt", "content": "hi"})), "Saved it."])
+    app.cfg["files"] = {"allowed_dirs": [str(tmp_path)]}
+    srv = DashboardServer(app, "127.0.0.1", 0)
+    srv.start()
+    try:
+        tid = post(srv, "/api/chat", {"message": "save note.txt with hi"})["turn_id"]
+        wait_for(lambda: get(srv, "/api/turn?id=" + tid).get("pending"))
+        post(srv, "/api/respond", {"turn_id": tid, "value": True})
+        done = wait_for(lambda: (lambda t: t if t["status"] == "done" else None)(get(srv, "/api/turn?id=" + tid)))
+        assert done["answer"] == "Saved it." and (tmp_path / "note.txt").read_text() == "hi"
+    finally:
+        srv.stop()
+
+
+def test_unknown_turn_404(server):
+    srv, _ = server
+    assert httpx.get(srv.url + "/api/turn?id=nope", timeout=5).status_code == 404
+
+
+def test_respond_to_non_awaiting_is_noop(server):
+    srv, _ = server
+    assert post(srv, "/api/respond", {"turn_id": "nope", "value": True})["ok"] is False

@@ -190,6 +190,21 @@ Jarvis behaves like a partner, not a command line:
   9am", "20 Nov", "in 3 days", "end of the month"; day-first by default (`user.date_order: MDY` to change). A date
   whose weekday doesn't match (e.g. "Sunday 30 November" when the 30th is a Monday) makes Jarvis ask you.
 
+## Web dashboard
+
+Prefer a browser to the terminal? Run:
+
+```bash
+jarvis dashboard        # opens http://127.0.0.1:8765 in your browser
+# or alongside the terminal / Telegram:
+jarvis --dashboard
+```
+
+A local page where you chat with Tony and see your open tasks, the next 7 days, deadlines, reminders and what it
+remembers about you — all live. Risky actions pop up an allow/deny dialog (the same approval policy as everywhere
+else), and questions Tony asks mid-task appear as a prompt. It binds to `127.0.0.1` only and has no login, so keep
+it on your own machine — don't change `dashboard.host` to expose it to a network.
+
 ## Jarvis on your phone (Telegram)
 
 1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token.

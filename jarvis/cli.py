@@ -170,6 +170,14 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["dashboard"]:
+        logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+        from jarvis.integrations.web import run_service as dash_service
+        app = build_app(argv[1] if len(argv) > 1 else None, confirm=channels.confirm, ask=channels.ask)
+        if not app.router.chains.get("chat"):
+            console.print("[red]No chat providers available.[/red] Set GROQ_API_KEY / GEMINI_API_KEY, or use --offline.")
+            return 1
+        return dash_service(app)
     if argv[:1] == ["telegram"]:
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
         from jarvis.integrations.telegram import run_service
@@ -185,11 +193,12 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["blog-daily"]:
         from jarvis.blog_daily import main as blog_main
         return blog_main(argv[1] if len(argv) > 1 else None)
-    ap = argparse.ArgumentParser(prog="jarvis", epilog="subcommands: jarvis telegram | jarvis audit-password | jarvis google-auth | jarvis blog-daily")
+    ap = argparse.ArgumentParser(prog="jarvis", epilog="subcommands: jarvis dashboard | jarvis telegram | jarvis audit-password | jarvis google-auth | jarvis blog-daily")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("--offline", action="store_true", help="use only local Ollama models")
     ap.add_argument("--verbose", action="store_true", help="log LLM calls and errors")
     ap.add_argument("--telegram", action="store_true", help="also run the Telegram bot (TELEGRAM_BOT_TOKEN)")
+    ap.add_argument("--dashboard", action="store_true", help="also serve the web dashboard on localhost")
     ap.add_argument("prompt", nargs="*", help="one-shot prompt; omit for interactive mode")
     a = ap.parse_args(argv)
 
@@ -230,6 +239,13 @@ def main(argv: list[str] | None = None) -> int:
             console.print(f"[dim]Telegram bot running. Pairing code: {bot.pair_code} (send '/pair {bot.pair_code}' to your bot)[/dim]")
         except RuntimeError as e:
             console.print(f"[yellow]Telegram not started: {e}[/yellow]")
+    dash = None
+    if a.dashboard:
+        from jarvis.integrations.web import DashboardServer
+        dcfg = app.cfg.get("dashboard", {})
+        dash = DashboardServer(app, dcfg.get("host", "127.0.0.1"), int(dcfg.get("port", 8765)))
+        dash.start()
+        console.print(f"[dim]Dashboard at {dash.url}[/dim]")
     runtime = Runtime(app, outputs)
     runtime.start()
     console.print(f"[bold cyan]{name}[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
@@ -252,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             console.print("\n[dim](interrupted)[/dim]")
     runtime.stop()
+    if dash:
+        dash.stop()
     if bot:
         bot.stop()
     from jarvis.app import close_browser

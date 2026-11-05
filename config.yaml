@@ -121,6 +121,10 @@ planning:                        # daily planning ritual
   day_end: "21:00"
   block_reminders: true          # nudge 5 minutes before each planned block
 
+dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a local web page in your browser
+  host: 127.0.0.1                # localhost only; it has no login, do not expose it to a network
+  port: 8765
+
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
 
