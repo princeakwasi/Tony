@@ -344,6 +344,21 @@ read and understood — treat it exactly as you would a script someone sent you.
 
 The name the assistant calls itself is `assistant.name` in `config.yaml` (set to `Tony`). It flows into the system prompt, greetings, prompts and Telegram messages. The `jarvis` command, the `~/.jarvis/` data directory and the `JARVIS_*` environment variables keep their names so your existing setup and database keep working.
 
+## Voice: Tony talks back
+
+Tony can speak its replies aloud, using your OS's built-in voice — free, offline, no downloads.
+
+```bash
+jarvis --speak          # speak replies this session
+```
+
+Or toggle it live in the terminal with `/speak`, or set `voice.speak: true` in `config.yaml`
+(`voice.engine`: auto / macos / windows / linux / off; `voice.max_chars` caps how much it reads). Code blocks and
+links are stripped before speaking, and long replies are trimmed at a sentence.
+
+In the **web dashboard**, click the **Voice** toggle in the header — it speaks replies with the browser's own speech
+engine, so it works on any machine with no setup. (Talking *to* Tony by voice is the Telegram voice note, covered above.)
+
 ## Commands
 
 `/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/schedule`, `/plan`, `/reset`, `/debug`, `/help`, `/exit`.

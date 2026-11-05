@@ -64,6 +64,7 @@
       <span>model <b id="m-model">…</b></span>
       <span>approval <b id="m-approval">…</b></span>
       <span><b id="m-skills">…</b> skills</span>
+      <button id="speakbtn" title="Speak replies aloud" style="font:inherit;cursor:pointer;background:transparent;border:1px solid var(--line);border-radius:8px;color:var(--muted);padding:4px 9px;">🔈 Voice</button>
     </div>
   </header>
   <main>
@@ -89,10 +90,19 @@
 const $ = id => document.getElementById(id);
 const esc = s => (s||"").replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
+let SPEAK=false;
+try{SPEAK=localStorage.getItem("tony_speak")==="1";}catch(e){}
+function speakText(t){
+  if(!SPEAK||!window.speechSynthesis)return;
+  const clean=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
+  try{const u=new SpeechSynthesisUtterance(clean.slice(0,600));window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}
+}
+function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?"🔊 Voice on":"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}
 function addMsg(text, cls){
   const d = document.createElement("div");
   d.className = "msg " + cls; d.textContent = text;
   $("thread").appendChild(d); $("thread").scrollTop = $("thread").scrollHeight;
+  if(cls==="tony") speakText(text);
   return d;
 }
 
@@ -182,6 +192,9 @@ $("composer").addEventListener("submit", async e => {
   $("send").disabled = false; $("input").focus();
 });
 
+$("speakbtn").addEventListener("click",()=>{SPEAK=!SPEAK;try{localStorage.setItem("tony_speak",SPEAK?"1":"0");}catch(e){}
+  if(!SPEAK&&window.speechSynthesis)window.speechSynthesis.cancel();updateSpeakBtn();});
+updateSpeakBtn();
 loadState().then(() => { $("greeting").textContent = "Hi, I'm here. Ask me anything, or tell me what to do."; });
 setInterval(loadState, 8000);
 </script>

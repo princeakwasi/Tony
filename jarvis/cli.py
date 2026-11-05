@@ -26,6 +26,7 @@ HELP = """[bold]Commands[/bold]
   /schedule                       today's agenda and upcoming deadlines
   /plan                           today's plan and progress
   /reset                          start a new conversation (memory is kept)
+  /speak                          toggle Tony speaking replies aloud
   /debug                          toggle tool/memory trace
   /help, /exit"""
 
@@ -75,8 +76,9 @@ class UI:
 
 
 class TerminalOutput:
-    def __init__(self, app):
+    def __init__(self, app, speaker=None):
         self.app = app
+        self.speaker = speaker
         from jarvis.config import assistant_name
         self.name = assistant_name(app.cfg)
 
@@ -84,6 +86,8 @@ class TerminalOutput:
         console.print(f"\n[bold cyan]{self.name}:[/bold cyan] {text}")
         if alert:
             desktop_notify(self.name, text)
+        if self.speaker:
+            self.speaker.speak(text)
 
     def blog_draft(self, draft_id: int) -> None:
         from jarvis.memory.personal import personal
@@ -107,6 +111,10 @@ def command(line: str, app, ui: UI) -> bool:
     elif cmd == "reset":
         app.agent.reset()
         console.print("New conversation.")
+    elif cmd == "speak":
+        v = app.cfg.setdefault("voice", {})
+        v["speak"] = not v.get("speak")
+        console.print(f"Speaking {'on' if v['speak'] else 'off'}.")
     elif cmd == "skills":
         console.print(f"[dim]{app.agent.approval.describe()}[/dim]")
         t = Table("skill", "asks?", "description", show_lines=False)
@@ -199,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--verbose", action="store_true", help="log LLM calls and errors")
     ap.add_argument("--telegram", action="store_true", help="also run the Telegram bot (TELEGRAM_BOT_TOKEN)")
     ap.add_argument("--dashboard", action="store_true", help="also serve the web dashboard on localhost")
+    ap.add_argument("--speak", action="store_true", help="speak replies aloud (text-to-speech)")
     ap.add_argument("prompt", nargs="*", help="one-shot prompt; omit for interactive mode")
     a = ap.parse_args(argv)
 
@@ -212,14 +221,22 @@ def main(argv: list[str] | None = None) -> int:
         console.print("[red]No chat providers available.[/red] Set GROQ_API_KEY / GEMINI_API_KEY, or run with --offline.")
         return 1
 
+    from jarvis.speech_out import Speaker
+    if a.speak:
+        app.cfg.setdefault("voice", {})["speak"] = True
+    speaker = Speaker(app.cfg)
+
     def ask(text: str) -> None:
         console.print(f"[bold cyan]{name}:[/bold cyan] ", end="")
+        answer = ""
         try:
             with app.lock:
-                app.agent.run(text, stream=lambda s: console.print(s, end="", markup=False, highlight=False))
+                answer = app.agent.run(text, stream=lambda s: console.print(s, end="", markup=False, highlight=False))
         except AllProvidersFailed as e:
             console.print(f"\n[red]{e}[/red]\n[dim]Is Ollama running (`ollama serve`)? Are API keys set?[/dim]")
         console.print()
+        if answer:
+            speaker.speak(answer)
 
     if a.prompt:
         ask(" ".join(a.prompt))
@@ -228,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from jarvis.runtime import Runtime
 
-    outputs = [TerminalOutput(app)]
+    outputs = [TerminalOutput(app, speaker)]
     bot = None
     if a.telegram:
         from jarvis.integrations.telegram import from_env
@@ -272,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         dash.stop()
     if bot:
         bot.stop()
+    speaker.stop()
     from jarvis.app import close_browser
     close_browser(app)
     app.agent.end_current_session()

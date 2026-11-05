@@ -111,6 +111,7 @@
       <div class="stat"><div class="k">LOCAL TIME</div><div class="v" id="clock">--:--:--</div></div>
       <div class="stat"><div class="k">MODEL</div><div class="v" id="model">…</div></div>
       <div class="user" id="user">TONY</div>
+      <a class="themeswitch" id="speakbtn" href="#" onclick="return false">◍ VOICE OFF</a>
       <a class="themeswitch" href="/?theme=clean">◱ CLEAN VIEW</a>
     </div>
   </div>
@@ -171,7 +172,13 @@ const esc=s=>(s||"").replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]
 function clock(){ $("clock").textContent=new Date().toLocaleTimeString([], {hour12:false}); }
 setInterval(clock,1000); clock();
 
-function addMsg(text,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=text;
+let SPEAK=false;
+try{SPEAK=localStorage.getItem("tony_speak")==="1";}catch(e){}
+function speakText(t){if(!SPEAK||!window.speechSynthesis)return;
+  const c=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
+  try{const u=new SpeechSynthesisUtterance(c.slice(0,600));window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
+function updSpeak(){const b=$("speakbtn");if(b){b.textContent=SPEAK?"◉ VOICE ON":"◍ VOICE OFF";b.style.color=SPEAK?"var(--cyan)":"var(--dim)";}}
+function addMsg(text,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=text;if(cls==="tony")speakText(text);
   $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;return d;}
 
 async function loadState(){
@@ -242,6 +249,9 @@ $("composer").addEventListener("submit",async e=>{
   }catch(e){think.remove();addMsg("comms link failed","trace");}
   $("send").disabled=false;$("input").focus();
 });
+$("speakbtn").addEventListener("click",()=>{SPEAK=!SPEAK;try{localStorage.setItem("tony_speak",SPEAK?"1":"0");}catch(e){}
+  if(!SPEAK&&window.speechSynthesis)window.speechSynthesis.cancel();updSpeak();});
+updSpeak();
 loadState().then(()=>addMsg("Systems online. Awaiting your command.","tony"));
 setInterval(loadState,5000);
 </script>

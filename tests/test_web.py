@@ -129,6 +129,7 @@ def test_hud_theme_served(server):
     hud = httpx.get(srv.url + "/?theme=hud", timeout=5).text
     assert "Message Tony" in clean and "theme=hud" not in clean  # default is clean
     assert "AWAITING COMMAND" in hud.upper() and "VITAL SIGNS" in hud.upper() and "CLEAN VIEW" in hud.upper()
+    assert "speechSynthesis" in clean and "speechSynthesis" in hud  # both can talk back in the browser
 
 
 def test_state_has_system_and_log(server):

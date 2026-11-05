@@ -146,6 +146,11 @@ self_extend:                     # Jarvis writing its own skills (always needs y
   enabled: true                  # false to forbid entirely
   dir: ~/.jarvis/skills          # approved self-written skills live here and load on every start
 
+voice:                           # Tony speaking replies aloud (text-to-speech)
+  speak: false                   # true, or run with --speak / toggle with /speak
+  engine: auto                   # auto | macos | windows | linux | off
+  max_chars: 600                 # don't read out more than this per reply
+
 files:
   allowed_dirs:                  # file skill is sandboxed to these
     - ~/Documents
