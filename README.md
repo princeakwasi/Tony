@@ -170,6 +170,39 @@ Jarvis behaves like a partner, not a command line:
   9am", "20 Nov", "in 3 days", "end of the month"; day-first by default (`user.date_order: MDY` to change). A date
   whose weekday doesn't match (e.g. "Sunday 30 November" when the 30th is a Monday) makes Jarvis ask you.
 
+## Jarvis on your phone (Telegram)
+
+1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token.
+2. `export TELEGRAM_BOT_TOKEN=...` (and `GROQ_API_KEY` for voice notes: Groq's Whisper transcription is free).
+3. Run **`jarvis telegram`** (headless; leave it running) or **`jarvis --telegram`** (terminal and phone together).
+4. It prints a pairing code. Send `/pair <code>` to your bot. Only paired accounts (or `telegram.allowed_user_ids`)
+   can use it; everyone else gets "This is a private assistant".
+
+Then on your phone:
+- **Chat or send voice notes.** Voice is transcribed (Groq Whisper, or offline `pip install faster-whisper`) and
+  echoed back so you can see what Jarvis heard.
+- **Risky actions** (send email, write files, publish...) arrive as ✅ Yes / ❌ No buttons.
+- **Questions Jarvis asks** mid-task arrive with option buttons, or just type/say the answer.
+- **Proactive messages come to you**: the morning plan question, deadline warnings, 5-minute block nudges, follow-ups,
+  reminders, and the evening review.
+- **Blog drafts** arrive with the text, originality score and ✅ Publish + share / ⏭ Skip buttons.
+- Commands: `/plan`, `/schedule`, `/deadlines`, `/reset`, `/help`.
+
+The laptop must be on and running Jarvis for the bot to answer. For always-on, run `jarvis telegram` on any machine
+that stays on (an old laptop, a Raspberry Pi with 8GB, or a small cloud server) with cloud models configured.
+
+## Rate limits and provider fallback
+
+Free tiers have per-minute and per-day request limits. The router:
+- keeps a client-side budget per provider (`limits:` in config: requests/minute and /day) and moves to the next
+  provider *before* hitting the limit;
+- on a 429 honours the provider's Retry-After, cools that provider down and falls through immediately;
+- waits (up to `routing.max_wait_seconds`) only when every provider is briefly rate-limited, never for outages;
+- retries once on timeouts and 5xx errors; disables a provider for an hour on a bad key or unknown model;
+- never restarts an answer on another provider after part of it was already shown.
+
+`/model` in the terminal shows per-provider usage today, failures, rate limits and cooldowns.
+
 ## Daily planning ritual
 
 - **Morning** (`planning.morning_time`, or your first launch after it, before 13:00): Jarvis shows what's already fixed

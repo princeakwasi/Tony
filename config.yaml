@@ -48,6 +48,16 @@ offline:
   utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
   vision: {provider: ollama, model: "qwen2.5vl:3b"}
 
+# Client-side request budgets per provider, so free tiers are spread out instead of hitting 429s.
+# These are conservative guesses: check your provider console for your actual free-tier limits.
+limits:
+  groq: {rpm: 25, rpd: 900}
+  gemini: {rpm: 10, rpd: 1200}
+  openrouter: {rpm: 15, rpd: 180}
+
+routing:
+  max_wait_seconds: 20           # wait this long for a rate limit to clear before giving up
+
 embeddings:
   provider: ollama
   model: nomic-embed-text
@@ -99,6 +109,15 @@ planning:                        # daily planning ritual
   day_start: "08:00"             # blocks are placed between these times
   day_end: "21:00"
   block_reminders: true          # nudge 5 minutes before each planned block
+
+telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
+  allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
+
+speech:                          # voice notes -> text
+  provider: groq                 # any OpenAI-compatible provider with an audio endpoint
+  model: whisper-large-v3-turbo
+  local_model: base              # offline fallback if `pip install faster-whisper`
+  language: null                 # e.g. "en"; null = auto-detect
 
 files:
   allowed_dirs:                  # file skill is sandboxed to these

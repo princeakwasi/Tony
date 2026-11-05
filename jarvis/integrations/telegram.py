@@ -1,0 +1,401 @@
+"""Jarvis on Telegram: chat by text or voice note, approve risky actions and blog drafts with buttons, and receive
+proactive messages (morning plan question, deadline warnings, follow-ups, reminders) on your phone.
+
+Setup: create a bot with @BotFather, `export TELEGRAM_BOT_TOKEN=...`, run `jarvis telegram` (or `jarvis --telegram`
+alongside the terminal). On first start Jarvis prints a pairing code; send `/pair <code>` to your bot from your
+phone. Only paired accounts (or `telegram.allowed_user_ids`) can talk to it.
+
+Uses long polling, so it works behind home routers with no public address."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+from jarvis import channels
+from jarvis.speech import TranscriptionError, transcribe
+
+log = logging.getLogger(__name__)
+MAX_LEN = 4000
+WAIT_FOR_USER = 600  # seconds to wait for a button press / answer
+
+
+class TelegramAPI:
+    def __init__(self, token: str, client: httpx.Client | None = None):
+        self.base = f"https://api.telegram.org/bot{token}"
+        self.file_base = f"https://api.telegram.org/file/bot{token}"
+        self.http = client or httpx.Client(timeout=60)
+
+    def call(self, method: str, **params: Any) -> Any:
+        r = self.http.post(f"{self.base}/{method}", json={k: v for k, v in params.items() if v is not None},
+                           timeout=params.get("timeout", 20) + 15)
+        data = r.json()
+        if not data.get("ok"):
+            raise RuntimeError(f"Telegram {method} failed: {data.get('description', r.text[:200])}")
+        return data["result"]
+
+    def download(self, file_id: str) -> bytes:
+        path = self.call("getFile", file_id=file_id)["file_path"]
+        r = self.http.get(f"{self.file_base}/{path}", timeout=60)
+        r.raise_for_status()
+        return r.content
+
+
+def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
+    parts = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        cut = cut if cut > limit // 2 else limit
+        parts.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    return parts + ([text] if text else [])
+
+
+class _Pending:
+    def __init__(self, chat_id: int, kind: str, options: list[str] | None = None):
+        self.chat_id, self.kind, self.options = chat_id, kind, options or []
+        self.event = threading.Event()
+        self.result: Any = None
+
+
+class TelegramChannel:
+    """Confirmations and questions during a Telegram-originated turn, answered with buttons or a reply."""
+
+    def __init__(self, bot: "TelegramBot", chat_id: int):
+        self.bot, self.chat_id = bot, chat_id
+
+    def confirm(self, desc: str) -> bool:
+        token = self.bot.new_pending(self.chat_id, "confirm")
+        self.bot.send(self.chat_id, f"⚠️ Jarvis wants to {desc}\nAllow?",
+                      buttons=[[("✅ Yes", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
+        return bool(self.bot.wait(token, default=False))
+
+    def ask(self, question: str, options: list[str]) -> str | None:
+        token = self.bot.new_pending(self.chat_id, "ask", options)
+        buttons = [[(o[:40], f"a:{token}:{i}")] for i, o in enumerate(options)] if options else None
+        self.bot.send(self.chat_id, f"❓ {question}" + ("\n(tap an option or type your answer)" if options else ""), buttons=buttons)
+        return self.bot.wait(token, default=None)
+
+
+class TelegramBot:
+    def __init__(self, app, api: TelegramAPI, state_path: str = "~/.jarvis/telegram.json",
+                 transcriber: Callable[[bytes, str], str] | None = None):
+        self.app = app
+        self.api = api
+        self.state_path = Path(state_path).expanduser()
+        self.allowed = {int(x) for x in app.cfg.get("telegram", {}).get("allowed_user_ids", []) or []}
+        self.paired: set[int] = set(self._load().get("paired", []))
+        self.pair_code = f"{secrets.randbelow(10**6):06d}"
+        self.transcriber = transcriber or (lambda audio, name: transcribe(audio, name, app.cfg))
+        self.pending: dict[str, _Pending] = {}
+        self.jobs: "queue.Queue[tuple[int, Callable[[], None]]]" = queue.Queue()
+        self.offset = 0
+        self._stop = threading.Event()
+        self._warned: set[int] = set()
+
+    # ---- state ---------------------------------------------------------------------------
+    def _load(self) -> dict:
+        try:
+            return json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps({"paired": sorted(self.paired)}))
+        try:
+            os.chmod(self.state_path, 0o600)
+        except OSError:
+            pass
+
+    def authorized(self, user_id: int) -> bool:
+        return user_id in self.allowed or user_id in self.paired
+
+    def chats(self) -> list[int]:
+        return sorted(self.allowed | self.paired)
+
+    # ---- sending ---------------------------------------------------------------------------
+    def send(self, chat_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
+        chunks = split_message(text or "(empty)")
+        for i, chunk in enumerate(chunks):
+            markup = None
+            if buttons and i == len(chunks) - 1:
+                markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+            try:
+                self.api.call("sendMessage", chat_id=chat_id, text=chunk, reply_markup=markup,
+                              link_preview_options={"is_disabled": True})
+            except Exception:
+                log.exception("telegram send failed")
+
+    def broadcast(self, text: str) -> None:
+        for chat in self.chats():
+            self.send(chat, text)
+
+    # Output protocol for the Runtime
+    def notify(self, text: str, alert: bool) -> None:
+        self.broadcast(text)
+
+    def blog_draft(self, draft_id: int) -> None:
+        from jarvis.memory.personal import personal
+        from bs4 import BeautifulSoup
+
+        p = personal(self.app.memory).get_blog_post(draft_id)
+        if not p:
+            return
+        body = BeautifulSoup(p["html"], "html.parser").get_text("\n")
+        body = "\n".join(line.strip() for line in body.splitlines() if line.strip())
+        text = (f"📰 Blog draft #{draft_id}: {p['title']}\n\n{p['social']}\n\n{body[:2500]}"
+                + ("…" if len(body) > 2500 else "")
+                + (f"\n\nOriginality: {p['originality']}%" if p.get("originality") is not None else "")
+                + (f"\n⚠️ {p['warnings']}" if p["warnings"] else ""))
+        for chat in self.chats():
+            self.send(chat, text, buttons=[[("✅ Publish + share", f"b:{draft_id}:pub"), ("⏭ Skip", f"b:{draft_id}:skip")]])
+
+    # ---- waiting for the user ----------------------------------------------------------------
+    def new_pending(self, chat_id: int, kind: str, options: list[str] | None = None) -> str:
+        token = secrets.token_hex(4)
+        self.pending[token] = _Pending(chat_id, kind, options)
+        return token
+
+    def wait(self, token: str, default: Any) -> Any:
+        p = self.pending.get(token)
+        if p is None:
+            return default
+        ok = p.event.wait(WAIT_FOR_USER)
+        self.pending.pop(token, None)
+        return p.result if ok else default
+
+    def _pending_ask_for(self, chat_id: int) -> _Pending | None:
+        return next((p for p in self.pending.values() if p.chat_id == chat_id and p.kind == "ask" and not p.event.is_set()), None)
+
+    # ---- incoming ----------------------------------------------------------------------------
+    def handle_update(self, u: dict) -> None:
+        if "callback_query" in u:
+            return self._handle_callback(u["callback_query"])
+        msg = u.get("message") or {}
+        chat_id = (msg.get("chat") or {}).get("id")
+        user_id = (msg.get("from") or {}).get("id")
+        if chat_id is None or user_id is None or (msg.get("chat") or {}).get("type") != "private":
+            return
+        text = (msg.get("text") or "").strip()
+        if not self.authorized(user_id):
+            if text.startswith("/pair"):
+                code = text.split(maxsplit=1)[1].strip() if " " in text else ""
+                if secrets.compare_digest(code, self.pair_code):
+                    self.paired.add(user_id)
+                    self._save()
+                    self.send(chat_id, "✅ Paired. I'm Jarvis, your assistant. Message me any time, or send a voice note.")
+                    log.warning("telegram: paired user %s", user_id)
+                else:
+                    self.send(chat_id, "Wrong pairing code.")
+            elif user_id not in self._warned:
+                self._warned.add(user_id)
+                self.send(chat_id, "This is a private assistant. If it's yours, send /pair <code> with the code shown on your computer.")
+            return
+        if "voice" in msg or "audio" in msg:
+            f = msg.get("voice") or msg.get("audio")
+            self.jobs.put((chat_id, lambda: self._voice_turn(chat_id, f["file_id"])))
+            return
+        if not text:
+            self.send(chat_id, "I can read text and voice notes.")
+            return
+        waiting = self._pending_ask_for(chat_id)
+        if waiting:  # this text answers a question Jarvis asked mid-task
+            waiting.result = text
+            waiting.event.set()
+            return
+        if text.startswith("/"):
+            return self._command(chat_id, text)
+        self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+
+    def _handle_callback(self, cq: dict) -> None:
+        user_id = (cq.get("from") or {}).get("id")
+        data = cq.get("data", "")
+        try:
+            self.api.call("answerCallbackQuery", callback_query_id=cq["id"])
+        except Exception:
+            pass
+        if not self.authorized(user_id):
+            return
+        chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id", user_id)
+        msg_id = (cq.get("message") or {}).get("message_id")
+        kind, _, rest = data.partition(":")
+        if kind in ("c", "a"):
+            token, _, val = rest.partition(":")
+            p = self.pending.get(token)
+            if not p or p.event.is_set():
+                return
+            if kind == "c":
+                p.result = val == "1"
+                label = "✅ Allowed" if p.result else "❌ Declined"
+            else:
+                p.result = p.options[int(val)] if val.isdigit() and int(val) < len(p.options) else None
+                label = f"→ {p.result}"
+            p.event.set()
+            self._close_buttons(chat_id, msg_id, label)
+        elif kind == "b":
+            pid, _, action = rest.partition(":")
+            if action == "pub":
+                self._close_buttons(chat_id, msg_id, "⏳ Publishing…")
+                self.jobs.put((chat_id, lambda: self._publish(chat_id, int(pid))))
+            else:
+                self._close_buttons(chat_id, msg_id, "⏭ Skipped (still saved as a draft)")
+
+    def _close_buttons(self, chat_id: int, msg_id: int | None, label: str) -> None:
+        if msg_id is None:
+            return
+        try:
+            self.api.call("editMessageReplyMarkup", chat_id=chat_id, message_id=msg_id, reply_markup={"inline_keyboard": []})
+        except Exception:
+            pass
+        self.send(chat_id, label)
+
+    def _command(self, chat_id: int, text: str) -> None:
+        from jarvis.skills.base import SkillContext
+        from jarvis.skills.planning_skills import ShowDayPlan
+        from jarvis.skills.schedule_skills import ListDeadlines, ListSchedule
+
+        cmd = text.split()[0].lower().split("@")[0]
+        ctx = SkillContext(config=self.app.cfg, memory=self.app.memory)
+        if cmd in ("/start", "/help"):
+            self.send(chat_id, "Talk to me normally, by text or voice note.\n/plan today's plan\n/schedule this week\n"
+                               "/deadlines upcoming deadlines\n/reset start a fresh conversation")
+        elif cmd == "/plan":
+            self.send(chat_id, ShowDayPlan(ctx).run())
+        elif cmd == "/schedule":
+            self.send(chat_id, ListSchedule(ctx).run(range="next_7_days"))
+        elif cmd == "/deadlines":
+            self.send(chat_id, ListDeadlines(ctx).run())
+        elif cmd == "/reset":
+            with self.app.lock:
+                self.app.agent.reset()
+            self.send(chat_id, "Fresh conversation started. I still remember your facts, schedule and tasks.")
+        else:
+            self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+
+    # ---- work (runs on the worker thread, one at a time) -----------------------------------
+    def _agent_turn(self, chat_id: int, text: str) -> None:
+        from jarvis.llm.router import AllProvidersFailed
+
+        channels.use(TelegramChannel(self, chat_id))
+        try:
+            self.api.call("sendChatAction", chat_id=chat_id, action="typing")
+        except Exception:
+            pass
+        try:
+            with self.app.lock:
+                answer = self.app.agent.run(text)
+        except AllProvidersFailed as e:
+            answer = f"I couldn't reach any AI model right now ({str(e).splitlines()[-1][:200]}). Try again in a minute."
+        except Exception as e:
+            log.exception("telegram turn failed")
+            answer = f"Something went wrong: {type(e).__name__}: {e}"
+        self.send(chat_id, answer)
+
+    def _voice_turn(self, chat_id: int, file_id: str) -> None:
+        try:
+            audio = self.api.download(file_id)
+            text = self.transcriber(audio, "voice.ogg")
+        except (TranscriptionError, Exception) as e:
+            self.send(chat_id, f"I couldn't understand that voice note: {e}")
+            return
+        self.send(chat_id, f"🎙 “{text}”")
+        waiting = self._pending_ask_for(chat_id)
+        if waiting:
+            waiting.result = text
+            waiting.event.set()
+            return
+        self._agent_turn(chat_id, text)
+
+    def _publish(self, chat_id: int, draft_id: int) -> None:
+        from jarvis.skills.base import SkillContext, SkillError
+        from jarvis.skills.blog import BlogPublish
+
+        try:  # the button press is the approval
+            out = BlogPublish(SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)).run(draft_id=draft_id)
+        except SkillError as e:
+            out = f"Not published: {e}"
+        self.send(chat_id, out)
+
+    # ---- loops -------------------------------------------------------------------------------
+    def poll_once(self, timeout: int = 30) -> int:
+        updates = self.api.call("getUpdates", offset=self.offset or None, timeout=timeout,
+                                allowed_updates=["message", "callback_query"])
+        for u in updates:
+            self.offset = max(self.offset, u["update_id"] + 1)
+            try:
+                self.handle_update(u)
+            except Exception:
+                log.exception("telegram update failed")
+        return len(updates)
+
+    def work_once(self, timeout: float = 1.0) -> bool:
+        try:
+            _, job = self.jobs.get(timeout=timeout)
+        except queue.Empty:
+            return False
+        try:
+            job()
+        finally:
+            self.jobs.task_done()
+        return True
+
+    def start(self) -> None:
+        def poller():
+            backoff = 1
+            while not self._stop.is_set():
+                try:
+                    self.poll_once()
+                    backoff = 1
+                except Exception as e:
+                    log.warning("telegram polling error: %s (retrying in %ss)", e, backoff)
+                    self._stop.wait(backoff)
+                    backoff = min(backoff * 2, 60)
+
+        def worker():
+            while not self._stop.is_set():
+                self.work_once()
+
+        threading.Thread(target=poller, daemon=True, name="telegram-poll").start()
+        threading.Thread(target=worker, daemon=True, name="telegram-worker").start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def from_env(app, **kw) -> TelegramBot:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not set. Create a bot with @BotFather and export its token.")
+    return TelegramBot(app, TelegramAPI(token), **kw)
+
+
+def run_service(app) -> int:
+    """`jarvis telegram`: headless Jarvis reachable from your phone."""
+    from jarvis.runtime import Runtime
+
+    bot = from_env(app)
+    print(f"Jarvis on Telegram is running. Pairing code: {bot.pair_code}  (send '/pair {bot.pair_code}' to your bot)")
+    if bot.chats():
+        print(f"Already paired with {len(bot.chats())} account(s).")
+    rt = Runtime(app, [bot])
+    rt.start()
+    bot.start()
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        bot.stop()
+        rt.stop()
+        app.agent.wait_background(timeout=30)
+    return 0

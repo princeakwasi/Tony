@@ -1,12 +1,32 @@
-"""Role-based routing with ordered fallback: try each provider in a role's chain until one works."""
+"""Role-based routing with resilient fallback.
+
+For each request the router walks the role's chain and, per backend:
+- skips it while it's cooling down (after a rate limit, outage or auth failure),
+- skips it when the client-side budget (requests/minute, requests/day from `limits` in config) is used up,
+  so free tiers are spread across providers instead of hammered into 429s,
+- retries once on transient errors (timeouts, 5xx, dropped connections),
+- on 429 honours Retry-After, then moves to the next provider immediately,
+- on 401/403/404 (bad key, no access, unknown model) disables that backend for an hour,
+- on 400 moves on without penalty (often a provider-specific request quirk).
+If every backend is cooling down briefly, it waits (up to `routing.max_wait_seconds`) and tries again.
+A stream that already showed text to the user is never silently restarted on another provider."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
-from typing import Any, Protocol
+import re
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol
 
 from .client import AssistantMessage, LLMClient
 
 log = logging.getLogger(__name__)
+
+RATE_LIMIT_DEFAULT_COOLDOWN = 30.0
+TRANSIENT_COOLDOWN = 20.0
+DISABLE_COOLDOWN = 3600.0
 
 
 class ChatBackend(Protocol):
@@ -19,28 +39,172 @@ class AllProvidersFailed(RuntimeError):
     pass
 
 
-class Router:
-    def __init__(self, chains: dict[str, list[ChatBackend]]):
-        self.chains = chains
-        self.last_used: dict[str, str] = {}
+class PartialStreamError(RuntimeError):
+    """The provider failed after text was already streamed to the user."""
 
+
+@dataclass
+class BackendState:
+    cooldown_until: float = 0.0
+    reason: str = ""
+    recent: deque = field(default_factory=deque)   # monotonic timestamps of calls in the last minute
+    day: str = ""
+    day_calls: int = 0
+    calls: int = 0
+    failures: int = 0
+    rate_limited: int = 0
+
+
+def classify(e: Exception) -> tuple[str, float | None]:
+    """-> (kind, retry_after_seconds). kind: rate_limit | transient | disable | bad_request."""
+    status = getattr(e, "status_code", None)
+    name = type(e).__name__
+    retry_after = None
+    resp = getattr(e, "response", None)
+    headers = getattr(resp, "headers", None)
+    if headers is not None:
+        try:
+            ra = headers.get("retry-after")
+            retry_after = float(ra) if ra else None
+        except (TypeError, ValueError):
+            retry_after = None
+    if retry_after is None:  # Gemini puts it in the body: "retryDelay": "31s"
+        m = re.search(r"retry[_ -]?(?:after|delay)\D{0,6}(\d+(?:\.\d+)?)", str(e), re.I)
+        retry_after = float(m.group(1)) if m else None
+    if status == 429 or name == "RateLimitError" or re.search(r"rate.?limit|quota|resource.?exhausted|too many requests", str(e), re.I):
+        return "rate_limit", retry_after
+    if status in (401, 403, 404) or name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError"):
+        return "disable", None
+    if status in (400, 413, 422) or name in ("BadRequestError", "UnprocessableEntityError"):
+        return "bad_request", None
+    return "transient", None  # timeouts, connection errors, 5xx, anything unexpected
+
+
+class Router:
+    def __init__(self, chains: dict[str, list[ChatBackend]], limits: dict[str, dict] | None = None,
+                 max_wait: float = 20.0, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep, today: Callable[[], str] | None = None):
+        self.chains = chains
+        self.limits = limits or {}
+        self.max_wait = max_wait
+        self.clock, self.sleep = clock, sleep
+        self.today = today or (lambda: dt.date.today().isoformat())
+        self.last_used: dict[str, str] = {}
+        self.state: dict[str, BackendState] = {}
+
+    # ---- bookkeeping -------------------------------------------------------------
+    def _st(self, b: ChatBackend) -> BackendState:
+        return self.state.setdefault(b.label, BackendState())
+
+    @staticmethod
+    def _provider(b: ChatBackend) -> str:
+        return getattr(b, "provider", "") or b.label.split("/", 1)[0]
+
+    def _budget_wait(self, b: ChatBackend, st: BackendState, now: float) -> float:
+        """0 if a call is allowed now, else seconds until it is (inf when today's quota is spent)."""
+        lim = self.limits.get(self._provider(b), {})
+        if st.day != self.today():
+            st.day, st.day_calls = self.today(), 0
+        if lim.get("rpd") and st.day_calls >= lim["rpd"]:
+            return float("inf")
+        while st.recent and now - st.recent[0] >= 60:
+            st.recent.popleft()
+        if lim.get("rpm") and len(st.recent) >= lim["rpm"]:
+            return 60 - (now - st.recent[0])
+        return 0.0
+
+    def _record(self, st: BackendState, now: float) -> None:
+        st.recent.append(now)
+        st.day_calls += 1
+        st.calls += 1
+
+    # ---- main entry ----------------------------------------------------------------
     def chat(self, role: str, messages: list[dict[str, Any]], **kwargs: Any) -> AssistantMessage:
         chain = self.chains.get(role) or []
         if not chain:
             raise AllProvidersFailed(f"no providers configured for role '{role}' (missing API keys?)")
-        errors = []
-        for backend in chain:
-            try:
-                msg = backend.chat(messages, **kwargs)
-                self.last_used[role] = backend.label
-                return msg
-            except Exception as e:  # connection refused, rate limit, 5xx, unknown model...
-                log.warning("provider %s failed for role %s: %s", backend.label, role, e)
-                errors.append(f"{backend.label}: {type(e).__name__}: {e}")
-        raise AllProvidersFailed("all providers failed:\n  " + "\n  ".join(errors))
+        user_cb = kwargs.get("stream_cb")
+        emitted = [False]
+        if user_cb is not None:
+            def cb(s: str) -> None:
+                emitted[0] = True
+                user_cb(s)
+            kwargs["stream_cb"] = cb
 
+        errors: list[str] = []
+        waited = 0.0
+        while True:
+            for b in chain:
+                st = self._st(b)
+                now = self.clock()
+                if st.cooldown_until > now or self._budget_wait(b, st, now) > 0:
+                    continue
+                for attempt in range(2):
+                    self._record(st, self.clock())
+                    try:
+                        msg = b.chat(messages, **kwargs)
+                        self.last_used[role] = b.label
+                        st.reason = ""
+                        return msg
+                    except Exception as e:
+                        st.failures += 1
+                        if emitted[0]:
+                            raise PartialStreamError(f"{b.label} failed mid-answer: {e}") from e
+                        kind, retry_after = classify(e)
+                        log.warning("provider %s (%s) failed for role %s: %s", b.label, kind, role, e)
+                        if kind == "transient" and attempt == 0:
+                            self.sleep(0.5)
+                            continue
+                        now = self.clock()
+                        if kind == "rate_limit":
+                            st.rate_limited += 1
+                            st.cooldown_until, st.reason = now + (retry_after or RATE_LIMIT_DEFAULT_COOLDOWN), "rate limited"
+                        elif kind == "disable":
+                            st.cooldown_until, st.reason = now + DISABLE_COOLDOWN, f"disabled: {str(e)[:80]}"
+                        elif kind == "transient":
+                            st.cooldown_until, st.reason = now + TRANSIENT_COOLDOWN, "unreachable"
+                        errors.append(f"{b.label}: {kind}: {str(e)[:160]}")
+                        break
+            now = self.clock()
+            waits = []
+            for b in chain:  # only rate limits and per-minute budgets are worth waiting for; outages and bad keys aren't
+                st = self._st(b)
+                if st.cooldown_until > now and st.reason == "rate limited":
+                    waits.append(st.cooldown_until - now)
+                elif st.cooldown_until <= now:
+                    w = self._budget_wait(b, st, now)
+                    if 0 < w < float("inf"):
+                        waits.append(w)
+            if not waits:
+                break
+            pause = min(waits)
+            if waited + pause > self.max_wait:
+                break
+            log.info("all providers for %s busy; waiting %.1fs", role, pause)
+            self.sleep(pause + 0.05)
+            waited += pause + 0.05
+        quota = [b.label for b in chain if self._budget_wait(b, self._st(b), self.clock()) == float("inf")]
+        detail = "\n  ".join(errors + [f"{q}: daily request budget used up" for q in quota]) or "every provider is cooling down"
+        raise AllProvidersFailed(f"all providers failed for '{role}':\n  {detail}")
+
+    # ---- introspection -------------------------------------------------------------
     def describe(self) -> dict[str, list[str]]:
         return {role: [b.label for b in chain] for role, chain in self.chains.items()}
+
+    def stats(self) -> list[str]:
+        now = self.clock()
+        seen, out = set(), []
+        for chain in self.chains.values():
+            for b in chain:
+                if b.label in seen:
+                    continue
+                seen.add(b.label)
+                st = self._st(b)
+                lim = self.limits.get(self._provider(b), {})
+                cool = f", cooling down {st.cooldown_until - now:.0f}s ({st.reason})" if st.cooldown_until > now else ""
+                quota = f"/{lim['rpd']}" if lim.get("rpd") else ""
+                out.append(f"{b.label}: {st.day_calls}{quota} today, {st.failures} failures, {st.rate_limited} rate limits{cool}")
+        return out
 
     def pin(self, role: str, label: str) -> bool:
         """Move the backend with this label to the front of the chain."""
@@ -54,11 +218,12 @@ class Router:
 
 def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
     providers = cfg["providers"]
+    opts = {"limits": cfg.get("limits", {}), "max_wait": float(cfg.get("routing", {}).get("max_wait_seconds", 20))}
     chains: dict[str, list[ChatBackend]] = {}
     if offline:
         for role, spec in cfg["offline"].items():
             chains[role] = [LLMClient.from_config(spec["provider"], spec["model"], providers)]
-        return Router(chains)
+        return Router(chains, **opts)
     for role, specs in cfg["roles"].items():
         chain = []
         for spec in specs:
@@ -68,7 +233,7 @@ def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
                 continue
             chain.append(client)
         chains[role] = chain
-    return Router(chains)
+    return Router(chains, **opts)
 
 
 def build_embedder(cfg: dict[str, Any]) -> LLMClient | None:

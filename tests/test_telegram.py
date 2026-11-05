@@ -1,0 +1,206 @@
+import json
+import threading
+import time
+
+import pytest
+
+from conftest import ScriptedLLM, call
+from jarvis import channels
+from jarvis.app import App
+from jarvis.agent import Agent
+from jarvis.integrations.telegram import TelegramBot, TelegramChannel, split_message
+from jarvis.llm.embed import Embedder
+from jarvis.llm.router import Router
+from jarvis.memory.personal import personal
+from jarvis.proactive import Proactive
+from jarvis.runtime import Runtime
+from jarvis.skills import SkillContext, SkillRegistry
+
+ME, STRANGER = 111, 999
+
+
+class FakeAPI:
+    def __init__(self):
+        self.sent, self.calls, self.updates = [], [], []
+
+    def call(self, method, **p):
+        self.calls.append((method, p))
+        if method == "sendMessage":
+            self.sent.append(p)
+            return {"message_id": len(self.sent)}
+        if method == "getUpdates":
+            ups, self.updates = self.updates, []
+            return ups
+        return True
+
+    def download(self, file_id):
+        return b"OggS-fake-audio"
+
+    def texts(self):
+        return [m["text"] for m in self.sent]
+
+
+def msg(text, user=ME, uid=1):
+    return {"update_id": uid, "message": {"message_id": uid, "chat": {"id": user, "type": "private"}, "from": {"id": user}, "text": text}}
+
+
+def press(data, user=ME, msg_id=1):
+    return {"update_id": 99, "callback_query": {"id": "cq", "from": {"id": user}, "data": data,
+                                                "message": {"message_id": msg_id, "chat": {"id": user}}}}
+
+
+@pytest.fixture
+def make(memory, embedder, tmp_path):
+    def build(replies, allowed=(ME,), transcriber=None):
+        llm = ScriptedLLM(replies)
+        router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'] * 20)]})
+        ctx = SkillContext(config={"python": {"workdir": str(tmp_path)}}, memory=memory, router=router,
+                           ask=channels.ask)
+        reg = SkillRegistry.discover(ctx, embedder)
+        agent = Agent(router, reg, memory, channels.confirm, learn=False)
+        agent.proactive = Proactive(memory)
+        cfg = {"telegram": {"allowed_user_ids": list(allowed)}, "python": {"workdir": str(tmp_path)}}
+        app = App(cfg, router, embedder, memory, reg, agent)
+        api = FakeAPI()
+        bot = TelegramBot(app, api, state_path=str(tmp_path / "tg.json"), transcriber=transcriber)
+        return bot, api, llm
+    return build
+
+
+def drain(bot):
+    while bot.work_once(timeout=0.05):
+        pass
+
+
+def test_split_message():
+    parts = split_message("line\n" * 2000, limit=4000)
+    assert all(len(p) <= 4000 for p in parts) and "".join(parts).count("line") == 2000
+
+
+def test_text_turn_and_unauthorized(make):
+    bot, api, llm = make(["Hello from Jarvis"])
+    bot.handle_update(msg("hi"))
+    drain(bot)
+    assert api.texts()[-1] == "Hello from Jarvis"
+    assert ("sendChatAction", {"chat_id": ME, "action": "typing"}) in api.calls
+    bot.handle_update(msg("hi", user=STRANGER))
+    bot.handle_update(msg("hi again", user=STRANGER))
+    assert sum("private assistant" in t for t in api.texts()) == 1 and len(llm.calls) == 1
+
+
+def test_pairing(make, tmp_path):
+    bot, api, _ = make(["ok"], allowed=())
+    bot.handle_update(msg("/pair 000000x"))
+    assert "Wrong pairing code" in api.texts()[-1]
+    bot.handle_update(msg(f"/pair {bot.pair_code}"))
+    assert "Paired" in api.texts()[-1] and bot.authorized(ME)
+    assert json.loads((tmp_path / "tg.json").read_text()) == {"paired": [ME]}
+
+
+def test_confirm_with_buttons(make, tmp_path):
+    bot, api, llm = make([call("write_file", json.dumps({"path": str(tmp_path / "x.txt"), "content": "hi"})), "Done."])
+    bot.app.cfg["files"] = {"allowed_dirs": [str(tmp_path)]}
+    bot.app.registry.get("write_file").ctx.config["files"] = {"allowed_dirs": [str(tmp_path)]}
+    bot.handle_update(msg("save hi to x.txt"))
+    t = threading.Thread(target=drain, args=(bot,))
+    t.start()
+    for _ in range(100):  # wait for the confirmation message
+        if any("Allow?" in s for s in api.texts()):
+            break
+        time.sleep(0.02)
+    q = [m for m in api.sent if "Allow?" in m["text"]][0]
+    data = q["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    assert data.endswith(":1")
+    bot.handle_update(press(data))
+    t.join(5)
+    assert (tmp_path / "x.txt").read_text() == "hi" and api.texts()[-1] == "Done."
+    assert "✅ Allowed" in api.texts()
+
+
+def test_ask_user_answered_by_text(make):
+    bot, api, llm = make([call("ask_user", json.dumps({"question": "Which city?", "options": ["Accra", "Kumasi"]})), "Kumasi it is."])
+    bot.handle_update(msg("weather please"))
+    t = threading.Thread(target=drain, args=(bot,))
+    t.start()
+    for _ in range(100):
+        if any("Which city?" in s for s in api.texts()):
+            break
+        time.sleep(0.02)
+    bot.handle_update(msg("kumasi", uid=2))  # typed answer, not a new turn
+    t.join(5)
+    tool_result = [m for m in llm.calls[-1]["messages"] if m["role"] == "tool"][0]["content"]
+    assert tool_result == "The user answered: kumasi" and api.texts()[-1] == "Kumasi it is."
+
+
+def test_voice_note(make):
+    bot, api, llm = make(["Added your deadline."], transcriber=lambda audio, name: "my essay is due friday")
+    bot.handle_update({"update_id": 5, "message": {"message_id": 5, "chat": {"id": ME, "type": "private"}, "from": {"id": ME},
+                                                   "voice": {"file_id": "F1", "duration": 3}}})
+    drain(bot)
+    assert "🎙 “my essay is due friday”" in api.texts() and llm.calls[0]["messages"][-1]["content"] == "my essay is due friday"
+
+
+def test_blog_draft_buttons_publish(make, monkeypatch):
+    bot, api, _ = make([])
+    pid = personal(bot.app.memory).add_blog_draft(topic="t", title="Cedi story", html="<p>Body text</p>", social="Teaser",
+                                                   warnings="", originality=99.0)
+    bot.blog_draft(pid)
+    sent = api.sent[-1]
+    assert "Cedi story" in sent["text"] and "Body text" in sent["text"] and "99.0%" in sent["text"]
+    pub = sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    from jarvis.skills import blog
+    monkeypatch.setattr(blog.BlogPublish, "run", lambda self, draft_id: f"Published: https://b/{draft_id}")
+    bot.handle_update(press(pub))
+    drain(bot)
+    assert "⏳ Publishing…" in api.texts() and api.texts()[-1] == f"Published: https://b/{pid}"
+
+
+def test_commands_and_reset(make):
+    bot, api, _ = make([])
+    bot.handle_update(msg("/plan"))
+    assert "No plan" in api.texts()[-1]
+    bot.handle_update(msg("/reset"))
+    assert "Fresh conversation" in api.texts()[-1]
+
+
+def test_poll_once_advances_offset(make):
+    bot, api, _ = make(["a"])
+    api.updates = [msg("/help", uid=41)]
+    assert bot.poll_once(timeout=0) == 1 and bot.offset == 42
+
+
+def test_runtime_fans_out_and_records_once(make):
+    bot, api, _ = make([])
+    seen = []
+
+    class Term:
+        def notify(self, text, alert):
+            seen.append((text, alert))
+
+        def blog_draft(self, pid):
+            pass
+
+    rt = Runtime(bot.app, [Term(), bot])
+    rt.say("⏰ Deadline in 1 day: Thesis", alert=True)
+    assert seen == [("⏰ Deadline in 1 day: Thesis", True)] and api.texts()[-1] == "⏰ Deadline in 1 day: Thesis"
+    assert bot.app.agent._inbox == ["⏰ Deadline in 1 day: Thesis"]
+
+
+def test_channels_dispatch_per_thread():
+    class Yes:
+        def confirm(self, d):
+            return True
+
+        def ask(self, q, o):
+            return "answer"
+
+    channels.use(None)
+    assert channels.confirm("x") is False and channels.ask("q", []) is None
+    out = {}
+
+    def worker():
+        channels.use(Yes())
+        out["c"], out["a"] = channels.confirm("x"), channels.ask("q", [])
+    t = threading.Thread(target=worker)
+    t.start(); t.join()
+    assert out == {"c": True, "a": "answer"} and channels.confirm("x") is False  # main thread unaffected

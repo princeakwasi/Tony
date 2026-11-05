@@ -1,0 +1,130 @@
+import pytest
+
+from conftest import ScriptedLLM
+from jarvis.llm.client import AssistantMessage
+from jarvis.llm.router import AllProvidersFailed, PartialStreamError, Router, classify
+
+
+class FakeErr(Exception):
+    def __init__(self, status, msg="boom", retry_after=None):
+        super().__init__(msg)
+        self.status_code = status
+        self.response = type("R", (), {"headers": {"retry-after": str(retry_after)} if retry_after else {}})()
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+        self.slept = []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.slept.append(round(s, 2))
+        self.t += s
+
+
+def router(chains, **kw):
+    c = Clock()
+    return Router(chains, clock=c, sleep=c.sleep, today=lambda: "2026-11-05", **kw), c
+
+
+def test_classify():
+    assert classify(FakeErr(429, retry_after=7)) == ("rate_limit", 7.0)
+    assert classify(Exception('quota exceeded, "retryDelay": "31s"')) == ("rate_limit", 31.0)
+    assert classify(FakeErr(429, 'please retry after 12 seconds'))[1] == 12.0
+    assert classify(FakeErr(401))[0] == "disable" and classify(FakeErr(404))[0] == "disable"
+    assert classify(FakeErr(400))[0] == "bad_request" and classify(FakeErr(503))[0] == "transient"
+    assert classify(TimeoutError())[0] == "transient"
+
+
+def test_rate_limit_falls_over_and_cools_down():
+    groq = ScriptedLLM([FakeErr(429, retry_after=30), "groq again"], label="groq/big")
+    gem = ScriptedLLM(["gemini 1", "gemini 2"], label="gemini/flash")
+    r, c = router({"chat": [groq, gem]})
+    assert r.chat("chat", []).content == "gemini 1" and c.slept == []
+    assert r.chat("chat", []).content == "gemini 2" and len(groq.calls) == 1  # groq skipped while cooling down
+    c.t += 31
+    assert r.chat("chat", []).content == "groq again"
+
+
+def test_waits_when_everyone_is_briefly_rate_limited():
+    a = ScriptedLLM([FakeErr(429, retry_after=5), "a ok"], label="groq/a")
+    b = ScriptedLLM([FakeErr(429, retry_after=8)], label="gemini/b")
+    r, c = router({"chat": [a, b]}, max_wait=20)
+    assert r.chat("chat", []).content == "a ok" and c.slept == [5.05]
+
+
+def test_gives_up_instead_of_long_wait():
+    a = ScriptedLLM([FakeErr(429, retry_after=120)], label="groq/a")
+    r, c = router({"chat": [a]}, max_wait=20)
+    with pytest.raises(AllProvidersFailed, match="rate_limit"):
+        r.chat("chat", [])
+    assert c.slept == []
+
+
+def test_transient_retried_once_on_same_backend():
+    a = ScriptedLLM([FakeErr(503), "recovered"], label="groq/a")
+    r, c = router({"chat": [a]})
+    assert r.chat("chat", []).content == "recovered" and c.slept == [0.5]
+
+
+def test_unreachable_provider_does_not_make_user_wait():
+    ollama = ScriptedLLM([ConnectionError("refused"), ConnectionError("refused")], label="ollama/qwen")
+    r, c = router({"chat": [ollama]})
+    with pytest.raises(AllProvidersFailed, match="transient"):
+        r.chat("chat", [])
+    assert c.slept == [0.5]  # just the one quick retry, no 20s cooldown wait
+
+
+def test_bad_key_disables_backend():
+    bad = ScriptedLLM([FakeErr(401, "invalid api key")], label="groq/a")
+    ok = ScriptedLLM(["x", "y"], label="gemini/b")
+    r, c = router({"chat": [bad, ok]})
+    r.chat("chat", [])
+    c.t += 600
+    r.chat("chat", [])
+    assert len(bad.calls) == 1 and any("disabled: invalid api key" in s for s in r.stats())
+
+
+def test_client_side_rpm_budget_spreads_load():
+    groq = ScriptedLLM(["g1", "g2", "g3"], label="groq/big")
+    gem = ScriptedLLM(["m1"], label="gemini/flash")
+    r, c = router({"chat": [groq, gem]}, limits={"groq": {"rpm": 2}})
+    assert [r.chat("chat", []).content for _ in range(3)] == ["g1", "g2", "m1"]
+    c.t += 61
+    assert r.chat("chat", []).content == "g3"
+
+
+def test_daily_budget_exhausted_is_reported():
+    groq = ScriptedLLM(["g1"], label="groq/big")
+    r, c = router({"chat": [groq]}, limits={"groq": {"rpd": 1}})
+    r.chat("chat", [])
+    with pytest.raises(AllProvidersFailed, match="daily request budget used up"):
+        r.chat("chat", [])
+    assert "1/1 today" in r.stats()[0]
+
+
+def test_no_silent_restart_after_partial_stream():
+    class Flaky:
+        label = "groq/a"
+
+        def chat(self, messages, stream_cb=None, **kw):
+            stream_cb("Hello wor")
+            raise FakeErr(503)
+
+    other = ScriptedLLM(["should not be used"], label="gemini/b")
+    r, _ = router({"chat": [Flaky(), other]})
+    shown = []
+    with pytest.raises(PartialStreamError):
+        r.chat("chat", [], stream_cb=shown.append)
+    assert shown == ["Hello wor"] and other.calls == []
+
+
+def test_bad_request_moves_on_without_penalty():
+    a = ScriptedLLM([FakeErr(400, "tools not supported"), "a later"], label="ollama/small")
+    b = ScriptedLLM(["b"], label="groq/big")
+    r, _ = router({"chat": [a, b]})
+    assert r.chat("chat", []).content == "b"
+    assert r.chat("chat", []).content == "a later"  # not cooled down

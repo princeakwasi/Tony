@@ -1,7 +1,8 @@
 """Wires config -> router, embedder, memory, skills, agent. Shared by the CLI and evals."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from typing import Any
 
 from jarvis.agent import Agent
@@ -20,6 +21,7 @@ class App:
     memory: MemoryStore
     registry: SkillRegistry
     agent: Agent
+    lock: threading.RLock = field(default_factory=threading.RLock)  # one conversation turn at a time
 
 
 def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event=None, db_path=None, learn=True, ask=None) -> App:
