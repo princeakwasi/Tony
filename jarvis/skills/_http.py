@@ -19,3 +19,14 @@ def get_json(url: str, params: dict[str, Any] | None = None, timeout: float = 15
         raise SkillError(f"{url} returned HTTP {e.response.status_code}") from e
     except (httpx.HTTPError, ValueError) as e:
         raise SkillError(f"request to {url} failed: {e}") from e
+
+
+def get_text(url: str, params: dict[str, Any] | None = None, timeout: float = 15) -> str:
+    try:
+        r = httpx.get(url, params=params, headers={"User-Agent": UA}, timeout=timeout, follow_redirects=True)
+        r.raise_for_status()
+        return r.text
+    except httpx.HTTPStatusError as e:
+        raise SkillError(f"{url} returned HTTP {e.response.status_code}") from e
+    except httpx.HTTPError as e:
+        raise SkillError(f"request to {url} failed: {e}") from e

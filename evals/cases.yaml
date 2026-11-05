@@ -79,3 +79,47 @@
 - {prompt: "Convert 5 miles to kilometers", expected: unit_convert}
 - {prompt: "What is 350 Fahrenheit in Celsius?", expected: unit_convert}
 - {prompt: "Download https://example.com/data/report.pdf", expected: download_file}
+- {prompt: "Do a thorough research report comparing solar vs generator power for a small shop in Ghana", expected: deep_research}
+- {prompt: "Investigate in depth whether I should learn Rust or Go in 2027", expected: deep_research}
+- {prompt: "Index all my lecture notes in ~/Documents/school so you can search them", expected: index_documents}
+- {prompt: "What do my lecture notes say about the Krebs cycle?", expected: search_knowledge}
+- {prompt: "Search my documents for what the tenancy contract says about notice period", expected: search_knowledge}
+- {prompt: "Which documents are in your knowledge base?", expected: list_knowledge}
+- {prompt: "Summarise the whole 200-page PDF ~/Documents/annual_report.pdf", expected: summarize_document}
+- {prompt: "When I say 'morning routine', check the weather, my calendar and unread emails", expected: save_procedure}
+- {prompt: "Run my morning routine", expected: run_procedure}
+- {prompt: "What routines have I taught you?", expected: list_procedures}
+- {prompt: "Delete the routine called evening shutdown", expected: delete_procedure}
+- {prompt: "What do you know about me? List your memories", expected: list_memories}
+- {prompt: "Forget memory number 12, it's wrong", expected: forget_memory}
+- {prompt: "Good morning Jarvis, brief me on my day", expected: daily_briefing}
+- {prompt: "Add a task to submit my assignment by Friday, high priority", expected: add_task}
+- {prompt: "What tasks do I have due this week?", expected: list_tasks}
+- {prompt: "Mark task 4 as done", expected: complete_task}
+- {prompt: "Postpone task 7 to next Monday", expected: update_task}
+- {prompt: "Delete task 9 completely", expected: delete_task}
+- {prompt: "Save Kofi's number +233 24 123 4567 and his email kofi@gmail.com", expected: save_contact}
+- {prompt: "What's Ama's phone number?", expected: find_contact}
+- {prompt: "Whose birthday is coming up this month?", expected: upcoming_birthdays}
+- {prompt: "I spent 45 cedis on lunch", expected: log_expense}
+- {prompt: "How much did I spend on transport this month?", expected: expense_report}
+- {prompt: "What's Apple's stock price?", expected: stock_quote}
+- {prompt: "How much is ethereum worth right now?", expected: crypto_price}
+- {prompt: "What does the word 'ubiquitous' mean?", expected: dictionary}
+- {prompt: "When is the next public holiday in Ghana?", expected: public_holidays}
+- {prompt: "Is my internet connection working? What's my IP?", expected: network_status}
+- {prompt: "Find recent research papers on malaria vaccines", expected: arxiv_search}
+- {prompt: "Read the latest posts from https://blog.example.com/feed.xml", expected: read_rss}
+- {prompt: "My disk is full, find the biggest files in Downloads", expected: find_large_files}
+- {prompt: "Rename ~/Desktop/draft.docx to final.docx", expected: move_file}
+- {prompt: "Delete ~/Downloads/old_installer.exe", expected: delete_file}
+- {prompt: "Create a folder called Projects/2027 in Documents", expected: create_folder}
+- {prompt: "My Downloads folder is a mess, tidy it up", expected: organize_folder}
+- {prompt: "Zip up my Documents/thesis folder", expected: zip_files}
+- {prompt: "Unzip ~/Downloads/photos.zip", expected: extract_archive}
+- {prompt: "Make a QR code for my wifi password", expected: qr_code}
+- {prompt: "Send a POST request to https://api.example.com/items with {\"name\": \"test\"}", expected: http_request}
+- {prompt: "Flip a coin for me", expected: random_pick}
+- {prompt: "Pick a random winner from Ama, Kofi and Yaw", expected: random_pick}
+- {prompt: "Solve the equation 3x^2 - 12 = 0", expected: solve_math}
+- {prompt: "What is the derivative of x^3 * sin(x)?", expected: solve_math}

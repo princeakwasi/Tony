@@ -12,7 +12,9 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from jarvis.llm.embed import Embedder, cosine, keyword_score
+import math
+
+from jarvis.llm.embed import Embedder, cosine, stems
 
 from .base import Skill, SkillContext
 
@@ -24,6 +26,15 @@ class SkillRegistry:
         self.skills: dict[str, Skill] = {s.name: s for s in skills}
         self.embedder = embedder or Embedder(None)
         self._validators = {s.name: Draft202012Validator(s.parameters) for s in skills}
+        # lexical index: IDF-weighted stem overlap, with extra weight for words in the skill's name
+        self._terms = {s.name: stems(self._doc(s)) for s in skills}
+        self._name_terms = {s.name: stems(s.name.replace("_", " ")) for s in skills}
+        n = len(skills) or 1
+        df: dict[str, int] = {}
+        for terms in self._terms.values():
+            for t in terms:
+                df[t] = df.get(t, 0) + 1
+        self._idf = {t: math.log(1 + n / c) for t, c in df.items()}
 
     @classmethod
     def discover(cls, ctx: SkillContext, embedder: Embedder | None = None, package: str = "jarvis.skills") -> "SkillRegistry":
@@ -48,19 +59,29 @@ class SkillRegistry:
     def _doc(self, s: Skill) -> str:
         return f"{s.name.replace('_', ' ')}: {s.description} {s.keywords}".strip()
 
-    def select(self, query: str, k: int) -> list[Skill]:
+    def select(self, query: str, k: int, sticky: list[str] | tuple[str, ...] = ()) -> list[Skill]:
+        """Pinned skills + skills used in the previous turn (so follow-ups like 'now email it' keep their tools)
+        + top-k by relevance."""
         pinned = [s for s in self.skills.values() if s.always_offer]
-        rest = [s for s in self.skills.values() if not s.always_offer]
+        pinned += [self.skills[n] for n in dict.fromkeys(sticky) if n in self.skills and not self.skills[n].always_offer]
+        rest = [s for s in self.skills.values() if s not in pinned]
         if len(rest) <= k:
             return pinned + rest
+        lex = [self.lexical_score(query, s) for s in rest]
+        top = max(lex) or 1.0
         vecs = self.embedder.embed([query] + [self._doc(s) for s in rest])
-        if vecs:
+        if vecs:  # hybrid: semantic similarity plus a lexical nudge for exact/rare-word matches
             qv = vecs[0]
-            scored = [(cosine(qv, v), s) for v, s in zip(vecs[1:], rest)]
+            scored = [(cosine(qv, v) + 0.3 * (l / top), s) for v, l, s in zip(vecs[1:], lex, rest)]
         else:
-            scored = [(keyword_score(query, self._doc(s)), s) for s in rest]
+            scored = list(zip(lex, rest))
         scored.sort(key=lambda x: x[0], reverse=True)
         return pinned + [s for _, s in scored[:k]]
+
+    def lexical_score(self, query: str, s: Skill) -> float:
+        q = stems(query)
+        hits = q & self._terms[s.name]
+        return sum(self._idf.get(t, 0) for t in hits) + sum(0.5 * self._idf.get(t, 0) for t in q & self._name_terms[s.name])
 
     def validate(self, name: str, args: dict[str, Any]) -> list[str]:
         v = self._validators.get(name)

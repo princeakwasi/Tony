@@ -64,12 +64,13 @@ class Agent:
         self.session_id = self.memory.new_session()
         self.history: list[dict[str, Any]] = []
         self.summary = ""
+        self.recent_skills: list[str] = []
 
     # ------------------------------------------------------------------------
     def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         self.memory.add_message(self.session_id, "user", user_text)
         facts = self.memory.relevant_facts(user_text, k=self.facts_per_turn)
-        skills = self.registry.select(user_text, self.top_k)
+        skills = self.registry.select(user_text, self.top_k, sticky=self.recent_skills)
         tools = [s.schema() for s in skills]
         known = {s.name for s in skills}
         self.on_event("context", {"facts": facts, "skills": sorted(known)})
@@ -77,6 +78,7 @@ class Agent:
         system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block(facts, self.summary))
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *self.history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
+        used: list[str] = []
         answer: str | None = None
 
         for step in range(self.max_steps):
@@ -94,6 +96,7 @@ class Agent:
                 msg = AssistantMessage(content="", tool_calls=calls, provider=msg.provider, model=msg.model)
             messages.append(msg.to_dict())
             for call in calls:
+                used.append(call.name)
                 result = self._execute(call.name, call.arguments, seen_calls)
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
 
@@ -105,6 +108,7 @@ class Agent:
             if gate and not gate.emitted and answer:
                 stream(answer)
 
+        self.recent_skills = list(dict.fromkeys(used))[-4:]
         self.memory.add_message(self.session_id, "assistant", answer)
         self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]
         self._compact_history()

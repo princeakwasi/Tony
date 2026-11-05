@@ -63,17 +63,24 @@ user text
 
 ## Skills
 
+82 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
+
 | Area | Skills |
 |---|---|
-| Web & knowledge | `web_search` (always offered), `fetch_page`, `news`, `wikipedia`, `youtube_transcript`, `download_file` |
+| Reasoning & research | `deep_research` (multi-query search, reads pages, cited report), `summarize_document` (map-reduce, any length), `web_search`, `fetch_page`, `news`, `wikipedia`, `arxiv_search`, `read_rss`, `youtube_transcript`, `dictionary` |
+| Personal knowledge (RAG) | `index_documents`, `search_knowledge`, `list_knowledge` |
+| Learning | `save_procedure`, `run_procedure`, `list_procedures`, `delete_procedure`* (teach named routines in plain language), `remember`, `recall`, `list_memories`, `forget_memory`* |
+| Daily life | `daily_briefing`, `weather`, `calendar_events`, `public_holidays`, `world_clock`, `date_calc` |
+| Tasks & reminders | `add_task`, `list_tasks`, `complete_task`, `update_task`, `delete_task`*, `set_reminder`, `list_reminders`, `cancel_reminder`, `add_note`, `search_notes`, `delete_note`* |
+| People | `save_contact`, `find_contact`, `upcoming_birthdays` |
+| Email | `check_email`, `read_email`, `send_email`* |
+| Money | `log_expense`, `expense_report`, `currency_convert`, `stock_quote`, `crypto_price` |
+| Maths | `calculator`, `solve_math` (symbolic: solve, differentiate, integrate...), `unit_convert`, `random_pick` |
 | Vision | `look_at_screen`*, `describe_image` |
-| Email & calendar | `check_email`, `read_email`, `send_email`*, `calendar_events` |
-| Everyday | `weather`, `currency_convert`, `unit_convert`, `world_clock`, `date_calc`, `calculator` |
-| Reminders | `set_reminder`, `list_reminders`, `cancel_reminder` (terminal + desktop notification, even if missed while closed) |
-| Files & docs | `read_file`, `list_dir`, `search_files`, `write_file`*, `read_document` (PDF, DOCX, CSV) |
-| Computer | `open_app`, `open_url`, `system_status`, `top_processes`, `kill_process`*, `media_control`, `run_shell`*, `run_python`* |
-| Clipboard | `read_clipboard`, `copy_to_clipboard`, `generate_password` (copied to clipboard, never shown to the model) |
-| Memory & notes | `remember`, `recall`, `add_note`, `search_notes`, `delete_note`* |
+| Files | `read_file`, `read_document`, `list_dir`, `search_files`, `find_large_files`, `write_file`*, `move_file`*, `delete_file`* (to trash), `create_folder`, `organize_folder` (*when applying), `zip_files`, `extract_archive`, `download_file` |
+| Computer | `open_app`, `open_url`, `system_status`, `top_processes`, `kill_process`*, `media_control`, `network_status`, `run_shell`*, `run_python`* |
+| Utilities | `read_clipboard`, `copy_to_clipboard`, `generate_password`, `qr_code`, `http_request` (*for non-GET) |
 
 \* asks for confirmation before running (the code/command is shown). File skills are sandboxed to `files.allowed_dirs`.
 `run_python` is not a security sandbox; the confirmation is the guard. All external APIs used are free and keyless

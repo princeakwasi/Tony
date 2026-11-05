@@ -58,6 +58,18 @@ def keywords(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.lower()) if w not in _STOP and len(w) > 1}
 
 
+def stem(w: str) -> str:
+    """Tiny suffix stripper: enough to match reminders/reminder, files/file, emails/email."""
+    for suf in ("ies", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            return w[: -len(suf)] + ("y" if suf == "ies" else "")
+    return w
+
+
+def stems(text: str) -> set[str]:
+    return {stem(w) for w in keywords(text)}
+
+
 def keyword_score(query: str, doc: str) -> float:
     q, d = keywords(query), keywords(doc)
     return len(q & d) / (len(q) or 1)

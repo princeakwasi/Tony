@@ -72,3 +72,19 @@ class ReadDocument(_FileSkill):
         if len(text) > MAX_READ:
             text = text[:MAX_READ] + f"\n... [truncated at {MAX_READ} chars; request later pages/sections]"
         return header + text
+
+
+def extract_text(path) -> str:
+    """Full text of a supported document (no truncation). Used by summarisation and the knowledge base."""
+    from pathlib import Path
+
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext == ".pdf":
+        return pdf_text(p, 1, 10_000)[0]
+    if ext == ".docx":
+        return docx_text(p)
+    if ext in {".html", ".htm"}:
+        from .web import html_to_text
+        return html_to_text(p.read_text(encoding="utf-8", errors="replace"))
+    return p.read_text(encoding="utf-8", errors="replace")

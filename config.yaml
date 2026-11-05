@@ -18,6 +18,10 @@ providers:
 
 user:
   location: ""                   # default city for weather, e.g. "Accra"
+  country: ""                    # ISO 2-letter code for public holidays, e.g. GH
+
+money:
+  currency: USD                  # default currency for log_expense
 
 # Each role is an ordered fallback chain. Providers whose API key is missing are skipped.
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
