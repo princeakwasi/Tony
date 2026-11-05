@@ -25,6 +25,10 @@ class SkillRegistry:
     def __init__(self, skills: list[Skill], embedder: Embedder | None = None):
         self.skills: dict[str, Skill] = {s.name: s for s in skills}
         self.embedder = embedder or Embedder(None)
+        self._reindex()
+
+    def _reindex(self) -> None:
+        skills = list(self.skills.values())
         self._validators = {s.name: Draft202012Validator(s.parameters) for s in skills}
         # lexical index: IDF-weighted stem overlap, with extra weight for words in the skill's name
         self._terms = {s.name: stems(self._doc(s)) for s in skills}
@@ -35,6 +39,19 @@ class SkillRegistry:
             for t in terms:
                 df[t] = df.get(t, 0) + 1
         self._idf = {t: math.log(1 + n / c) for t, c in df.items()}
+
+    def add(self, skills: list[Skill]) -> None:
+        """Register skills into a running Jarvis (e.g. a freshly approved custom skill) and rebuild the index."""
+        for s in skills:
+            self.skills[s.name] = s
+        self._reindex()
+
+    def remove(self, name: str) -> bool:
+        if name in self.skills:
+            del self.skills[name]
+            self._reindex()
+            return True
+        return False
 
     @classmethod
     def discover(cls, ctx: SkillContext, embedder: Embedder | None = None, package: str = "jarvis.skills") -> "SkillRegistry":

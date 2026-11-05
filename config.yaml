@@ -120,6 +120,10 @@ speech:                          # voice notes -> text
   local_model: base              # offline fallback if `pip install faster-whisper`
   language: null                 # e.g. "en"; null = auto-detect
 
+self_extend:                     # Jarvis writing its own skills (always needs your approval of the code)
+  enabled: true                  # false to forbid entirely
+  dir: ~/.jarvis/skills          # approved self-written skills live here and load on every start
+
 files:
   allowed_dirs:                  # file skill is sandboxed to these
     - ~/Documents

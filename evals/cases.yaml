@@ -167,3 +167,7 @@
 - {prompt: "Actually I moved to Kumasi now, I don't live in Accra anymore", expected: replace_memory}
 - {prompt: "Show me everything you know about me so I can check it", expected: review_memory}
 - {prompt: "What did we discuss last week about my startup?", expected: recall}
+- {prompt: "Build yourself a new skill that converts Roman numerals to numbers", expected: create_skill}
+- {prompt: "Add a skill to yourself that tells dad jokes", expected: create_skill}
+- {prompt: "What skills have you written for yourself?", expected: list_custom_skills}
+- {prompt: "Remove the roman numeral skill you made", expected: remove_custom_skill}

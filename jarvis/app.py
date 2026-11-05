@@ -29,7 +29,14 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     router = build_router(cfg, offline=offline)
     embedder = Embedder(build_embedder(cfg))
     memory = MemoryStore(db_path or cfg["memory"]["db_path"], embedder)
-    registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory, router=router, ask=ask), embedder)
+    ctx = SkillContext(config=cfg, memory=memory, router=router, ask=ask)
+    registry = SkillRegistry.discover(ctx, embedder)
+    ctx.registry = registry  # shared dataclass: now every skill can register/remove skills at runtime
+    if cfg.get("self_extend", {}).get("enabled", True):
+        from jarvis.skills.custom import load_custom_skills
+        custom = load_custom_skills(ctx)
+        if custom:
+            registry.add(custom)
     from jarvis.proactive import Proactive
 
     proactive = Proactive(memory, config=cfg)

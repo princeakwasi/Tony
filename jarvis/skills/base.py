@@ -13,6 +13,7 @@ class SkillContext:
     memory: Any = None  # jarvis.memory.MemoryStore
     router: Any = None  # jarvis.llm.Router, for skills that need a model (e.g. vision)
     ask: Any = None     # callable(question, options) -> answer; None when no human is available
+    registry: Any = None  # jarvis.skills.SkillRegistry, for skills that register new skills (self-extension)
 
 
 class Skill:

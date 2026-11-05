@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-115 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+118 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |
@@ -233,6 +233,21 @@ skill does the same in chat, but for a real secret prefer the CLI so it stays ou
 
 For authorized penetration testing on your own equipment, drive tools like hashcat or aircrack yourself through
 `run_shell` (it confirms before running); Jarvis has no point-and-go cracking skill by design.
+
+## Self-written skills
+
+Jarvis can write a new skill for itself when you ask ("build yourself a skill that converts currencies offline"),
+but **it never installs code on its own** — the security boundary is your approval of the actual source:
+
+1. Jarvis writes the skill's Python and calls `create_skill`.
+2. You're shown the full code, with any risky lines flagged (shell, file deletion, raw network, `eval`…), and asked
+   to approve — in the terminal, or as a Yes/No button on Telegram.
+3. On approval the code is saved to `self_extend.dir` (`~/.jarvis/skills/`), validated, and registered live, so the
+   new skill works immediately and loads automatically on every future start.
+
+`list_custom_skills` shows what Jarvis has written; `remove_custom_skill` deletes one. Set `self_extend.enabled: false`
+to forbid it entirely. A self-written skill runs with your privileges like any other code, so only approve code you've
+read and understood — treat it exactly as you would a script someone sent you.
 
 ## Memory that stays correct
 

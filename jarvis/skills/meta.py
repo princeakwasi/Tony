@@ -1,0 +1,141 @@
+"""Self-extension: Jarvis can write a new skill for itself, but a human must approve the actual source before it is
+ever saved to disk or made runnable. Approved skills live in the custom-skills directory and load on every start."""
+from __future__ import annotations
+
+import os
+
+from jarvis.config import expand
+
+from .base import Skill, SkillContext, SkillError
+from .custom import custom_dir, load_custom_skills, validate_skill_source
+
+TEMPLATE = '''from __future__ import annotations
+
+from jarvis.skills.base import Skill, SkillError
+
+
+class {cls}(Skill):
+    name = "{name}"
+    description = "{description}"
+    keywords = "{keywords}"
+    parameters = {{"type": "object", "properties": {{}}}}
+    # risky = True   # uncomment if this skill does something that should ask the user first
+
+    def run(self) -> str:
+        return "not implemented yet"
+'''
+
+
+def _cls_name(name: str) -> str:
+    return "".join(p.capitalize() for p in name.split("_")) or "CustomSkill"
+
+
+class CreateSkill(Skill):
+    name = "create_skill"
+    description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet. Provide the "
+                   "full Python source of one Skill subclass in `code`. The user is shown the code and must approve it before "
+                   "anything is saved or run. Use when the user asks you to build/add yourself a new skill or ability.")
+    keywords = "create add make new skill ability capability extend yourself write code teach yourself tool plugin"
+    always_offer = True
+    risky = True
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "snake_case skill name"},
+            "description": {"type": "string", "description": "what the skill does (the model reads this to decide when to use it)"},
+            "code": {"type": "string", "description": "complete Python module defining exactly one Skill subclass named appropriately"},
+        },
+        "required": ["name", "description", "code"],
+    }
+
+    def _check(self, name: str, code: str) -> dict:
+        if not name.isidentifier():
+            raise SkillError("name must be a valid identifier, e.g. track_water_intake")
+        if self.ctx.registry and name in self.ctx.registry.skills:
+            raise SkillError(f"a skill called '{name}' already exists; pick another name or remove it first")
+        report = validate_skill_source(code)
+        if not report["ok"]:
+            raise SkillError("the skill code isn't valid: " + "; ".join(report["errors"]) + ". Fix it and call create_skill again.")
+        if report["name"] and report["name"] != name:
+            raise SkillError(f"the class's name attribute is '{report['name']}' but you passed name='{name}'; make them match")
+        return report
+
+    def is_risky(self, args: dict) -> bool:
+        return True
+
+    def describe_call(self, args: dict) -> str:
+        name, code = args.get("name", "?"), args.get("code", "")
+        try:
+            report = self._check(name, code)
+            warn = ("\n  ⚠ this skill: " + "; ".join(report["warnings"])) if report["warnings"] else ""
+        except SkillError as e:
+            warn = f"\n  (validation will fail: {e})"
+        body = "\n".join("    " + ln for ln in code.splitlines()[:60])
+        more = "\n    ..." if code.count("\n") > 60 else ""
+        return (f"install a NEW self-written skill '{name}' that runs with your privileges.{warn}\n"
+                f"  Review the code:\n{body}{more}\n")
+
+    def run(self, name: str, description: str, code: str) -> str:
+        if not self.ctx.config.get("self_extend", {}).get("enabled", True):
+            raise SkillError("self-extension is turned off (self_extend.enabled: false in config)")
+        self._check(name, code)
+        d = custom_dir(self.ctx.config)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{name}.py"
+        if path.exists():
+            raise SkillError(f"{path} already exists")
+        path.write_text(code, encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        if self.ctx.registry is not None:
+            ctx = SkillContext(config=self.ctx.config, memory=self.ctx.memory, router=self.ctx.router,
+                               ask=self.ctx.ask, registry=self.ctx.registry)
+            from .custom import _load_file
+            try:
+                loaded = _load_file(path, ctx)
+            except Exception as e:
+                path.unlink(missing_ok=True)
+                raise SkillError(f"the skill failed to load, so it was removed: {e}. Fix the code and try again.") from e
+            if not loaded:
+                path.unlink(missing_ok=True)
+                raise SkillError("no Skill subclass loaded from the code; it was removed.")
+            self.ctx.registry.add(loaded)
+        return (f"Installed new skill '{name}'. It's available now and will load automatically from {path} on every start. "
+                f"Try it, and tell me if you want changes (I can rewrite it) or 'remove skill {name}'.")
+
+
+class ListCustomSkills(Skill):
+    name = "list_custom_skills"
+    description = "List the self-written skills Jarvis has added (the ones created with create_skill)."
+    keywords = "custom skills self written added created my skills extensions list"
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        d = custom_dir(self.ctx.config)
+        files = sorted(d.glob("*.py")) if d.is_dir() else []
+        files = [f for f in files if not f.name.startswith("_")]
+        if not files:
+            return "No self-written skills yet. Ask me to create one with create_skill."
+        return "Self-written skills:\n" + "\n".join(f"- {f.stem}  ({f})" for f in files)
+
+
+class RemoveCustomSkill(Skill):
+    name = "remove_custom_skill"
+    description = "Remove a self-written skill by name (deletes its file and unregisters it)."
+    keywords = "remove delete custom skill uninstall self written"
+    risky = True
+    parameters = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+
+    def describe_call(self, args: dict) -> str:
+        return f"delete the self-written skill '{args.get('name')}' and its file"
+
+    def run(self, name: str) -> str:
+        path = custom_dir(self.ctx.config) / f"{name}.py"
+        if not path.exists():
+            raise SkillError(f"no self-written skill called '{name}' (use list_custom_skills)")
+        path.unlink()
+        if self.ctx.registry is not None:
+            self.ctx.registry.remove(name)
+        return f"Removed self-written skill '{name}'."
