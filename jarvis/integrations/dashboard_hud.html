@@ -163,16 +163,14 @@ async function load(){
     const st=$("status");
     if(online){st.className="status";st.innerHTML=`<b>SYSTEMS NOMINAL</b> · ${esc((s.offline?"OFFLINE · ":"")+s.model.split("/").pop())} · ${s.skills} skills · approval ${esc(s.approval)}`;}
     else{st.className="status bad";st.innerHTML=`<b>NO MODEL</b> · set GROQ_API_KEY or GEMINI_API_KEY`;}
-    renderSystems(s.providers,s.capabilities);
+    renderSystems(s.providers);
     $("due").textContent=(s.deadlines_text||"").split("\n")[0].replace(/\s*\(.*/,"") || "nothing due";
     $("tasks").innerHTML=(s.tasks&&s.tasks.length)?s.tasks.slice(0,6).map(t=>`<div class="li">${esc(t.title)}${t.priority==='high'?' ·!':''}</div>`).join(""):'<div class="muted">none</div>';
   }catch(e){}
 }
 function sysItem(name,on){return `<div class="item"><span class="dot ${on?'on':''}"></span><span>${esc(name)}</span></div>`;}
-function renderSystems(prov,caps){
-  const p=(prov||[]).map(x=>sysItem(x.name,x.online)).join("");
-  const c=(caps||[]).map(x=>sysItem(x.name,x.on)).join("");
-  $("systems").innerHTML=p+c;
+function renderSystems(prov){
+  $("systems").innerHTML=(prov||[]).map(x=>sysItem(x.name,x.online)).join("");
 }
 
 /* ---- toggles ---- */
