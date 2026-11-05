@@ -254,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
     runtime.stop()
     if bot:
         bot.stop()
+    from jarvis.app import close_browser
+    close_browser(app)
     app.agent.end_current_session()
     console.print("[dim]Saving memory…[/dim]")
     app.agent.wait_background(timeout=30)

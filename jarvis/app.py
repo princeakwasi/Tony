@@ -44,3 +44,13 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
                               context_provider=proactive.prompt_context)
     agent.proactive = proactive
     return App(cfg, router, embedder, memory, registry, agent)
+
+
+def close_browser(app) -> None:
+    """Best-effort shutdown of the private browser, if one was opened this session."""
+    for s in app.registry.skills.values():
+        b = getattr(getattr(s, 'ctx', None), '_browser', None)
+        if b is not None:
+            b.close()
+            s.ctx._browser = None
+            return

@@ -399,6 +399,8 @@ def run_service(app) -> int:
     finally:
         bot.stop()
         rt.stop()
+        from jarvis.app import close_browser
+        close_browser(app)
         app.agent.end_current_session()
         app.agent.wait_background(timeout=30)
     return 0

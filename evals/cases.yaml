@@ -174,3 +174,9 @@
 - {prompt: "Switch to offline mode, I don't have internet", expected: set_model_mode}
 - {prompt: "Go back online, use the cloud models", expected: set_model_mode}
 - {prompt: "Are you using local or cloud models right now?", expected: set_model_mode}
+- {prompt: "Open the checkout page in your private browser so you can see it rendered", expected: browse_web}
+- {prompt: "Open the Wikipedia page for Ghana in your private browser and read it", expected: browse_web}
+- {prompt: "Click the 'Sign in' button on the page", expected: browser_click}
+- {prompt: "Type 'open source LLM' into the search box and press enter", expected: browser_type}
+- {prompt: "Take a screenshot of the page you have open", expected: browser_screenshot}
+- {prompt: "Close the browser", expected: browser_close}

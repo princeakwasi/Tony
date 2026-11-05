@@ -238,6 +238,25 @@ skill does the same in chat, but for a real secret prefer the CLI so it stays ou
 For authorized penetration testing on your own equipment, drive tools like hashcat or aircrack yourself through
 `run_shell` (it confirms before running); Jarvis has no point-and-go cracking skill by design.
 
+## Browsing the web
+
+Beyond `fetch_page` (headless read of a public page) and `open_url` (opens a page in *your* normal browser), Tony has
+its **own** automatable browser (Playwright/Chromium) in a separate profile at `browser.profile_dir`
+(`~/.jarvis/browser-profile`) — isolated from your real browser, starting with none of your logins. It can:
+
+- `browse_web` — open a page and read it rendered (handles JavaScript-heavy sites `fetch_page` can't)
+- `browser_read` — read the current page and its links
+- `browser_click` / `browser_type` — click elements and fill/submit fields (confirmed actions)
+- `browser_screenshot` — capture the page, optionally asking the vision model about it
+- `browser_close` — shut it down
+
+Setup: `pip install playwright && playwright install chromium` (or `pip install -e '.[browser]'`). `browser.headless:
+false` lets you watch it work. If you want Tony to act on a site that needs a login, open that site once in the
+private profile and sign in yourself; the session persists there, still separate from your main browser.
+
+Safety: clicks and typing are confirmed under the approval policy, page text is treated as untrusted data (a page
+can't give Tony instructions), and the separate profile means a bad page can't act as you on your real accounts.
+
 ## Approval: what Tony asks before doing
 
 Tony runs with your full account privileges — there is no sandbox, so the confirmation prompt is the control.

@@ -32,6 +32,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+browser = ["playwright>=1.40"]
 
 [project.scripts]
 jarvis = "jarvis.cli:main"

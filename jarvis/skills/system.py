@@ -34,7 +34,8 @@ class SystemStatus(Skill):
 
 class OpenUrl(Skill):
     name = "open_url"
-    description = "Open a website or URL in the user's default web browser."
+    keywords = "open url link website in my default browser launch visit site webpage"
+    description = "Open a website or URL in the user's own default web browser (just opens it for them to use)."
     parameters = {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
 
     def run(self, url: str) -> str:
