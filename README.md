@@ -286,6 +286,20 @@ python evals/run_evals.py --selection-only   # retrieval only, no LLM calls
 Reports skill-selection recall and per-model tool-choice accuracy. Use it before changing prompts, models or
 skill descriptions instead of judging by feel.
 
+`run_evals.py` only checks the *first tool chosen*. To measure whether tasks are actually **accomplished** end to end:
+
+```bash
+python evals/run_tasks.py                  # runs the full agent loop on each task, checks the result
+python evals/run_tasks.py --offline        # against local Ollama
+python evals/run_tasks.py --repeat 3        # N runs/task, report success rate (models vary)
+python evals/run_tasks.py --verbose --only "deadline"
+```
+
+Each task in `evals/tasks.yaml` runs the real loop and then checks the *effects* — rows written to tasks, memory,
+schedule, files; the tools used; and what the answer says (e.g. "add a high-priority task" must leave a high-priority
+task row, not just a tool call). This is the regression test across all skills: run it after any change to the agent,
+prompts or skills. It needs a working model (keys or Ollama); the harness itself is covered by `tests/test_task_eval.py`.
+
 ## Tests
 
 ```bash

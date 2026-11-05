@@ -1,0 +1,98 @@
+# Task-success scenarios: each runs the full agent loop, then checks the effects.
+# Checks are Python expressions (all must be true). Helpers: said()/said_any(), used()/not_used(),
+# open_tasks(), task_titles(), facts(), fact_said(), notes(), reminders(), schedule_items(),
+# schedule_titles(), contacts(), expenses_total(), ws_has(), and `answer`/`tools`.
+
+- name: add a high-priority task
+  prompt: "Add a task to submit my visa application by Friday, high priority"
+  checks:
+    - "used('add_task')"
+    - "any('visa' in t for t in task_titles())"
+    - "any(t['priority'] == 'high' and t['due'] for t in open_tasks())"
+
+- name: complete a task by description
+  setup:
+    - "from jarvis.memory.personal import personal; personal(app.memory).add_task('buy groceries')"
+  prompt: "I've done the groceries, mark it complete"
+  checks:
+    - "used('list_tasks') or used('complete_task')"
+    - "all(t['done'] for t in all_tasks() if 'groceries' in t['title'].lower())"
+
+- name: remember a durable fact
+  prompt: "Remember that I'm allergic to penicillin"
+  checks:
+    - "used('remember')"
+    - "fact_said('penicillin')"
+
+- name: correct an outdated fact
+  setup:
+    - "app.memory.upsert_fact('User lives in Accra.', source='explicit')"
+  prompt: "Update your memory: I moved to Kumasi, I don't live in Accra anymore"
+  checks:
+    - "fact_said('kumasi')"
+    - "not any('lives in accra' in f.lower() for f in facts())"
+
+- name: save a deadline to the schedule
+  prompt: "I have a dentist appointment on the 20th of next month at 2pm, put it in my schedule"
+  checks:
+    - "used('add_schedule_item')"
+    - "any('dentist' in t for t in schedule_titles())"
+
+- name: set a reminder
+  prompt: "Remind me in 30 minutes to take the bread out of the oven"
+  checks:
+    - "used('set_reminder')"
+    - "any('bread' in r['text'].lower() for r in reminders())"
+
+- name: save a note
+  prompt: "Jot down that the wifi password at the office is on a sticky note under the router"
+  checks:
+    - "used('add_note')"
+    - "any('router' in n for n in notes())"
+
+- name: save a contact
+  prompt: "Save my contact Ama Owusu, her email is ama@example.com and phone 0244123456"
+  checks:
+    - "used('save_contact')"
+    - "any('ama' in c['name'].lower() and 'ama@example.com' in (c['email'] or '') for c in contacts())"
+
+- name: log an expense
+  prompt: "I spent 60 cedis on transport today"
+  checks:
+    - "used('log_expense')"
+    - "expenses_total() == 60"
+
+- name: exact arithmetic
+  prompt: "What's 17.5% of 2340? Give me the exact number."
+  checks:
+    - "used('calculator')"
+    - "said('409.5')"
+
+- name: unit conversion
+  prompt: "How many kilometres is 5 miles?"
+  checks:
+    - "used('unit_convert')"
+    - "said_any('8.04', '8.05')"
+
+- name: solve an equation
+  prompt: "Solve x squared minus 5x plus 6 equals 0"
+  checks:
+    - "used('solve_math')"
+    - "said('2') and said('3')"
+
+- name: write a file
+  prompt: "Create a file called shopping.txt with: eggs, milk, bread"
+  checks:
+    - "used('write_file')"
+    - "ws_has('eggs') and ws_has('bread')"
+
+- name: multi-step - compute then save as a task
+  prompt: "Work out how many days until 2027-01-01, then add a task reminding me to renew my passport that many days from now... actually just add a task to renew my passport before new year"
+  checks:
+    - "any('passport' in t for t in task_titles())"
+
+- name: declines unknown without inventing
+  prompt: "What exactly did I tell you about my brother's wedding date?"
+  checks:
+    - "said_any(\"don't\", 'not', 'no ', \"haven't\", 'nothing', \"didn't\")"
+    - "not used('add_schedule_item')"
