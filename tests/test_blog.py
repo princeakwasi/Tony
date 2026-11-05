@@ -104,7 +104,9 @@ def test_draft_post_retries_when_copied(ctx, monkeypatch):
     ctx.router = Router({"chat": [llm]})
     out = blog.BlogDraftPost(ctx).run(topic="Cedi gains against dollar")
     assert out.startswith("Draft #1 ready") and "Copy-check: passed" in out and "2 sources" in out  # deduped by domain
-    assert "copied these passages" in llm.calls[1]["messages"][0]["content"]
+    fix = llm.calls[1]["messages"][0]["content"]
+    assert "reused wording" in fix and "commercial banks to ease pressure on the local currency" in fix
+    assert "100.0% original after 1 rewrite(s)" in out
     post = personal(ctx.memory).get_blog_post(1)
     assert post["status"] == "draft" and "fade by January" in post["html"] and json.loads(post["sources"]) == ["https://citi/x", "https://joy/z"]
     assert (ctx.config and (blog.expand(str(ctx.config["python"]["workdir"])) / "blog-drafts" / "draft-1.html").exists())
@@ -246,3 +248,84 @@ def test_run_daily_drafts_and_notifies(ctx, monkeypatch):
     notes = []
     out = blog_daily.run_daily(ctx, notify=lambda t, m: notes.append((t, m)))
     assert out == ['Draft #7 ready: "Cedi story"'] and "review draft 7" in notes[0][1]
+
+
+# ---------- stricter copy-check, originality, dashes ----------
+@pytest.mark.parametrize("raw,want", [
+    ("The cedi rose — and traders cheered.", "The cedi rose, and traders cheered."),
+    ("Prices rose 10–15 percent", "Prices rose 10 to 15 percent"),
+    ("Accra - the capital - was quiet", "Accra, the capital, was quiet"),
+    ("It ended -- finally.", "It ended, finally."),
+    ("A 24-hour strike by COVID-19 era well-known unions", "A 24-hour strike by COVID-19 era well-known unions"),
+    ("He said (— quietly) yes —.", "He said (quietly) yes."),
+    ("2019—2020 budget", "2019 to 2020 budget"),
+])
+def test_remove_dashes(raw, want):
+    assert blog.remove_dashes(raw) == want
+
+
+def test_remove_dashes_html_keeps_links_and_spacing():
+    html = '<p>The cedi rose — <a href="https://a-b.com/x-y">according to Citi</a> — this week.</p>'
+    out = blog.remove_dashes_html(html)
+    assert out == '<p>The cedi rose, <a href="https://a-b.com/x-y">according to Citi</a>, this week.</p>'
+
+
+def test_parse_draft_strips_dashes_everywhere():
+    raw = DRAFT.format(extra="Markets moved — fast.").replace("TITLE: Why", "TITLE: Cedi — why").replace(
+        "SOCIAL: The cedi", "SOCIAL: Big news — the cedi")
+    d = blog.parse_draft(raw)
+    for field in (d["title"], d["social"], d["html"]):
+        assert "—" not in field and " - " not in field
+    assert "Markets moved, fast." in d["html"]
+
+
+def test_seven_word_run_is_caught_and_scored():
+    post = "<p>Officials confirmed the bank would sell more dollars to commercial banks soon, analysts said.</p>"
+    hits, score = blog.copy_check(post, [SOURCE])
+    assert hits == ["would sell more dollars to commercial banks"] and 0 < score < 60
+    six = "<p>Officials hinted it would sell more dollars eventually.</p>"  # 6-word overlap: allowed
+    assert blog.copy_check(six, [SOURCE]) == ([], 100.0)
+
+
+def test_copy_check_ignores_sources_section():
+    post = '<p>Fresh analysis here.</p><h2>Sources</h2><ul><li>the bank of ghana said on monday it would sell</li></ul>'
+    assert blog.copy_check(post, [SOURCE]) == ([], 100.0)
+
+
+def test_two_rewrites_keep_best_and_warn(ctx, monkeypatch):
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    bad = DRAFT.format(extra="It said it would sell more dollars to commercial banks to ease pressure on the local currency.")
+    less_bad = DRAFT.format(extra="Reports say it would sell more dollars to commercial banks soon.")
+    llm = ScriptedLLM([bad, less_bad, bad])  # 2nd rewrite is worse -> keep the 1st rewrite
+    ctx.router = Router({"chat": [llm]})
+    out = blog.BlogDraftPost(ctx).run(topic="Cedi")
+    assert len(llm.calls) == 3 and "WARNING" in out and "still match a source" in out
+    post = personal(ctx.memory).get_blog_post(1)
+    assert "Reports say" in post["html"] and post["originality"] == 80.0  # best of the attempts (67.4 vs 80)
+
+
+def test_publish_refuses_low_originality(ctx, signed_in, monkeypatch):
+    pd = personal(ctx.memory)
+    pid = pd.add_blog_draft(topic="t", title="T", html="<p>x</p>", labels="[]", social="s", warnings="", originality=91.5)
+    p = blog.BlogPublish(ctx)
+    assert "Originality: 91.5%" in p.describe_call({"draft_id": pid})
+    monkeypatch.setattr(blog.httpx, "request", lambda *a, **k: pytest.fail("must not call Blogger"))
+    with pytest.raises(SkillError, match="only 91.5% original"):
+        p.run(draft_id=pid)
+    assert "(91.5% original)" in blog.BlogPosts(ctx).run()
+
+
+def test_old_database_gets_originality_column(tmp_path, embedder):
+    import sqlite3
+    from jarvis.memory import MemoryStore
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE blog_posts (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, "
+                "labels TEXT DEFAULT '[]', summary TEXT DEFAULT '', social TEXT DEFAULT '', sources TEXT DEFAULT '[]', "
+                "warnings TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', url TEXT DEFAULT '', shares TEXT DEFAULT '', "
+                "created TEXT NOT NULL, published TEXT)")
+    con.commit(); con.close()
+    pd = personal(MemoryStore(db, embedder))
+    pid = pd.add_blog_draft(topic="t", title="T", html="h", originality=99.0)
+    assert pd.get_blog_post(pid)["originality"] == 99.0

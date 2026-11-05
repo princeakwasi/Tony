@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS income (
 CREATE TABLE IF NOT EXISTS blog_posts (
   id INTEGER PRIMARY KEY, topic TEXT NOT NULL, title TEXT NOT NULL, html TEXT NOT NULL, labels TEXT DEFAULT '[]',
   summary TEXT DEFAULT '', social TEXT DEFAULT '', sources TEXT DEFAULT '[]', warnings TEXT DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'draft', url TEXT DEFAULT '', shares TEXT DEFAULT '', created TEXT NOT NULL, published TEXT);
+  status TEXT NOT NULL DEFAULT 'draft', url TEXT DEFAULT '', shares TEXT DEFAULT '', created TEXT NOT NULL, published TEXT,
+  originality REAL);
 CREATE TABLE IF NOT EXISTS procedures (
   name TEXT PRIMARY KEY COLLATE NOCASE, description TEXT DEFAULT '', steps TEXT NOT NULL, updated TEXT NOT NULL);
 """
@@ -34,6 +35,9 @@ class PersonalData:
         self.m = memory
         with memory.lock:
             memory.db.executescript(SCHEMA)
+            cols = {r[1] for r in memory.db.execute("PRAGMA table_info(blog_posts)")}
+            if "originality" not in cols:  # databases created before the copy-check score existed
+                memory.db.execute("ALTER TABLE blog_posts ADD COLUMN originality REAL")
             memory.db.commit()
 
     def _q(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:

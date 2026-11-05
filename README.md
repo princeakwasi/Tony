@@ -122,8 +122,10 @@ Set `user.profile` (your real skills), `user.country_name`, `money.currency` and
 
 **How it works:** every day at `blog.daily_draft_time` Jarvis picks the hottest new Ghana/world story (outlets covering it +
 Google Trends + freshness, skipping topics already posted), reads several reports, writes an original post with linked
-sources and an added "what it means for Ghanaians" angle, checks it for passages copied from the sources (rewrites once if
-any), saves a draft, and notifies you. You review the preview and say *"publish draft 12"*; Jarvis posts it to Blogger and
+sources and an added "what it means for Ghanaians" angle, checks it against the sources (any run of 7+ identical words, quotes
+excepted, counts as copied; up to 2 automatic rewrites keep the most original version), removes dash punctuation
+(em/en dashes and " - "; hyphenated words like 24-hour stay), saves the draft with an originality score, and notifies
+you. `blog_publish` refuses drafts below `blog.min_originality` (default 97%). You review the preview and say *"publish draft 12"*; Jarvis posts it to Blogger and
 shares it to your Facebook Page and X. *"How's the blog doing?"* reports views and AdSense earnings.
 
 Publishing always needs your approval. Fully automatic reworded-news sites break AdSense's content policies and Google's

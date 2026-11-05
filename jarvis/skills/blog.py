@@ -173,6 +173,8 @@ Use the source reports below for facts only. Hard rules:
 - Add genuine value the sources don't: context/background, what it means for ordinary Ghanaians (prices, jobs, daily
   life), and what to watch next. Mark anything uncertain as unconfirmed. No invented facts, numbers or quotes.
 - 600-900 words. Clear subheadings. Neutral, readable tone. No clickbait.
+- Never use dashes as punctuation: no em dash, no en dash, no " - " between words or clauses. Use commas, full stops,
+  colons or brackets instead, and write number ranges as "2019 to 2020". Hyphens inside words (24-hour) are fine.
 
 Return EXACTLY this format:
 TITLE: <headline, max 70 chars, specific>
@@ -189,15 +191,55 @@ ALLOWED_TAGS = {"h2", "h3", "p", "ul", "ol", "li", "a", "strong", "em", "b", "i"
 QUOTE_RE = re.compile(r"[\"“”][^\"“”]{0,300}[\"“”]")
 
 
+_DASH_RANGE = re.compile(r"(\d)\s*[–—―]\s*(\d)")
+_DASH_PUNCT = re.compile(r"\s*(?:—|–|―|--)\s*|\s+-\s+|^\s*-\s+")
+
+
+def remove_dashes(text: str, strip_edges: bool = True) -> str:
+    """Replace dash punctuation with commas (ranges become 'to'); keeps hyphens inside words like 24-hour.
+    strip_edges=False is for HTML text fragments, where an edge comma may sit next to a link."""
+    text = _DASH_RANGE.sub(r"\1 to \2", text)
+    text = _DASH_PUNCT.sub(", ", text)
+    text = re.sub(r"\s*,(\s*,)+", ",", text)             # collapse repeated commas
+    text = re.sub(r",\s*([.;:!?)\]])", r"\1", text)       # no comma right before closing punctuation
+    text = re.sub(r"([(\[])\s*,\s*", r"\1", text)         # or right after an opening bracket
+    if not strip_edges:
+        return text
+    return re.sub(r"^\s*,\s*|\s*,\s*$", "", text) if text.strip(" ,") else text
+
+
+def remove_dashes_html(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    blocks = {"p", "li", "h2", "h3", "blockquote"}
+    for node in soup.find_all(string=True):
+        starts_block = node.previous_sibling is None and node.parent is not None and node.parent.name in blocks
+        ends_block = node.next_sibling is None and node.parent is not None and node.parent.name in blocks
+        new = remove_dashes(str(node), strip_edges=False)
+        if starts_block:  # "- item" list markers / leading dashes
+            new = re.sub(r"^\s*,\s*", "", new)
+        if ends_block:
+            new = re.sub(r"\s*,\s*$", "", new)
+        # keep the space at text-node edges next to inline tags like <a>
+        if str(node)[:1].isspace() and not new[:1].isspace() and not new[:1] in ",.;:!?)":
+            new = " " + new
+        if str(node)[-1:].isspace() and not new[-1:].isspace():
+            new += " "
+        if new != str(node):
+            node.replace_with(new)
+    return str(soup)
+
+
 def parse_draft(text: str) -> dict:
     m = {k: re.search(rf"^{k}:\s*(.+)$", text, re.M) for k in ("TITLE", "META", "LABELS", "SOCIAL")}
     body = text.split("BODY:", 1)[1].strip() if "BODY:" in text else ""
     body = re.sub(r"^```(?:html)?\s*|\s*```$", "", body)
     if not m["TITLE"] or len(body) < 200:
         raise SkillError("the model's draft was malformed or too short; try again or use a stronger model")
-    return {"title": m["TITLE"].group(1).strip()[:100], "meta": m["META"].group(1).strip()[:160] if m["META"] else "",
+    return {"title": remove_dashes(m["TITLE"].group(1).strip())[:100],
+            "meta": remove_dashes(m["META"].group(1).strip())[:160] if m["META"] else "",
             "labels": [l.strip() for l in (m["LABELS"].group(1) if m["LABELS"] else "").split(",") if l.strip()][:5],
-            "social": m["SOCIAL"].group(1).strip()[:240] if m["SOCIAL"] else "", "html": sanitize_html(body)}
+            "social": remove_dashes(m["SOCIAL"].group(1).strip())[:240] if m["SOCIAL"] else "",
+            "html": remove_dashes_html(sanitize_html(body))}
 
 
 def sanitize_html(html: str) -> str:
@@ -219,25 +261,40 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", text.lower())
 
 
-def copied_passages(post_html: str, sources: list[str], n: int = 10) -> list[str]:
-    """Runs of >= n consecutive words shared with a source, ignoring quoted text (attributed quotes are allowed)."""
-    text = QUOTE_RE.sub(" ", BeautifulSoup(post_html, "html.parser").get_text(" "))
-    words = _words(text)
+COPY_NGRAM = 7  # a run of 7+ consecutive words shared with a source counts as copied
+
+
+def copy_check(post_html: str, sources: list[str], n: int = COPY_NGRAM) -> tuple[list[str], float]:
+    """Returns (copied passages, originality %). Quoted text is excluded (short attributed quotes are allowed);
+    the Sources list is excluded too. Originality = share of the post's own words not in a copied run."""
+    soup = BeautifulSoup(post_html, "html.parser")
+    for h in soup.find_all(["h2", "h3"]):
+        if h.get_text(strip=True).lower() == "sources":
+            for sib in list(h.find_next_siblings()):
+                sib.decompose()
+            h.decompose()
+    words = _words(QUOTE_RE.sub(" ", soup.get_text(" ")))
     src_grams = set()
     for s in sources:
         w = _words(s)
         src_grams.update(tuple(w[i:i + n]) for i in range(len(w) - n + 1))
-    hits, i = [], 0
+    hits, copied_words, i = [], 0, 0
     while i <= len(words) - n:
         if tuple(words[i:i + n]) in src_grams:
             j = i + n
             while j < len(words) and tuple(words[j - n + 1:j + 1]) in src_grams:
                 j += 1
             hits.append(" ".join(words[i:j]))
+            copied_words += j - i
             i = j
         else:
             i += 1
-    return hits
+    originality = 100.0 * (1 - copied_words / len(words)) if words else 0.0
+    return hits, round(originality, 1)
+
+
+def copied_passages(post_html: str, sources: list[str], n: int = COPY_NGRAM) -> list[str]:
+    return copy_check(post_html, sources, n)[0]
 
 
 def _news_sources(topic: str, n: int) -> list[dict]:
@@ -289,23 +346,35 @@ class BlogDraftPost(Skill):
             raise SkillError(f"couldn't read any source articles about '{topic}'; give source_urls or pick another topic")
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
         prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block)
+        src_texts = [t for _, t in usable]
         draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5).content)
-        copied = copied_passages(draft["html"], [t for _, t in usable])
-        if copied:  # one rewrite attempt with the offending passages named
-            fix = (prompt + "\n\nYour previous draft copied these passages from the sources; rewrite them in your own words:\n- "
-                   + "\n- ".join(copied[:8]))
-            draft = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6).content)
-            copied = copied_passages(draft["html"], [t for _, t in usable])
-        warnings = f"{len(copied)} passage(s) still closely match a source; edit before publishing" if copied else ""
+        copied, score = copy_check(draft["html"], src_texts)
+        attempts = 0
+        max_rewrites = int(blog_cfg(self.ctx).get("max_rewrites", 2))
+        while copied and attempts < max_rewrites:  # rewrite, naming the offending passages; keep the best version
+            attempts += 1
+            fix = (prompt + f"\n\nYour previous draft reused wording from the sources ({score}% original). Rewrite the "
+                   "WHOLE post so none of these passages (or close variants) appear; restructure the sentences, don't "
+                   "just swap words:\n- " + "\n- ".join(copied[:10]))
+            try:
+                candidate = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6 + 0.1 * attempts).content)
+            except SkillError:
+                continue
+            c_copied, c_score = copy_check(candidate["html"], src_texts)
+            if c_score >= score:
+                draft, copied, score = candidate, c_copied, c_score
+        warnings = (f"{score}% original; {len(copied)} passage(s) still match a source word-for-word, edit them before publishing"
+                    if copied else "")
         pd = personal(self.ctx.memory)
         pid = pd.add_blog_draft(topic=topic, title=draft["title"], html=draft["html"], labels=json.dumps(draft["labels"]),
-                                summary=draft["meta"], social=draft["social"], warnings=warnings,
+                                summary=draft["meta"], social=draft["social"], warnings=warnings, originality=score,
                                 sources=json.dumps([s["url"] for s, _ in usable]))
         preview = self.write_preview(pid, draft)
         words = len(BeautifulSoup(draft["html"], "html.parser").get_text(" ").split())
         return (f"Draft #{pid} ready: \"{draft['title']}\" ({words} words, {len(usable)} sources, labels: {', '.join(draft['labels'])})\n"
                 f"Teaser: {draft['social']}\nPreview: {preview}\n"
-                + (f"WARNING: {warnings}: {copied[:3]}\n" if warnings else "Copy-check: passed.\n")
+                + (f"WARNING: {warnings}: {copied[:3]}\n" if warnings else f"Copy-check: passed, {score}% original"
+                   + (f" after {attempts} rewrite(s)" if attempts else "") + ".\n")
                 + "Ask the user to review it; publish with blog_publish only after they approve.")
 
     def write_preview(self, pid: int, d: dict) -> str:
@@ -356,6 +425,8 @@ class BlogPublish(Skill):
             return f"publish draft #{args.get('draft_id')}"
         where = ["Blogger"] + (["Facebook Page"] if args.get("share_facebook", True) else []) + (["X"] if args.get("share_x", True) else [])
         warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
+        if p.get("originality") is not None:
+            warn = f"\n  Originality: {p['originality']}%" + warn
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
                 f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / f'draft-{p['id']}.html'}{warn}\n")
 
@@ -366,6 +437,10 @@ class BlogPublish(Skill):
             raise SkillError(f"no draft #{draft_id}")
         if p["status"] == "published":
             return f"Draft #{draft_id} is already live: {p['url']}"
+        minimum = float(blog_cfg(self.ctx).get("min_originality", 97))
+        if p.get("originality") is not None and p["originality"] < minimum:
+            raise SkillError(f"draft #{draft_id} is only {p['originality']}% original (minimum {minimum:g}%). Edit the flagged "
+                             "passages, or redraft it with blog_draft_post, before publishing.")
         res = blogger_request(self.ctx, "POST", "/posts/", json={
             "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})
         url = res.get("url", "")
@@ -398,7 +473,8 @@ class BlogPosts(Skill):
 
     def run(self, status: str = "all") -> str:
         ps = personal(self.ctx.memory).blog_posts("" if status == "all" else status)
-        return "\n".join(f"#{p['id']} [{p['status']}] {p['title']}" + (f" - {p['url']}" if p["url"] else "")
+        return "\n".join(f"#{p['id']} [{p['status']}] {p['title']}"
+                         + (f" ({p['originality']}% original)" if p.get("originality") is not None else "") + (f" - {p['url']}" if p["url"] else "")
                          + (f"  ⚠ {p['warnings']}" if p["warnings"] and p["status"] == "draft" else "") for p in ps) or "No posts yet."
 
 
