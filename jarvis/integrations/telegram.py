@@ -27,6 +27,25 @@ log = logging.getLogger(__name__)
 MAX_LEN = 4000
 WAIT_FOR_USER = 600  # seconds to wait for a button press / answer
 
+_YES = {"yes", "yep", "yeah", "yup", "y", "ok", "okay", "sure", "allow", "approve", "approved", "confirm", "confirmed",
+        "proceed", "go", "go ahead", "do it", "affirmative", "please do", "yes please"}
+_NO = {"no", "nope", "nah", "n", "deny", "denied", "cancel", "cancelled", "stop", "don't", "dont", "do not", "negative",
+       "never", "no thanks", "no thank you"}
+
+
+def parse_yes_no(text: str) -> bool | None:
+    """Read a plain yes/no (typed or transcribed from voice). None when it isn't a clear yes or no,
+    and 'both' counts as unclear — so an ambiguous answer never approves."""
+    import re
+
+    t = re.sub(r"[^a-z' ]", " ", (text or "").lower())
+    t = f" {' '.join(t.split())} "
+    yes = any((f" {p} " in t) for p in _YES)
+    no = any((f" {p} " in t) for p in _NO)
+    if yes == no:
+        return None
+    return yes
+
 
 class TelegramAPI:
     def __init__(self, token: str, client: httpx.Client | None = None):
@@ -178,6 +197,32 @@ class TelegramBot:
     def _pending_ask_for(self, chat_id: int) -> _Pending | None:
         return next((p for p in self.pending.values() if p.chat_id == chat_id and p.kind == "ask" and not p.event.is_set()), None)
 
+    def _pending_confirm_for(self, chat_id: int) -> _Pending | None:
+        return next((p for p in self.pending.values() if p.chat_id == chat_id and p.kind == "confirm" and not p.event.is_set()), None)
+
+    def _answer_pending(self, chat_id: int, text: str) -> bool:
+        """If a question or an approval is waiting for this chat, answer it with `text`. Returns True if the text was
+        used as an answer (so it should not start a new turn). Runs on the poller/voice thread, not the blocked worker."""
+        conf = self._pending_confirm_for(chat_id)
+        if conf:
+            if not self.app.cfg.get("telegram", {}).get("approve_by_text", True):
+                self.send(chat_id, "Tap ✅ Yes or ❌ No to approve (text/voice approval is off).")
+                return True
+            verdict = parse_yes_no(text)
+            if verdict is None:
+                self.send(chat_id, "I need a clear yes or no — say 'yes' to allow or 'no' to cancel (or tap the button).")
+                return True
+            conf.result = verdict
+            conf.event.set()
+            self.send(chat_id, "✅ Allowed." if verdict else "❌ Cancelled.")
+            return True
+        ask = self._pending_ask_for(chat_id)
+        if ask:
+            ask.result = text
+            ask.event.set()
+            return True
+        return False
+
     # ---- incoming ----------------------------------------------------------------------------
     def handle_update(self, u: dict) -> None:
         if "callback_query" in u:
@@ -204,15 +249,18 @@ class TelegramBot:
             return
         if "voice" in msg or "audio" in msg:
             f = msg.get("voice") or msg.get("audio")
-            self.jobs.put((chat_id, lambda: self._voice_turn(chat_id, f["file_id"])))
+            # if an approval/question is waiting, the worker thread is blocked on it — transcribe on a side
+            # thread and answer there, never via the (blocked) job queue
+            if self._pending_confirm_for(chat_id) or self._pending_ask_for(chat_id):
+                threading.Thread(target=self._voice_in, args=(chat_id, f["file_id"], True), daemon=True).start()
+            else:
+                self.jobs.put((chat_id, lambda: self._voice_in(chat_id, f["file_id"], False)))
             return
         if not text:
             self.send(chat_id, "I can read text and voice notes.")
             return
-        waiting = self._pending_ask_for(chat_id)
-        if waiting:  # this text answers a question the assistant asked mid-task
-            waiting.result = text
-            waiting.event.set()
+        # a typed reply answers a waiting approval/question here on the poller thread (the worker is blocked on it)
+        if self._answer_pending(chat_id, text):
             return
         if text.startswith("/"):
             return self._command(chat_id, text)
@@ -302,7 +350,7 @@ class TelegramBot:
             answer = f"Something went wrong: {type(e).__name__}: {e}"
         self.send(chat_id, answer)
 
-    def _voice_turn(self, chat_id: int, file_id: str) -> None:
+    def _voice_in(self, chat_id: int, file_id: str, answering: bool) -> None:
         try:
             audio = self.api.download(file_id)
             text = self.transcriber(audio, "voice.ogg")
@@ -310,12 +358,12 @@ class TelegramBot:
             self.send(chat_id, f"I couldn't understand that voice note: {e}")
             return
         self.send(chat_id, f"🎙 “{text}”")
-        waiting = self._pending_ask_for(chat_id)
-        if waiting:
-            waiting.result = text
-            waiting.event.set()
+        if self._answer_pending(chat_id, text):
             return
-        self._agent_turn(chat_id, text)
+        if answering:   # the pending prompt vanished (timed out / answered elsewhere); treat it as a new turn
+            self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+        else:
+            self._agent_turn(chat_id, text)
 
     def _publish(self, chat_id: int, draft_id: int) -> None:
         from jarvis.skills.base import SkillContext, SkillError

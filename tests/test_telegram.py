@@ -204,3 +204,85 @@ def test_channels_dispatch_per_thread():
     t = threading.Thread(target=worker)
     t.start(); t.join()
     assert out == {"c": True, "a": "answer"} and channels.confirm("x") is False  # main thread unaffected
+
+
+def _await_text(api, needle, timeout=3):
+    import time
+    end = time.time() + timeout
+    while time.time() < end:
+        if any(needle in t for t in api.texts()):
+            return True
+        time.sleep(0.02)
+    raise AssertionError(f"never saw {needle!r} in {api.texts()}")
+
+
+def _risky_bot(make, tmp_path, approve_by_text=True):
+    bot, api, llm = make([call("write_file", json.dumps({"path": str(tmp_path / "x.txt"), "content": "hi"})), "Done."])
+    bot.app.cfg["files"] = {"allowed_dirs": [str(tmp_path)]}
+    bot.app.cfg.setdefault("telegram", {})["approve_by_text"] = approve_by_text
+    bot.app.registry.get("write_file").ctx.config["files"] = {"allowed_dirs": [str(tmp_path)]}
+    return bot, api, llm
+
+
+def test_typed_yes_approves(make, tmp_path):
+    bot, api, _ = _risky_bot(make, tmp_path)
+    t = threading.Thread(target=drain, args=(bot,)); t.start()
+    bot.handle_update(msg("save hi to x.txt"))
+    _await_text(api, "Allow?")
+    bot.handle_update(msg("yes please", uid=2))   # typed approval on the poller thread
+    t.join(5)
+    assert (tmp_path / "x.txt").read_text() == "hi" and api.texts()[-1] == "Done."
+    assert "✅ Allowed." in api.texts()
+
+
+def test_typed_no_cancels(make, tmp_path):
+    bot, api, llm = _risky_bot(make, tmp_path)
+    t = threading.Thread(target=drain, args=(bot,)); t.start()
+    bot.handle_update(msg("save hi to x.txt"))
+    _await_text(api, "Allow?")
+    bot.handle_update(msg("no, cancel that", uid=2))
+    t.join(5)
+    assert not (tmp_path / "x.txt").exists() and "❌ Cancelled." in api.texts()
+    assert "declined" in [m for m in llm.calls[-1]["messages"] if m["role"] == "tool"][0]["content"]
+
+
+def test_ambiguous_reply_keeps_waiting(make, tmp_path):
+    bot, api, _ = _risky_bot(make, tmp_path)
+    t = threading.Thread(target=drain, args=(bot,)); t.start()
+    bot.handle_update(msg("save hi to x.txt"))
+    _await_text(api, "Allow?")
+    bot.handle_update(msg("hmm maybe", uid=2))     # unclear -> must NOT approve
+    _await_text(api, "clear yes or no")
+    assert not (tmp_path / "x.txt").exists()
+    bot.handle_update(msg("yes", uid=3))           # now a clear yes
+    t.join(5)
+    assert (tmp_path / "x.txt").read_text() == "hi"
+
+
+def test_voice_note_approves(make, tmp_path):
+    bot, api, _ = make([call("write_file", json.dumps({"path": str(tmp_path / "x.txt"), "content": "hi"})), "Done."])
+    bot.app.cfg["files"] = {"allowed_dirs": [str(tmp_path)]}
+    bot.app.registry.get("write_file").ctx.config["files"] = {"allowed_dirs": [str(tmp_path)]}
+    bot.transcriber = lambda audio, name: "yeah go ahead"
+    t = threading.Thread(target=drain, args=(bot,)); t.start()
+    bot.handle_update(msg("save hi to x.txt"))
+    _await_text(api, "Allow?")
+    # a voice note while a confirm is pending is transcribed off the worker and answers the approval
+    bot.handle_update({"update_id": 7, "message": {"message_id": 7, "chat": {"id": ME, "type": "private"},
+                                                   "from": {"id": ME}, "voice": {"file_id": "F9"}}})
+    t.join(5)
+    assert (tmp_path / "x.txt").read_text() == "hi" and "✅ Allowed." in api.texts()
+
+
+def test_text_approval_can_be_disabled(make, tmp_path):
+    bot, api, _ = _risky_bot(make, tmp_path, approve_by_text=False)
+    t = threading.Thread(target=drain, args=(bot,)); t.start()
+    bot.handle_update(msg("save hi to x.txt"))
+    _await_text(api, "Allow?")
+    bot.handle_update(msg("yes", uid=2))           # disabled -> must not approve; points to the button
+    _await_text(api, "Tap ✅ Yes")
+    assert not (tmp_path / "x.txt").exists()
+    # the turn is still waiting; approve via the button to finish cleanly
+    q = [m for m in api.sent if "Allow?" in m["text"]][0]
+    bot.handle_update(press(q["reply_markup"]["inline_keyboard"][0][0]["callback_data"]))
+    t.join(5)

@@ -128,6 +128,7 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
 
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
+  approve_by_text: true          # answer approvals by typing/saying yes or no (not only the buttons)
 
 speech:                          # voice notes -> text
   provider: groq                 # any OpenAI-compatible provider with an audio endpoint
