@@ -70,7 +70,7 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` 
 |---|---|
 | Reasoning & research | `deep_research` (multi-query search, reads pages, cited report), `summarize_document` (map-reduce, any length), `web_search`, `fetch_page`, `news`, `wikipedia`, `arxiv_search`, `read_rss`, `youtube_transcript`, `dictionary` |
 | Personal knowledge (RAG) | `index_documents`, `search_knowledge`, `list_knowledge` |
-| Learning | `save_procedure`, `run_procedure`, `list_procedures`, `delete_procedure`* (teach named routines in plain language), `remember`, `recall`, `list_memories`, `forget_memory`* |
+| Learning | `save_procedure`, `run_procedure`, `list_procedures`, `delete_procedure`* (teach named routines in plain language), `remember`, `recall`, `list_memories`, `forget_memory`*, `review_memory`, `replace_memory` |
 | Daily life | `daily_briefing`, `weather`, `calendar_events`, `public_holidays`, `world_clock`, `date_calc` |
 | Schedule & deadlines | `add_schedule_item` (deadlines, exams, classes, shifts, appointments; repeating; clash detection), `list_schedule` (one agenda: schedule + tasks + reminders + calendar), `list_deadlines` (countdowns, overdue), `update_schedule_item`, `delete_schedule_item`*, `find_free_time`, `schedule_followup`, `list_followups` |
 | Daily planning | `plan_my_day` (time-blocks your priorities around fixed commitments), `show_day_plan`, `review_my_day` (marks done, carries the rest to tomorrow, streaks) |
@@ -233,6 +233,20 @@ skill does the same in chat, but for a real secret prefer the CLI so it stays ou
 
 For authorized penetration testing on your own equipment, drive tools like hashcat or aircrack yourself through
 `run_shell` (it confirms before running); Jarvis has no point-and-go cracking skill by design.
+
+## Memory that stays correct
+
+- **Contradictions are resolved, not accumulated.** When something you say updates a fact Jarvis already holds
+  ("I moved to Kumasi"), it replaces the old fact instead of keeping both. Embeddings find facts about the same
+  topic; the cheap utility model decides whether the new one genuinely supersedes them (facts that can both be true,
+  like "likes tea" and "likes coffee", are kept). Superseded facts are hidden but retained as history, never lost.
+- **Only current facts** are injected into prompts, shown by `list_memories`, or returned by `recall`.
+- **`remember`** warns when a new fact looks like it updates an existing one; **`replace_memory`** corrects one or
+  more facts by id; **`forget_memory`** deletes.
+- **Across sessions.** When a conversation ends, Jarvis summarises it; `recall` and "what did we discuss last week"
+  search those summaries, not just raw messages.
+- **Periodic check-up.** Every `memory.review_days` (default 7) Jarvis offers, in its greeting, to show everything it
+  knows so you can correct anything out of date (`review_memory`). Set `review_days: 0` to switch this off.
 
 ## Commands
 
