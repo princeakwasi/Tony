@@ -218,7 +218,9 @@ Two looks: the default **clean** dashboard, or a sci-fi **HUD** (`dashboard.them
 Then on your phone:
 - **Chat or send voice notes.** Voice is transcribed (Groq Whisper, or offline `pip install faster-whisper`) and
   echoed back so you can see what Jarvis heard.
-- **Risky actions** (send email, write files, publish...) arrive as ✅ Yes / ❌ No buttons.
+- **Risky actions** (send email, write files, publish...) arrive as ✅ Yes / ❌ No buttons — or just reply "yes"/"no"
+  by text or voice note, so you can approve while away from the machine. An unclear reply never approves;
+  `telegram.approve_by_text: false` limits approvals to the buttons.
 - **Questions Jarvis asks** mid-task arrive with option buttons, or just type/say the answer.
 - **Proactive messages come to you**: the morning plan question, deadline warnings, 5-minute block nudges, follow-ups,
   reminders, and the evening review.
