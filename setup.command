@@ -58,7 +58,9 @@ if [ -z "$GROQ_API_KEY" ] && [ -z "$GEMINI_API_KEY" ] && ! command -v ollama >/d
   echo
 fi
 
-# 5. start Tony (change '-m jarvis' to '-m jarvis --telegram' to also answer on your phone)
-"$VENV_PY" -m jarvis
+# 5. start Tony in the browser dashboard (keep this window open; it runs Tony).
+#    For the plain text console instead, use: -m jarvis   (and for your phone: -m jarvis --telegram)
+echo "Opening Tony in your browser..."
+"$VENV_PY" -m jarvis dashboard
 echo
 echo "Tony has stopped. Close this window, or double-click setup.command to start again."

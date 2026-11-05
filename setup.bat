@@ -60,8 +60,10 @@ if not defined GROQ_API_KEY if not defined GEMINI_API_KEY (
   )
 )
 
-REM 5. start Tony (edit '-m jarvis' to '-m jarvis --telegram' to also answer on your phone)
-".venv\Scripts\python.exe" -m jarvis
+REM 5. start Tony in the browser dashboard (this window must stay open; it runs Tony).
+REM    For the plain text console instead, use: -m jarvis   (and for your phone: -m jarvis --telegram)
+echo Opening Tony in your browser...
+".venv\Scripts\python.exe" -m jarvis dashboard
 echo.
 echo Tony has stopped. Close this window, or double-click setup.bat to start again.
 pause
