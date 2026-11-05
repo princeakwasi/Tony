@@ -63,7 +63,7 @@ user text
 
 ## Skills
 
-112 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+113 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
 request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |
@@ -74,6 +74,7 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` 
 | Daily life | `daily_briefing`, `weather`, `calendar_events`, `public_holidays`, `world_clock`, `date_calc` |
 | Schedule & deadlines | `add_schedule_item` (deadlines, exams, classes, shifts, appointments; repeating; clash detection), `list_schedule` (one agenda: schedule + tasks + reminders + calendar), `list_deadlines` (countdowns, overdue), `update_schedule_item`, `delete_schedule_item`*, `find_free_time`, `schedule_followup`, `list_followups` |
 | Daily planning | `plan_my_day` (time-blocks your priorities around fixed commitments), `show_day_plan`, `review_my_day` (marks done, carries the rest to tomorrow, streaks) |
+| Security | `password_strength` / `jarvis audit-password` (how crackable is your own password: entropy, cracker wordlists, breach check via HIBP k-anonymity, crack-time estimate) |
 | Conversation | `ask_user` (Jarvis asks you mid-task when a detail would change the result) |
 | Tasks & reminders | `add_task`, `list_tasks`, `complete_task`, `update_task`, `delete_task`*, `set_reminder`, `list_reminders`, `cancel_reminder`, `add_note`, `search_notes`, `delete_note`* |
 | People | `save_contact`, `find_contact`, `upcoming_birthdays` |
@@ -215,6 +216,23 @@ Free tiers have per-minute and per-day request limits. The router:
 - **Evening** (`planning.evening_time`): *"How did today go? Here's what you planned: 1... 2... 3... Which numbers
   did you finish?"* Finished items complete matching tasks; unfinished ones become tasks due tomorrow unless you drop
   them; consecutive reviewed days count as a streak.
+
+## Password strength audit
+
+Test how crackable your own network or account password is, without attacking anything — you know the password, so
+Jarvis assesses it directly:
+
+```bash
+jarvis audit-password      # hidden prompt; the password is never logged or sent to any model
+```
+
+It reports entropy, whether the password is on public cracker wordlists, whether it appears in known breaches
+(Have I Been Pwned's k-anonymity API — only the first 5 characters of the SHA-1 hash are sent, never the password),
+and estimated time to crack against a fast-hash dump, a WPA2 WiFi handshake and a bcrypt login. The `password_strength`
+skill does the same in chat, but for a real secret prefer the CLI so it stays out of the conversation log.
+
+For authorized penetration testing on your own equipment, drive tools like hashcat or aircrack yourself through
+`run_shell` (it confirms before running); Jarvis has no point-and-go cracking skill by design.
 
 ## Commands
 

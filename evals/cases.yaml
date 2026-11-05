@@ -161,3 +161,6 @@
 - {prompt: "Plan my day: revise for the exam first, then laundry and call Kofi", expected: plan_my_day}
 - {prompt: "What's next on my plan for today?", expected: show_day_plan}
 - {prompt: "I finished 1 and 3 today, drop the laundry", expected: review_my_day}
+- {prompt: "Is my wifi password 'Summer2024' strong enough or can it be cracked?", expected: password_strength}
+- {prompt: "Check if my password has been in any data breaches", expected: password_strength}
+- {prompt: "How long would it take to crack the password hunter2?", expected: password_strength}
