@@ -34,16 +34,19 @@ money:
 # Each role is an ordered fallback chain. Providers whose API key is missing are skipped.
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
 roles:
-  chat:                          # main reasoning + tool use
+  chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
     - {provider: groq, model: llama-3.3-70b-versatile}
     - {provider: gemini, model: gemini-2.0-flash}
+    - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
     - {provider: ollama, model: "qwen2.5:7b-instruct"}
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-2.0-flash}
     - {provider: ollama, model: "qwen2.5vl:3b"}
   utility:                       # background jobs: fact extraction, summarisation
-    - {provider: ollama, model: "qwen2.5:3b-instruct"}
     - {provider: groq, model: llama-3.1-8b-instant}
+    - {provider: gemini, model: gemini-2.0-flash}
+    - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct}
+    - {provider: ollama, model: "qwen2.5:3b-instruct"}
 
 # `jarvis --offline` replaces every chain with this.
 offline:
