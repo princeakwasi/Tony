@@ -20,14 +20,14 @@ def test_discovery_finds_all_starter_skills(memory, embedder):
 def test_selection_ranks_relevant_skill_first(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
     picked = reg.select("evaluate this math expression", k=3)
-    assert picked[0].name == "web_search"  # always offered, listed first
+    assert {"web_search", "ask_user"} <= {s.name for s in picked}  # always offered
     ranked = [s.name for s in picked if not s.always_offer]
     assert ranked[0] == "calculator" and len(ranked) == 3
 
 
 def test_selection_keyword_fallback_without_embeddings(memory):
     reg = SkillRegistry.discover(SkillContext(memory=memory))
-    assert [s.name for s in reg.select("convert dollars to euros", k=3)][1] == "currency_convert"
+    assert [s.name for s in reg.select("convert dollars to euros", k=3) if not s.always_offer][0] == "currency_convert"
 
 
 def test_validate_reports_missing_and_wrong_types(memory):

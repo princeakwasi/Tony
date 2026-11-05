@@ -7,7 +7,7 @@ import threading
 from typing import Any, Callable
 
 from jarvis.llm.client import AssistantMessage
-from jarvis.memory.extractor import extract_facts, summarise
+from jarvis.memory.extractor import extract_memory, summarise
 from jarvis.memory.store import MemoryStore
 from jarvis.skills.base import SkillError
 from jarvis.skills.registry import SkillRegistry
@@ -37,6 +37,7 @@ class Agent:
         facts_per_turn: int = 5,
         learn: bool = True,
         on_event: EventSink | None = None,
+        context_provider: Callable[[], str] | None = None,
     ):
         self.router = router
         self.registry = registry
@@ -48,6 +49,9 @@ class Agent:
         self.facts_per_turn = facts_per_turn
         self.learn = learn
         self.on_event = on_event or (lambda kind, data: None)
+        self.context_provider = context_provider
+        self._inbox: list[str] = []          # messages Jarvis said on its own (greeting, alerts, follow-ups)
+        self._inbox_lock = threading.Lock()
         self._bg: list[threading.Thread] = []
         self.reset()
 
@@ -66,8 +70,18 @@ class Agent:
         self.summary = ""
         self.recent_skills: list[str] = []
 
+    def inject_assistant(self, text: str) -> None:
+        """Record something Jarvis said proactively so the user's next reply is understood in context."""
+        with self._inbox_lock:
+            self._inbox.append(text)
+        self.memory.add_message(self.session_id, "assistant", text)
+
     # ------------------------------------------------------------------------
     def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
+        with self._inbox_lock:
+            for said in self._inbox:
+                self.history.append({"role": "assistant", "content": said})
+            self._inbox.clear()
         self.memory.add_message(self.session_id, "user", user_text)
         facts = self.memory.relevant_facts(user_text, k=self.facts_per_turn)
         skills = self.registry.select(user_text, self.top_k, sticky=self.recent_skills)
@@ -75,7 +89,13 @@ class Agent:
         known = {s.name for s in skills}
         self.on_event("context", {"facts": facts, "skills": sorted(known)})
 
-        system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block(facts, self.summary))
+        extra = ""
+        if self.context_provider:
+            try:
+                extra = self.context_provider() or ""
+            except Exception:
+                log.exception("context provider failed")
+        system = SYSTEM_PROMPT.format(now=now_string(), memory_block=memory_block(facts, self.summary), schedule_block=extra)
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *self.history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
         used: list[str] = []
@@ -162,9 +182,14 @@ class Agent:
         self.memory.set_summary(self.session_id, self.summary)
 
     def _learn(self, user_text: str, answer: str) -> None:
-        for fact in extract_facts(self.router, user_text, answer):
+        mem = extract_memory(self.router, user_text, answer)
+        for fact in mem["facts"]:
             fid, created = self.memory.upsert_fact(fact, source="auto")
             self.on_event("learned", {"id": fid, "fact": fact, "created": created})
+        if mem["schedule"] or mem["followups"]:
+            from jarvis.learning import capture_schedule
+            for kind, data in capture_schedule(self.memory, mem):
+                self.on_event(kind, data)
 
     def _background(self, fn, *args) -> None:
         self._bg = [t for t in self._bg if t.is_alive()]

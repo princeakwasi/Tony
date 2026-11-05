@@ -22,11 +22,16 @@ class App:
     agent: Agent
 
 
-def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event=None, db_path=None, learn=True) -> App:
+def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event=None, db_path=None, learn=True, ask=None) -> App:
     cfg = load_config(config_path)
     router = build_router(cfg, offline=offline)
     embedder = Embedder(build_embedder(cfg))
     memory = MemoryStore(db_path or cfg["memory"]["db_path"], embedder)
-    registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory, router=router), embedder)
-    agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn)
+    registry = SkillRegistry.discover(SkillContext(config=cfg, memory=memory, router=router, ask=ask), embedder)
+    from jarvis.proactive import Proactive
+
+    proactive = Proactive(memory)
+    agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn,
+                              context_provider=proactive.prompt_context)
+    agent.proactive = proactive
     return App(cfg, router, embedder, memory, registry, agent)

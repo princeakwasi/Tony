@@ -63,8 +63,8 @@ user text
 
 ## Skills
 
-100 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
-request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
+109 skills. Only ~6 relevant ones (plus `web_search` and whatever was used last turn) are offered to the model per
+request, chosen by hybrid semantic + IDF-weighted keyword retrieval. `ask_user` is always available too.
 
 | Area | Skills |
 |---|---|
@@ -72,6 +72,8 @@ request, chosen by hybrid semantic + IDF-weighted keyword retrieval.
 | Personal knowledge (RAG) | `index_documents`, `search_knowledge`, `list_knowledge` |
 | Learning | `save_procedure`, `run_procedure`, `list_procedures`, `delete_procedure`* (teach named routines in plain language), `remember`, `recall`, `list_memories`, `forget_memory`* |
 | Daily life | `daily_briefing`, `weather`, `calendar_events`, `public_holidays`, `world_clock`, `date_calc` |
+| Schedule & deadlines | `add_schedule_item` (deadlines, exams, classes, shifts, appointments; repeating; clash detection), `list_schedule` (one agenda: schedule + tasks + reminders + calendar), `list_deadlines` (countdowns, overdue), `update_schedule_item`, `delete_schedule_item`*, `find_free_time`, `schedule_followup`, `list_followups` |
+| Conversation | `ask_user` (Jarvis asks you mid-task when a detail would change the result) |
 | Tasks & reminders | `add_task`, `list_tasks`, `complete_task`, `update_task`, `delete_task`*, `set_reminder`, `list_reminders`, `cancel_reminder`, `add_note`, `search_notes`, `delete_note`* |
 | People | `save_contact`, `find_contact`, `upcoming_birthdays` |
 | Email | `check_email`, `read_email`, `send_email`* |
@@ -148,9 +150,28 @@ scaled-content spam policy; that's how blogs get rejected or demonetised.
 6. **Daily drafts:** set `blog.daily_draft_time: "07:30"`. They're prepared while Jarvis is running; if it isn't, schedule
    `jarvis blog-daily` with cron (macOS/Linux) or Task Scheduler (Windows).
 
+## Conversation and proactivity
+
+Jarvis behaves like a partner, not a command line:
+
+- **Asks before guessing.** If a detail would change the outcome, it asks one short question (mid-task via `ask_user`,
+  with numbered options when there are obvious choices). If it can sensibly assume, it acts and says what it assumed.
+- **Follows up.** One natural follow-up question when it helps, never "anything else?". After you mention an
+  interview, exam or trip, it plans a check-in ("How did the interview go?") and asks it on its own afterwards.
+- **Starts the conversation.** On launch: a greeting with today's schedule, deadlines in the next 3 days, overdue
+  tasks, and a due follow-up or a question about your nearest deadline. While running: deadline warnings (default
+  3 days, 1 day, 3 hours and at the due time for deadlines; 30 min before classes), with desktop notifications.
+  Missed warnings while Jarvis was closed collapse into one, not a burst.
+- **Knows your schedule in every reply.** The next 48 hours and deadlines for 14 days are in its context, so it can
+  connect requests to them ("that clashes with your lecture") and ask about progress.
+- **Captures deadlines you mention in passing.** "My report is due on the 30th" is saved automatically and announced
+  (`📌 Noted in your schedule ... Tell me if that's wrong.`). Dates are understood naturally: "Fri 5pm", "next Monday
+  9am", "20 Nov", "in 3 days", "end of the month"; day-first by default (`user.date_order: MDY` to change). A date
+  whose weekday doesn't match (e.g. "Sunday 30 November" when the 30th is a Monday) makes Jarvis ask you.
+
 ## Commands
 
-`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/reset`, `/debug`, `/help`, `/exit`.
+`/model [role provider/model]`, `/skills`, `/memory`, `/forget <id>`, `/notes`, `/reminders`, `/schedule`, `/reset`, `/debug`, `/help`, `/exit`.
 
 ## Measuring smartness
 

@@ -1,0 +1,131 @@
+"""What makes Jarvis start conversations: a greeting with today's picture, deadline warnings as they approach,
+and follow-up questions ('How did the interview go?') when they come due. Also builds the compact schedule
+context injected into every prompt so the model always knows what's coming up."""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import threading
+from typing import Callable
+
+from jarvis.memory.personal import personal
+from jarvis.memory.schedule import POINT_IN_TIME, schedule
+from jarvis.timeparse import humanize_delta
+
+log = logging.getLogger(__name__)
+
+
+def _label(minutes: int) -> str:
+    if minutes == 0:
+        return "now"
+    if minutes % 1440 == 0:
+        return f"in {minutes // 1440} day{'s' if minutes > 1440 else ''}"
+    if minutes % 60 == 0:
+        return f"in {minutes // 60} hour{'s' if minutes > 60 else ''}"
+    return f"in {minutes} min"
+
+
+class Proactive:
+    def __init__(self, memory, followup_gap_minutes: int = 30):
+        self.memory = memory
+        self.gap = dt.timedelta(minutes=followup_gap_minutes)
+        self._last_followup: dt.datetime | None = None
+
+    # ---- context for every prompt --------------------------------------------------
+    def prompt_context(self, now: dt.datetime | None = None) -> str:
+        now = now or dt.datetime.now().astimezone()
+        st = schedule(self.memory)
+        soon = [o for o in st.agenda(now, now + dt.timedelta(hours=48)) if o["kind"] not in ("deadline", "exam")][:6]
+        deadlines = [o for o in st.agenda(now - dt.timedelta(days=2), now + dt.timedelta(days=14)) if o["kind"] in ("deadline", "exam")][:6]
+        tasks = [t for t in personal(self.memory).list_tasks("open") if t["due"]][:4]
+        lines = []
+        if soon:
+            lines.append("Coming up (48h): " + "; ".join(
+                f"{o['title']} {o['occ_start']:%a %H:%M}" + ("" if o["all_day"] else "") for o in soon))
+        if deadlines:
+            lines.append("Deadlines: " + "; ".join(f"{o['title']} {o['occ_start']:%a %d %b %H:%M} ({humanize_delta(o['occ_start'], now)})"
+                                                    for o in deadlines))
+        if tasks:
+            lines.append("Tasks with due dates: " + "; ".join(f"{t['title']} due {t['due']}" for t in tasks))
+        return ("\nThe user's schedule (use it naturally: connect requests to it, notice clashes, ask about progress "
+                "on near deadlines when relevant, but don't recite it unprompted):\n" + "\n".join(lines)) if lines else ""
+
+    # ---- greeting -------------------------------------------------------------------
+    def greeting(self, now: dt.datetime | None = None) -> str:
+        now = now or dt.datetime.now().astimezone()
+        part = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
+        st = schedule(self.memory)
+        end_of_day = now.replace(hour=23, minute=59)
+        today = [o for o in st.agenda(now, end_of_day) if o["kind"] not in ("deadline",)]
+        deadlines = [o for o in st.agenda(now - dt.timedelta(hours=6), now + dt.timedelta(days=3)) if o["kind"] in ("deadline", "exam")]
+        overdue = [t for t in personal(self.memory).list_tasks("open") if t["due"] and t["due"] < now.date().isoformat()]
+        bits = [f"{part}!"]
+        if today:
+            bits.append("Today: " + ", ".join(
+                f"{o['title']} ({'all day' if o['all_day'] else o['occ_start'].strftime('%H:%M')})" for o in today[:5]) + ".")
+        if deadlines:
+            bits.append("Deadlines soon: " + ", ".join(
+                f"{o['title']} {humanize_delta(o['occ_start'], now)} ({o['occ_start']:%a %H:%M})" for o in deadlines[:4]) + ".")
+        if overdue:
+            bits.append(f"Overdue: {', '.join(t['title'] for t in overdue[:3])}.")
+        q = self._take_followup(now)
+        if q:
+            bits.append(q)
+        elif deadlines:
+            bits.append(f"How's {deadlines[0]['title']} coming along?")
+        elif len(bits) == 1:
+            bits.append("Nothing urgent on your schedule. What are you working on today?")
+        return " ".join(bits)
+
+    # ---- periodic tick -----------------------------------------------------------------
+    def tick(self, now: dt.datetime | None = None) -> list[tuple[str, bool]]:
+        """Returns [(message, is_alert)]. Alerts also go to desktop notifications."""
+        now = now or dt.datetime.now().astimezone()
+        out: list[tuple[str, bool]] = []
+        for a in schedule(self.memory).due_alerts(now):
+            when = a["occ_start"]
+            if a["kind"] in POINT_IN_TIME:
+                msg = (f"⏰ {a['title']} is due now ({when:%H:%M})." if a["offset"] == 0
+                       else f"⏰ Deadline {_label(a['offset'])}: {a['title']} ({when:%a %d %b %H:%M}).")
+                if a["offset"] >= 1440:
+                    msg += " Want me to help plan the remaining work?"
+            else:
+                loc = f" @ {a['location']}" if a.get("location") else ""
+                msg = f"📅 {_label(a['offset']).capitalize()}: {a['title']}{loc} ({when:%a %H:%M})."
+            out.append((msg, True))
+        q = self._take_followup(now)
+        if q:
+            out.append((q, False))
+        return out
+
+    def _take_followup(self, now: dt.datetime) -> str | None:
+        if self._last_followup and now - self._last_followup < self.gap:
+            return None  # don't pepper the user with questions
+        st = schedule(self.memory)
+        due = st.due_followups(now)
+        if not due:
+            return None
+        f = due[0]
+        st.set_followup(f["id"], "asked")
+        self._last_followup = now
+        return f["question"]
+
+
+class ProactiveLoop:
+    def __init__(self, engine: Proactive, emit: Callable[[str, bool], None], interval: float = 30):
+        self.engine, self.emit, self.interval = engine, emit, interval
+        self._stop = threading.Event()
+
+    def start(self) -> None:
+        def loop():
+            while not self._stop.wait(self.interval):
+                try:
+                    for msg, alert in self.engine.tick():
+                        self.emit(msg, alert)
+                except Exception:
+                    log.exception("proactive tick failed")
+
+        threading.Thread(target=loop, daemon=True, name="proactive").start()
+
+    def stop(self) -> None:
+        self._stop.set()

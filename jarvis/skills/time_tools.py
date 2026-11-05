@@ -39,7 +39,7 @@ def find_zone(place: str) -> ZoneInfo:
 
 class WorldClock(Skill):
     name = "world_clock"
-    keywords = "time zone timezone clock night morning"
+    keywords = "time zone timezone clock night morning what time is it now right abroad city country local"
     description = "Current local time in another city or country, and the time difference from here."
     parameters = {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}
 
@@ -66,7 +66,11 @@ def _parse_date(s: str, name: str) -> dt.date:
             return dt.datetime.strptime(s.title() if "%B" in fmt or "%b" in fmt else s, fmt).date()
         except ValueError:
             continue
-    raise SkillError(f"can't read {name} '{s}'; use YYYY-MM-DD")
+    from jarvis.timeparse import TimeParseError, parse_when
+    try:  # natural language: "next friday", "20 nov", "in 3 days", "end of the month"
+        return parse_when(s).at.date()
+    except TimeParseError:
+        raise SkillError(f"can't read {name} '{s}'; use YYYY-MM-DD") from None
 
 
 class DateCalc(Skill):

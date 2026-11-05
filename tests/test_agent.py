@@ -9,10 +9,23 @@ from jarvis.llm.router import AllProvidersFailed, Router
 from jarvis.skills import SkillContext, SkillRegistry
 
 
+_agents = []
+
+
+@pytest.fixture(autouse=True)
+def _drain_background():
+    yield
+    for a in _agents:  # finish background learning before the memory fixture closes the DB
+        a.wait_background(5)
+    _agents.clear()
+
+
 def make_agent(memory, embedder, chat, utility=None, confirm=lambda d: True, **kw):
     router = Router({"chat": [chat], "utility": [utility or ScriptedLLM(['{"facts": []}'] * 10)]})
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
-    return Agent(router, reg, memory, confirm, top_k_skills=20, **kw)
+    agent = Agent(router, reg, memory, confirm, top_k_skills=20, **kw)
+    _agents.append(agent)
+    return agent
 
 
 def tool_msgs(llm, i=-1):

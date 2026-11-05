@@ -317,8 +317,8 @@ def test_daily_briefing_skips_unconfigured(ctx, monkeypatch):
 # ---------- sticky skill selection ----------
 def test_sticky_skills_carry_over_to_follow_up(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
-    picked = [s.name for s in reg.select("and the other one too", k=3, sticky=["unit_convert"])]
-    assert picked[:2] == ["web_search", "unit_convert"]
+    picked = reg.select("and the other one too", k=3, sticky=["unit_convert"])
+    assert [s.name for s in picked if not s.always_offer][0] == "unit_convert"
 
     llm = ScriptedLLM([call("calculator", '{"expression": "2+2"}'), "4", "ok"])
     agent = Agent(Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'] * 5)]}), reg, memory, lambda d: True,

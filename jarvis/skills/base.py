@@ -12,6 +12,7 @@ class SkillContext:
     config: dict[str, Any] = field(default_factory=dict)
     memory: Any = None  # jarvis.memory.MemoryStore
     router: Any = None  # jarvis.llm.Router, for skills that need a model (e.g. vision)
+    ask: Any = None     # callable(question, options) -> answer; None when no human is available
 
 
 class Skill:

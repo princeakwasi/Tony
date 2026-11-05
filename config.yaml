@@ -21,6 +21,7 @@ user:
   country: ""                    # ISO 2-letter code for public holidays, e.g. GH
   country_name: ""               # used to filter remote jobs open to you, e.g. "Ghana"
   region: ""                     # e.g. "Africa", "EMEA"
+  date_order: DMY                # how to read 03/04: DMY (3 April) or MDY (March 4)
   profile: ""                    # your real skills/experience, used for proposals and idea validation
 
 money:

@@ -23,6 +23,7 @@ HELP = """[bold]Commands[/bold]
   /forget <id>                    delete a fact
   /notes                          list recent notes
   /reminders                      list upcoming reminders
+  /schedule                       today's agenda and upcoming deadlines
   /reset                          start a new conversation (memory is kept)
   /debug                          toggle tool/memory trace
   /help, /exit"""
@@ -31,6 +32,18 @@ HELP = """[bold]Commands[/bold]
 class UI:
     def __init__(self):
         self.debug = False
+
+    def ask(self, question: str, options: list[str]) -> str:
+        console.print(f"\n[bold cyan]Jarvis asks:[/bold cyan] {question}")
+        for i, o in enumerate(options, 1):
+            console.print(f"  [cyan]{i}[/cyan]. {o}")
+        try:
+            ans = console.input("[bold green]You:[/bold green] ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return ""
+        if options and ans.isdigit() and 1 <= int(ans) <= len(options):
+            return options[int(ans) - 1]
+        return ans
 
     def confirm(self, desc: str) -> bool:
         console.print()
@@ -49,6 +62,12 @@ class UI:
                 console.print(f"[dim]memory: {f['text']} ({f['score']})[/dim]")
         elif self.debug and kind == "llm":
             console.print(f"[dim]step {d['step']} via {d['provider']}/{d['model']}[/dim]")
+        elif kind == "scheduled":
+            when = d["start"].strftime("%a %d %b") + ("" if d["all_day"] else d["start"].strftime(" %H:%M"))
+            console.print(f"\n[dim]📌 Noted in your schedule: {d['title']} ({d['kind']}), {when} (#{d['id']}). "
+                          f"Tell me if that's wrong.[/dim]")
+        elif kind == "followup" and self.debug:
+            console.print(f"[dim]will ask later ({d['due']:%a %H:%M}): {d['question']}[/dim]")
         elif self.debug and kind == "learned":
             console.print(f"[dim]learned #{d['id']}: {d['fact']}[/dim]")
 
@@ -85,6 +104,12 @@ def command(line: str, app, ui: UI) -> bool:
     elif cmd == "notes":
         for n in app.memory.search_notes(""):
             console.print(f"#{n['id']} {n['text']}")
+    elif cmd == "schedule":
+        from jarvis.skills.schedule_skills import ListDeadlines, ListSchedule
+        from jarvis.skills.base import SkillContext
+        ctx = SkillContext(config=app.cfg, memory=app.memory)
+        console.print(ListSchedule(ctx).run(range="next_7_days"))
+        console.print("\n[bold]Deadlines[/bold]\n" + ListDeadlines(ctx).run(days=30))
     elif cmd == "reminders":
         rs = app.memory.pending_reminders()
         if not rs:
@@ -124,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO if a.verbose else logging.ERROR, format="%(levelname)s %(name)s: %(message)s")
     ui = UI()
-    app = build_app(a.config, offline=a.offline, confirm=ui.confirm, on_event=ui.event)
+    app = build_app(a.config, offline=a.offline, confirm=ui.confirm, on_event=ui.event, ask=ui.ask)
     if not app.router.chains.get("chat"):
         console.print("[red]No chat providers available.[/red] Set GROQ_API_KEY / GEMINI_API_KEY, or run with --offline.")
         return 1
@@ -161,7 +186,20 @@ def main(argv: list[str] | None = None) -> int:
 
         daily = DailyJob(blog_at, blog_job, "~/.jarvis/blog_daily_last")
         daily.start()
+    from jarvis.proactive import ProactiveLoop
+
+    def speak(msg: str, alert: bool) -> None:
+        console.print(f"\n[bold cyan]Jarvis:[/bold cyan] {msg}")
+        app.agent.inject_assistant(msg)
+        if alert:
+            desktop_notify("Jarvis", msg)
+
+    proactive_loop = ProactiveLoop(app.agent.proactive, speak)
+    proactive_loop.start()
     console.print(f"[bold cyan]Jarvis[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
+    greeting = app.agent.proactive.greeting()
+    console.print(f"\n[bold cyan]Jarvis:[/bold cyan] {greeting}")
+    app.agent.inject_assistant(greeting)
     while True:
         try:
             line = console.input("\n[bold green]You:[/bold green] ").strip()
@@ -178,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             console.print("\n[dim](interrupted)[/dim]")
     watcher.stop()
+    proactive_loop.stop()
     if daily:
         daily.stop()
     console.print("[dim]Saving memory…[/dim]")

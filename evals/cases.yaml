@@ -146,3 +146,14 @@
 - {prompt: "Tweet that our new article is live", expected: share_to_x}
 - {prompt: "How many viewers did the blog get this week?", expected: blog_stats}
 - {prompt: "How much has AdSense paid us this month?", expected: adsense_earnings}
+- {prompt: "My thesis is due on 30 November at midnight, save it", expected: add_schedule_item}
+- {prompt: "I have statistics lectures every Monday 10am to 12pm in LT2", expected: add_schedule_item}
+- {prompt: "What's my schedule for tomorrow?", expected: list_schedule}
+- {prompt: "What do I have on Friday?", expected: list_schedule}
+- {prompt: "What deadlines are coming up?", expected: list_deadlines}
+- {prompt: "How long do I have left before my exam?", expected: list_deadlines}
+- {prompt: "My interview got moved to Thursday 2pm, update it (item 4)", expected: update_schedule_item}
+- {prompt: "The lecture on item 7 is cancelled, remove it", expected: delete_schedule_item}
+- {prompt: "When am I free on Wednesday?", expected: find_free_time}
+- {prompt: "Check in with me after my driving test on Saturday to ask how it went", expected: schedule_followup}
+- {prompt: "What check-ins have you planned for me?", expected: list_followups}

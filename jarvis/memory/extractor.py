@@ -8,12 +8,20 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-EXTRACT_PROMPT = """You maintain long-term memory for a personal assistant.
-From the exchange below, extract durable facts about the USER worth remembering for future conversations:
-preferences, personal details, ongoing projects, goals, relationships, decisions, recurring needs.
-Do NOT extract: one-off questions, general world knowledge, things the assistant said, temporary states.
-Write each fact as a short standalone sentence starting with "User" (e.g. "User prefers Python over JavaScript.").
-Return JSON: {"facts": ["...", ...]}  -- return {"facts": []} if nothing qualifies (this is the common case).
+EXTRACT_PROMPT = """You maintain long-term memory for a personal assistant. Today is {today}.
+From the exchange below extract three things. Most of the time all three lists are empty.
+
+1. "facts": durable facts about the USER (preferences, personal details, projects, goals, relationships, decisions).
+   Short standalone sentences starting with "User". Not one-off questions, world knowledge or temporary states.
+2. "schedule": commitments with a date that the USER states as their own (deadlines, exams, interviews, appointments,
+   classes, shifts, trips). Each: {"title": "...", "kind": "deadline|exam|class|meeting|appointment|event|shift|other",
+   "when": "YYYY-MM-DD HH:MM" (or "YYYY-MM-DD" if no time given; resolve words like 'Friday' using today's date),
+   "recurrence": "none|daily|weekdays|weekly|monthly"}. Only if the user clearly said it; never guess a date.
+3. "followups": caring check-in questions to ask AFTER an upcoming event the user mentioned (interview, exam,
+   doctor visit, trip, presentation). Each: {"question": "How did the interview at Acme go?", "when": "YYYY-MM-DD HH:MM"}
+   timed for after the event.
+
+Return JSON only: {"facts": [], "schedule": [], "followups": []}
 
 USER: {user}
 ASSISTANT: {assistant}"""
@@ -44,16 +52,26 @@ def parse_json_object(text: str) -> dict[str, Any] | None:
         return None
 
 
-def extract_facts(router, user: str, assistant: str) -> list[str]:
-    prompt = EXTRACT_PROMPT.replace("{user}", user[:2000]).replace("{assistant}", assistant[:2000])
+def extract_memory(router, user: str, assistant: str) -> dict[str, list]:
+    import datetime as dt
+
+    today = dt.date.today().strftime("%A %Y-%m-%d")
+    prompt = (EXTRACT_PROMPT.replace("{today}", today).replace("{user}", user[:2000]).replace("{assistant}", assistant[:2000]))
+    empty = {"facts": [], "schedule": [], "followups": []}
     try:
         msg = router.chat("utility", [{"role": "user", "content": prompt}], temperature=0.0, json_mode=True)
     except Exception as e:
-        log.warning("fact extraction failed: %s", e)
-        return []
+        log.warning("memory extraction failed: %s", e)
+        return empty
     data = parse_json_object(msg.content) or {}
-    facts = data.get("facts", [])
-    return [f.strip() for f in facts if isinstance(f, str) and 8 <= len(f.strip()) <= 300][:5]
+    facts = [f.strip() for f in data.get("facts", []) if isinstance(f, str) and 8 <= len(f.strip()) <= 300][:5]
+    sched = [s for s in data.get("schedule", []) if isinstance(s, dict) and s.get("title") and s.get("when")][:3]
+    fups = [f for f in data.get("followups", []) if isinstance(f, dict) and f.get("question") and f.get("when")][:2]
+    return {"facts": facts, "schedule": sched, "followups": fups}
+
+
+def extract_facts(router, user: str, assistant: str) -> list[str]:
+    return extract_memory(router, user, assistant)["facts"]
 
 
 def summarise(router, summary: str, turns: list[dict[str, Any]]) -> str:

@@ -30,7 +30,12 @@ def parse_when(in_minutes: float | None, at: str | None, now: dt.datetime | None
             d = now.replace(hour=d.hour, minute=d.minute, second=0, microsecond=0)
             return d if d > now else d + dt.timedelta(days=1)
         return d.replace(tzinfo=now.tzinfo)
-    raise SkillError(f"can't read time '{at}'; use 'YYYY-MM-DD HH:MM' or in_minutes")
+    from jarvis.timeparse import TimeParseError, parse_when as natural
+    try:  # "friday 5pm", "tomorrow at 9", "tonight"
+        w = natural(at, now)
+        return w.at if w.has_time else w.at.replace(hour=9, minute=0)
+    except TimeParseError:
+        raise SkillError(f"can't read time '{at}'; use 'YYYY-MM-DD HH:MM' or in_minutes") from None
 
 
 def fmt_due(d: dt.datetime) -> str:
@@ -43,7 +48,7 @@ class SetReminder(Skill):
     name = "set_reminder"
     keywords = "remind timer alarm alert later minutes hours"
     description = ("Set a reminder or timer that alerts the user later. Use in_minutes for relative times "
-                   "('in 20 minutes' -> 20, 'in 2 hours' -> 120) or at for clock times ('YYYY-MM-DD HH:MM' or 'HH:MM').")
+                   "('in 20 minutes' -> 20, 'in 2 hours' -> 120) or at for clock times ('YYYY-MM-DD HH:MM', 'HH:MM', 'friday 5pm', 'tomorrow at 9').")
     parameters = {
         "type": "object",
         "properties": {

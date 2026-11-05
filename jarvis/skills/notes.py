@@ -20,6 +20,7 @@ class AddNote(Skill):
 
 class SearchNotes(Skill):
     name = "search_notes"
+    keywords = "notes note about saved jotted my notes find"
     description = "Search or list the user's saved notes, todos and ideas. Empty query lists recent notes."
     parameters = {"type": "object", "properties": {"query": {"type": "string", "default": ""}}}
 
