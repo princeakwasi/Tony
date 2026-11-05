@@ -23,14 +23,15 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-# 2. create the environment and install Tony on first run
-if [ ! -d ".venv" ]; then
+# 2. set up on first run; a marker file means "fully installed" so a half-done install re-runs
+if [ ! -f ".venv/.tony_ready" ]; then
   echo "First-time setup — this takes a minute..."
-  "$PY" -m venv .venv || { echo "Couldn't create the environment."; read -r -p "Press Enter to close."; exit 1; }
+  [ -d ".venv" ] || "$PY" -m venv .venv || { echo "Couldn't create the environment."; read -r -p "Press Enter to close."; exit 1; }
   ./.venv/bin/python -m pip install --quiet --upgrade pip
   echo "Installing Tony and its dependencies..."
-  ./.venv/bin/python -m pip install --quiet -e . || { echo "Install failed (check your internet)."; read -r -p "Press Enter to close."; exit 1; }
-  echo "Setup done."
+  ./.venv/bin/python -m pip install --quiet -e . || { echo "Install failed (check your internet) — double-click again to retry."; read -r -p "Press Enter to close."; exit 1; }
+  touch ".venv/.tony_ready"
+  echo "Setup complete."
   echo
 fi
 VENV_PY="./.venv/bin/python"
