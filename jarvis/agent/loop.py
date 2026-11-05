@@ -50,6 +50,8 @@ class Agent:
         self.learn = learn
         self.on_event = on_event or (lambda kind, data: None)
         self.context_provider = context_provider
+        from jarvis.approval import ApprovalPolicy
+        self.approval = ApprovalPolicy()  # default: confirm risky actions; from_config overrides from `approval:`
         self._inbox: list[str] = []          # messages Jarvis said on its own (greeting, alerts, follow-ups)
         self._inbox_lock = threading.Lock()
         self._bg: list[threading.Thread] = []
@@ -58,6 +60,7 @@ class Agent:
     @classmethod
     def from_config(cls, cfg: dict[str, Any], router, registry, memory, confirm, **kw) -> "Agent":
         a = cfg.get("agent", {})
+        from jarvis.approval import ApprovalPolicy
         from jarvis.config import assistant_name
         agent = cls(
             router, registry, memory, confirm,
@@ -65,6 +68,7 @@ class Agent:
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
         agent.name = assistant_name(cfg)
+        agent.approval = ApprovalPolicy.from_config(cfg)
         return agent
 
     def reset(self) -> None:
@@ -169,7 +173,7 @@ class Agent:
             return "ERROR: you already made this exact call; its result is above. Use it or try something different."
 
         desc = skill.describe_call(args)
-        if skill.is_risky(args) and not self.confirm(desc):
+        if self.approval.needs(name, skill, args) and not self.confirm(desc):
             self.on_event("denied", {"tool": name, "desc": desc})
             seen[key] = "denied"
             return "The user declined this action. Do not retry it; ask what they want instead."

@@ -238,6 +238,22 @@ skill does the same in chat, but for a real secret prefer the CLI so it stays ou
 For authorized penetration testing on your own equipment, drive tools like hashcat or aircrack yourself through
 `run_shell` (it confirms before running); Jarvis has no point-and-go cracking skill by design.
 
+## Approval: what Tony asks before doing
+
+Tony runs with your full account privileges — there is no sandbox, so the confirmation prompt is the control.
+`approval.mode` in `config.yaml` sets how much it asks:
+
+- `all` — confirm **every** action, read-only ones included (maximum caution; more prompts)
+- `actions` — confirm only side-effecting/outward actions: shell, running code, writing/deleting files, sending
+  email, publishing, creating skills (the sensible default)
+- `none` — confirm nothing
+
+`approval.allow` lists tools that never prompt even in `all` mode (e.g. `[calculator, web_search]`) to cut fatigue;
+`approval.always_ask` forces a prompt for named tools in `actions` mode. A safety floor — `run_shell`, `run_python`,
+`send_email`, `delete_file`, `create_skill`, `remove_custom_skill` — always asks unless you deliberately put it in
+`allow`, so a careless `none` can't hand over shell or code execution unsupervised. `/skills` shows the current mode
+and which tools will ask. Prompts reach wherever the request came from — the terminal, or Yes/No buttons on Telegram.
+
 ## Self-written skills
 
 Jarvis can write a new skill for itself when you ask ("build yourself a skill that converts currencies offline"),

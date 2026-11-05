@@ -65,6 +65,13 @@ embeddings:
   provider: ollama
   model: nomic-embed-text
 
+approval:                        # what Tony must ask you before doing
+  mode: all                      # all = ask before every action | actions = only side-effecting ones | none
+  allow: []                      # tools that never prompt even in 'all' mode, e.g. [calculator, web_search, world_clock]
+  always_ask: []                 # tools that always prompt even in 'actions' mode
+  # Note: run_shell, run_python, send_email, delete_file, create_skill, remove_custom_skill ALWAYS ask
+  # unless you put them in `allow` on purpose. Tony runs with your full account privileges; the prompt is the guard.
+
 agent:
   max_steps: 6                   # tool-call rounds per request
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)

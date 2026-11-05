@@ -108,9 +108,11 @@ def command(line: str, app, ui: UI) -> bool:
         app.agent.reset()
         console.print("New conversation.")
     elif cmd == "skills":
-        t = Table("skill", "confirm?", "description", show_lines=False)
+        console.print(f"[dim]{app.agent.approval.describe()}[/dim]")
+        t = Table("skill", "asks?", "description", show_lines=False)
         for s in sorted(app.registry.skills.values(), key=lambda s: s.name):
-            t.add_row(s.name, "yes" if s.risky else "", s.description)
+            asks = "always" if app.agent.approval.needs(s.name, s, {}) else ("yes" if s.risky else "")
+            t.add_row(s.name, asks, s.description)
         console.print(t)
     elif cmd == "memory":
         facts = app.memory.list_facts()
