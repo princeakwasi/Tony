@@ -205,6 +205,8 @@ remembers about you — all live. Risky actions pop up an allow/deny dialog (the
 else), and questions Tony asks mid-task appear as a prompt. It binds to `127.0.0.1` only and has no login, so keep
 it on your own machine — don't change `dashboard.host` to expose it to a network.
 
+Two looks: the default **clean** dashboard, or a sci-fi **HUD** (`dashboard.theme: hud`, or open `/?theme=hud`) with an animated core, live system vitals (CPU/RAM/disk), and a real activity-log feed. Both drive the same Tony; the HUD's panels show real data (no invented gauges).
+
 ## Jarvis on your phone (Telegram)
 
 1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token.

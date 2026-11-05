@@ -16,7 +16,7 @@ from pathlib import Path
 from jarvis import channels
 
 log = logging.getLogger(__name__)
-PAGE = Path(__file__).with_name("dashboard.html")
+PAGES = {"clean": Path(__file__).with_name("dashboard.html"), "hud": Path(__file__).with_name("dashboard_hud.html")}
 RESPONSE_WAIT = 300  # seconds to wait for the user to answer an approval dialog
 
 
@@ -59,6 +59,47 @@ class Dashboard:
         self.app = app
         self.turns: dict[str, Turn] = {}
         self._lock = threading.Lock()
+        from collections import deque
+        self.log: deque = deque(maxlen=24)   # recent activity for the HUD log feed
+        prev = app.agent.on_event
+
+        def hook(kind, d):
+            self._record(kind, d)
+            prev(kind, d)
+
+        app.agent.on_event = hook
+
+    def _record(self, kind: str, d: dict) -> None:
+        import datetime as dt
+
+        ts = dt.datetime.now().strftime("%H:%M:%S")
+        line = None
+        if kind == "tool_start":
+            line = d.get("desc") or d.get("tool")
+        elif kind == "tool_end" and not d.get("ok", True):
+            line = f"error: {str(d.get('preview', ''))[:60]}"
+        elif kind == "denied":
+            line = f"declined: {d.get('tool')}"
+        elif kind == "learned":
+            line = f"learned: {d.get('fact', '')[:60]}"
+        elif kind == "scheduled":
+            line = f"noted: {d.get('title', '')}"
+        if line:
+            self.log.appendleft({"ts": ts, "text": str(line)[:90]})
+
+    def system(self) -> dict | None:
+        try:
+            import psutil
+
+            vm = psutil.virtual_memory()
+            du = psutil.disk_usage("/")
+            return {
+                "cpu": round(psutil.cpu_percent(interval=0.0)),
+                "mem_pct": round(vm.percent), "mem_used": round(vm.used / 2**30, 1), "mem_total": round(vm.total / 2**30, 1),
+                "disk_pct": round(du.percent), "disk_free": round(du.free / 2**30), "disk_total": round(du.total / 2**30),
+            }
+        except Exception:
+            return None
 
     # ---- data the dashboard shows ------------------------------------------------
     def state(self) -> dict:
@@ -90,6 +131,7 @@ class Dashboard:
             "skills": len(app.registry.skills),
             "tasks": tasks, "schedule": agenda, "deadlines_text": ListDeadlines(ctx).run(days=30),
             "facts": facts, "reminders": reminders,
+            "system": self.system(), "log": list(self.log),
         }
 
     # ---- chat turns --------------------------------------------------------------
@@ -161,10 +203,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/" or self.path.startswith("/?"):
+            theme = "clean"
+            if "theme=hud" in self.path:
+                theme = "hud"
+            elif "theme=clean" not in self.path:
+                theme = (self.dash.app.cfg.get("dashboard", {}).get("theme") or "clean")
+            page = PAGES.get(theme, PAGES["clean"])
             try:
-                html = PAGE.read_text(encoding="utf-8")
+                html = page.read_text(encoding="utf-8")
             except OSError:
-                html = "<h1>dashboard.html missing</h1>"
+                html = "<h1>dashboard page missing</h1>"
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if self.path == "/api/state":
             return self._json(self.dash.state())

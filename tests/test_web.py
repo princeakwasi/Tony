@@ -121,3 +121,21 @@ def test_unknown_turn_404(server):
 def test_respond_to_non_awaiting_is_noop(server):
     srv, _ = server
     assert post(srv, "/api/respond", {"turn_id": "nope", "value": True})["ok"] is False
+
+
+def test_hud_theme_served(server):
+    srv, _ = server
+    clean = httpx.get(srv.url + "/", timeout=5).text
+    hud = httpx.get(srv.url + "/?theme=hud", timeout=5).text
+    assert "Message Tony" in clean and "theme=hud" not in clean  # default is clean
+    assert "AWAITING COMMAND" in hud.upper() and "VITAL SIGNS" in hud.upper() and "CLEAN VIEW" in hud.upper()
+
+
+def test_state_has_system_and_log(server):
+    srv, app = server
+    tid = post(srv, "/api/chat", {"message": "hi"})["turn_id"]
+    wait_for(lambda: (lambda t: t if t["status"] in ("done", "error") else None)(get(srv, "/api/turn?id=" + tid)))
+    s = get(srv, "/api/state")
+    assert "system" in s and "log" in s
+    # system is a dict when psutil is present, or None if not — both acceptable
+    assert s["system"] is None or {"cpu", "mem_pct", "disk_pct"} <= set(s["system"])

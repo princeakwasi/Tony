@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tony</title>
+<style>
+  :root{
+    --bg:#060a0f; --bg2:#0a121b; --panel:rgba(10,20,30,.55); --line:#13303f; --edge:#123042;
+    --fg:#bfe9f2; --dim:#4e7488; --cyan:#39d7e6; --cyan2:#2aa8c4; --warn:#e3b341; --bad:#ff6b6b; --good:#3fe08a;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{margin:0;background:
+      radial-gradient(1200px 600px at 50% 42%, #0c1b28 0%, var(--bg) 70%);
+    color:var(--fg);font-family:var(--mono);font-size:13px;letter-spacing:.02em;
+    text-transform:uppercase;overflow:hidden;}
+  .frame{height:100%;display:grid;grid-template-rows:auto 1fr auto;}
+  /* top bar */
+  .top{display:flex;align-items:center;gap:18px;padding:12px 20px;border-bottom:1px solid var(--edge);background:rgba(6,12,18,.6);}
+  .brand{display:flex;align-items:center;gap:12px;}
+  .diamond{width:16px;height:16px;transform:rotate(45deg);border:1px solid var(--cyan);box-shadow:0 0 8px var(--cyan);}
+  .brand b{color:#eafcff;letter-spacing:.35em;font-size:15px;}
+  .brand span{color:var(--dim);font-size:10px;letter-spacing:.15em;}
+  .top .mid{margin-left:auto;display:flex;gap:26px;align-items:center;}
+  .stat .k{color:var(--dim);font-size:9px;}
+  .stat .v{color:var(--cyan);font-weight:700;}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good);margin-right:5px;}
+  .user{color:#eafcff;letter-spacing:.2em;border:1px solid var(--edge);border-radius:20px;padding:5px 14px;}
+  /* layout */
+  main{display:grid;grid-template-columns:260px 1fr 300px;gap:16px;padding:16px;min-height:0;}
+  @media (max-width:900px){ main{grid-template-columns:1fr;overflow-y:auto;} body{overflow:auto;} .core-wrap{min-height:320px;} }
+  .col{display:flex;flex-direction:column;gap:16px;min-height:0;}
+  .panel{position:relative;border:1px solid var(--edge);background:var(--panel);padding:14px;min-height:0;
+    backdrop-filter:blur(2px);}
+  .panel::before,.panel::after{content:"";position:absolute;width:10px;height:10px;border:1px solid var(--cyan);opacity:.7;}
+  .panel::before{top:-1px;left:-1px;border-right:0;border-bottom:0;}
+  .panel::after{bottom:-1px;right:-1px;border-left:0;border-top:0;}
+  .ph{display:flex;justify-content:space-between;color:var(--dim);font-size:9px;letter-spacing:.2em;margin-bottom:12px;}
+  .ph b{color:var(--cyan);font-weight:600;}
+  /* bars */
+  .bar{margin:10px 0;}
+  .bar .lab{display:flex;justify-content:space-between;color:var(--fg);font-size:11px;margin-bottom:5px;}
+  .bar .lab .n{color:var(--cyan);}
+  .track{height:6px;background:#0d1a24;border:1px solid var(--edge);overflow:hidden;}
+  .fill{height:100%;background:linear-gradient(90deg,var(--cyan2),var(--cyan));box-shadow:0 0 10px var(--cyan);transition:width .6s;}
+  .fill.warn{background:linear-gradient(90deg,#b8862a,var(--warn));box-shadow:0 0 10px var(--warn);}
+  /* stat tiles */
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .tile{border:1px solid var(--edge);padding:10px;text-align:left;}
+  .tile .k{color:var(--dim);font-size:9px;}
+  .tile .v{color:var(--cyan);font-size:18px;font-weight:700;}
+  /* core */
+  .core-wrap{display:flex;flex-direction:column;align-items:center;min-height:0;}
+  .core{position:relative;width:min(42vh,340px);aspect-ratio:1;display:grid;place-items:center;margin:4px auto 6px;flex:0 0 auto;}
+  .ring{position:absolute;inset:0;border-radius:50%;border:1px dashed var(--edge);}
+  .ring.r2{inset:14%;border-style:solid;border-color:#16384a;}
+  .ring.r3{inset:30%;border-style:dashed;}
+  .ring.spin{animation:spin 24s linear infinite;border-color:#1d5066 transparent #1d5066 transparent;}
+  .ring.spin2{inset:22%;animation:spin 16s linear infinite reverse;border-color:transparent var(--cyan2) transparent var(--cyan2);opacity:.6;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  @media (prefers-reduced-motion:reduce){ .ring.spin,.ring.spin2{animation:none;} }
+  .corelab{text-align:center;z-index:2;}
+  .corelab b{display:block;color:#eafcff;letter-spacing:.2em;font-size:13px;text-shadow:0 0 12px var(--cyan);}
+  .corelab span{color:var(--dim);font-size:9px;}
+  .crosshair{position:absolute;width:40%;height:40%;border:1px solid var(--edge);opacity:.4;}
+  /* transcript */
+  .transcript{flex:1;width:100%;max-width:640px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px;min-height:0;text-transform:none;}
+  .msg{max-width:90%;padding:7px 11px;border:1px solid var(--edge);font-size:12px;line-height:1.5;letter-spacing:0;white-space:pre-wrap;word-break:break-word;}
+  .msg.you{align-self:flex-end;border-color:var(--cyan2);color:#eafcff;background:rgba(42,168,196,.08);}
+  .msg.tony{align-self:flex-start;color:var(--fg);background:rgba(10,30,40,.5);}
+  .msg.trace{align-self:flex-start;border:none;color:var(--dim);font-size:10px;padding:0 2px;}
+  /* command bar */
+  .cmd{border-top:1px solid var(--edge);background:rgba(6,12,18,.6);padding:12px 20px;display:flex;justify-content:center;}
+  .cmd form{display:flex;gap:10px;align-items:center;width:100%;max-width:680px;border:1px solid var(--edge);border-radius:24px;padding:4px 6px 4px 16px;background:#081219;}
+  .cmd .mic{color:var(--cyan);}
+  .cmd input{flex:1;min-width:0;background:transparent;border:none;color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:9px 0;outline:none;}
+  .cmd input::placeholder{color:var(--dim);}
+  .cmd button{background:var(--cyan2);color:#021018;border:none;border-radius:20px;padding:9px 16px;font-family:var(--mono);font-weight:700;letter-spacing:.1em;cursor:pointer;}
+  .cmd button:disabled{opacity:.4;cursor:default;}
+  /* log */
+  .log{font-size:10.5px;line-height:1.7;overflow-y:auto;flex:1;min-height:0;text-transform:none;letter-spacing:0;}
+  .log .e{color:var(--fg);} .log .e .t{color:var(--cyan2);margin-right:6px;}
+  .listing{overflow-y:auto;flex:1;min-height:0;}
+  .li{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid #0e2230;font-size:11px;text-transform:none;letter-spacing:0;}
+  .li:last-child{border-bottom:none;}
+  .li .w{margin-left:auto;color:var(--dim);font-size:10px;white-space:nowrap;}
+  .li .hi{color:var(--warn);}
+  .empty{color:var(--dim);font-size:10px;}
+  /* approval modal */
+  .dlg-wrap{position:fixed;inset:0;background:rgba(2,6,10,.75);display:grid;place-items:center;padding:20px;z-index:50;}
+  .dlg{border:1px solid var(--cyan2);background:#07131c;max-width:520px;width:100%;padding:18px;box-shadow:0 0 40px rgba(57,215,230,.25);}
+  .dlg h3{margin:0 0 10px;color:var(--warn);letter-spacing:.15em;font-size:13px;}
+  .dlg pre{font-size:11px;white-space:pre-wrap;word-break:break-word;background:#040b11;border:1px solid var(--edge);padding:11px;text-transform:none;letter-spacing:0;max-height:40vh;overflow:auto;}
+  .dlg input{width:100%;margin-top:8px;background:#040b11;border:1px solid var(--edge);color:var(--fg);padding:9px;font-family:var(--mono);}
+  .dlg .opts{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;}
+  .dlg button{font-family:var(--mono);font-weight:700;letter-spacing:.1em;border:none;padding:9px 16px;cursor:pointer;background:var(--cyan2);color:#021018;}
+  .dlg .no{background:transparent;color:var(--fg);border:1px solid var(--edge);}
+  a.themeswitch{color:var(--dim);text-decoration:none;font-size:9px;letter-spacing:.15em;}
+  a.themeswitch:hover{color:var(--cyan);}
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="top">
+    <div class="brand"><div class="diamond"></div>
+      <div><b id="name">TONY</b><br><span>JUST A RATHER VERY INTELLIGENT SYSTEM</span></div></div>
+    <div class="mid">
+      <div class="stat"><div class="k">SYSTEM STATUS</div><div class="v"><span class="dot"></span><span id="status">OPTIMAL</span></div></div>
+      <div class="stat"><div class="k">LOCAL TIME</div><div class="v" id="clock">--:--:--</div></div>
+      <div class="stat"><div class="k">MODEL</div><div class="v" id="model">…</div></div>
+      <div class="user" id="user">TONY</div>
+      <a class="themeswitch" href="/?theme=clean">◱ CLEAN VIEW</a>
+    </div>
+  </div>
+
+  <main>
+    <!-- left -->
+    <div class="col">
+      <div class="panel" style="flex:0 0 auto;">
+        <div class="ph"><span>SYSTEM // <b>VITAL SIGNS</b></span><span>RESOURCES</span></div>
+        <div id="vitals"><div class="empty">reading…</div></div>
+      </div>
+      <div class="panel" style="flex:1;">
+        <div class="ph"><span>SYSTEM // <b>STATUS</b></span><span>LINK</span></div>
+        <div class="tiles">
+          <div class="tile"><div class="k">SKILLS</div><div class="v" id="t-skills">—</div></div>
+          <div class="tile"><div class="k">OPEN TASKS</div><div class="v" id="t-tasks">—</div></div>
+          <div class="tile"><div class="k">MEMORIES</div><div class="v" id="t-mem">—</div></div>
+          <div class="tile"><div class="k">APPROVAL</div><div class="v" id="t-appr" style="font-size:12px;">—</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- center -->
+    <div class="col core-wrap">
+      <div class="core">
+        <div class="ring r1"></div><div class="ring spin"></div><div class="ring spin2"></div>
+        <div class="ring r2"></div><div class="ring r3"></div><div class="crosshair"></div>
+        <div class="corelab"><b id="core-state">CORE ACTIVE</b><span id="core-sub">neural net online</span></div>
+      </div>
+      <div class="transcript" id="thread"></div>
+    </div>
+
+    <!-- right -->
+    <div class="col">
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;">
+        <div class="ph"><span>SYSTEM // <b>ACTIVITY LOG</b></span><span>RT-LOG</span></div>
+        <div class="log" id="log"><div class="empty">no activity yet</div></div>
+      </div>
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;">
+        <div class="ph"><span>SYSTEM // <b>UPCOMING</b></span><span>SCHEDULE</span></div>
+        <div class="listing" id="upcoming"><div class="empty">nothing scheduled</div></div>
+      </div>
+    </div>
+  </main>
+
+  <div class="cmd">
+    <form id="composer">
+      <span class="mic">▮▯▮▯▮</span>
+      <input id="input" placeholder="Awaiting command…" autocomplete="off" autofocus>
+      <button id="send" type="submit">SEND</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>(s||"").replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function clock(){ $("clock").textContent=new Date().toLocaleTimeString([], {hour12:false}); }
+setInterval(clock,1000); clock();
+
+function addMsg(text,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=text;
+  $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;return d;}
+
+async function loadState(){
+  try{
+    const s=await (await fetch("/api/state")).json();
+    $("name").textContent=(s.name||"TONY").toUpperCase(); $("user").textContent=(s.name||"TONY").toUpperCase();
+    document.title=s.name||"Tony";
+    $("model").textContent=(s.offline?"OFFLINE · ":"")+(s.model||"").split("/").pop();
+    $("t-skills").textContent=s.skills; $("t-tasks").textContent=s.tasks.length;
+    $("t-mem").textContent=s.facts.length; $("t-appr").textContent=(s.approval||"").toUpperCase();
+    const online = s.model && s.model!=="(none)";
+    $("status").textContent=online?"OPTIMAL":"NO MODEL"; $("core-state").textContent=online?"CORE ACTIVE":"STANDBY";
+    $("core-sub").textContent=online?(s.offline?"local model":"neural net online"):"awaiting model";
+    renderVitals(s.system); renderLog(s.log); renderUpcoming(s.schedule);
+  }catch(e){}
+}
+function bar(lab,pct,val){const warn=pct>=85?" warn":"";
+  return `<div class="bar"><div class="lab"><span>${lab}</span><span class="n">${val}</span></div>
+    <div class="track"><div class="fill${warn}" style="width:${Math.max(2,Math.min(100,pct))}%"></div></div></div>`;}
+function renderVitals(sys){
+  if(!sys){$("vitals").innerHTML='<div class="empty">metrics unavailable (install psutil)</div>';return;}
+  $("vitals").innerHTML=bar("CPU LOAD",sys.cpu,sys.cpu+"%")
+    +bar("MEMORY",sys.mem_pct,sys.mem_used+" / "+sys.mem_total+" GB")
+    +bar("STORAGE",sys.disk_pct,sys.disk_free+" GB FREE");
+}
+function renderLog(log){
+  $("log").innerHTML=(log&&log.length)?log.map(e=>`<div class="e"><span class="t">[${esc(e.ts)}]</span>${esc(e.text)}</div>`).join("")
+    :'<div class="empty">no activity yet</div>';
+}
+function renderUpcoming(a){
+  $("upcoming").innerHTML=(a&&a.length)?a.map(x=>{
+    const d=new Date(x.start); const when=x.all_day?d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})
+      :d.toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
+    return `<div class="li"><span>${esc(x.title)}</span><span class="w">${when}</span></div>`;}).join("")
+    :'<div class="empty">nothing scheduled</div>';
+}
+
+function showDialog(pending,turnId){
+  const wrap=document.createElement("div");wrap.className="dlg-wrap";const isAsk=pending.kind==="ask";
+  wrap.innerHTML=`<div class="dlg"><h3>${isAsk?"TONY ASKS":"⚠ AUTHORIZE ACTION"}</h3>
+    <pre>${esc(pending.text)}</pre>${isAsk?'<input id="dlg-in" placeholder="Response…" autocomplete="off">':''}
+    <div class="opts"></div></div>`;
+  const opts=wrap.querySelector(".opts");
+  const respond=v=>{wrap.remove();fetch("/api/respond",{method:"POST",headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({turn_id:turnId,value:v})});};
+  if(isAsk){(pending.options||[]).forEach(o=>{const b=document.createElement("button");b.textContent=o;b.onclick=()=>respond(o);opts.appendChild(b);});
+    const g=document.createElement("button");g.textContent="SEND";g.onclick=()=>respond(wrap.querySelector("#dlg-in").value);opts.appendChild(g);}
+  else{const n=document.createElement("button");n.className="no";n.textContent="DENY";n.onclick=()=>respond(false);
+    const y=document.createElement("button");y.textContent="ALLOW";y.onclick=()=>respond(true);opts.append(n,y);}
+  document.body.appendChild(wrap);const f=wrap.querySelector("#dlg-in");if(f)f.focus();return wrap;
+}
+async function pollTurn(turnId){
+  let shown=null;
+  while(true){
+    const t=await (await fetch("/api/turn?id="+turnId)).json();
+    if(t.pending&&!shown)shown=showDialog(t.pending,turnId);
+    if(!t.pending&&shown){shown.remove();shown=null;}
+    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");loadState();return;}
+    await new Promise(r=>setTimeout(r,500));
+  }
+}
+$("composer").addEventListener("submit",async e=>{
+  e.preventDefault();const msg=$("input").value.trim();if(!msg)return;
+  $("input").value="";$("send").disabled=true;addMsg(msg,"you");
+  const think=addMsg("processing…","trace");
+  try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
+    think.remove();if(r.turn_id)await pollTurn(r.turn_id);else addMsg(r.error||"error","trace");
+  }catch(e){think.remove();addMsg("comms link failed","trace");}
+  $("send").disabled=false;$("input").focus();
+});
+loadState().then(()=>addMsg("Systems online. Awaiting your command.","tony"));
+setInterval(loadState,5000);
+</script>
+</body>
+</html>
