@@ -30,6 +30,12 @@ def _cls_name(name: str) -> str:
     return "".join(p.capitalize() for p in name.split("_")) or "CustomSkill"
 
 
+def _valid_name(name: str) -> bool:
+    # a plain snake_case identifier: blocks path traversal (no / or .) and leading-underscore names,
+    # which load_custom_skills skips (so they'd vanish on restart)
+    return bool(name) and name.isidentifier() and not name.startswith("_")
+
+
 class CreateSkill(Skill):
     name = "create_skill"
     description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet. Provide the "
@@ -49,8 +55,8 @@ class CreateSkill(Skill):
     }
 
     def _check(self, name: str, code: str) -> dict:
-        if not name.isidentifier():
-            raise SkillError("name must be a valid identifier, e.g. track_water_intake")
+        if not _valid_name(name):
+            raise SkillError("name must be a plain snake_case identifier, e.g. track_water_intake (no dots, slashes, or leading underscore)")
         if self.ctx.registry and name in self.ctx.registry.skills:
             raise SkillError(f"a skill called '{name}' already exists; pick another name or remove it first")
         report = validate_skill_source(code)
@@ -132,6 +138,8 @@ class RemoveCustomSkill(Skill):
         return f"delete the self-written skill '{args.get('name')}' and its file"
 
     def run(self, name: str) -> str:
+        if not _valid_name(name):
+            raise SkillError(f"'{name}' is not a valid skill name")
         path = custom_dir(self.ctx.config) / f"{name}.py"
         if not path.exists():
             raise SkillError(f"no self-written skill called '{name}' (use list_custom_skills)")

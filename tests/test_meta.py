@@ -131,3 +131,19 @@ def test_agent_can_create_skill_via_confirmation(memory, embedder, tmp_path):
     assert out == "Done — I can greet people now."
     assert approvals and "greet_by_name" in approvals[0]
     assert reg.get("greet_by_name").run(who="Yaw") == "Hello, Yaw!"  # registered live
+
+
+def test_rejects_traversal_and_underscore_names(ctx, tmp_path):
+    skill = CreateSkill(ctx)
+    for bad in ("../evil", "_hidden", "has.dot", "has/slash", ""):
+        with pytest.raises(SkillError, match="identifier"):
+            skill.run(name=bad, description="d", code=GOOD.replace("greet_by_name", "x"))
+
+
+def test_remove_cannot_escape_skills_dir(ctx, tmp_path):
+    # a .py file sitting outside the skills dir must be untouchable via a traversal name
+    outside = tmp_path / "important.py"
+    outside.write_text("# do not delete me")
+    with pytest.raises(SkillError, match="not a valid skill name"):
+        RemoveCustomSkill(ctx).run(name="../important")
+    assert outside.exists()
