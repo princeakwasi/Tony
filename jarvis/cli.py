@@ -166,6 +166,8 @@ def command(line: str, app, ui: UI) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    from jarvis.config import load_env_file
+    load_env_file()  # read ~/.jarvis/env so API keys work however Tony is launched
     if argv[:1] == ["google-auth"]:
         from jarvis.config import load_config
         from jarvis.integrations.google_auth import GoogleAuthError, from_config
