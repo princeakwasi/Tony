@@ -38,7 +38,7 @@ roles:
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
-    - {provider: ollama, model: "qwen2.5:7b-instruct"}
+    - {provider: ollama, model: "qwen2.5:3b-instruct"}
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: ollama, model: "qwen2.5vl:3b"}
@@ -50,7 +50,7 @@ roles:
 
 # `jarvis --offline` replaces every chain with this.
 offline:
-  chat: {provider: ollama, model: "qwen2.5:7b-instruct"}
+  chat: {provider: ollama, model: "qwen2.5:3b-instruct"}
   utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
   vision: {provider: ollama, model: "qwen2.5vl:3b"}
 
