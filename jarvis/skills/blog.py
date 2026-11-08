@@ -437,6 +437,53 @@ class BlogDraftPost(Skill):
         return str(path)
 
 
+class BlogDraftBatch(Skill):
+    name = "blog_draft_batch"
+    description = ("Write SEVERAL blog posts in one go: one separate post per story, each saved as its own draft (and its own "
+                   "private Blogger draft). Pass `topics` (the exact story titles, e.g. from blog_find_topics) or just `count` "
+                   "to draft today's top trending stories. Use this instead of calling blog_draft_post repeatedly; never "
+                   "merge different stories into one post. Takes about a minute per story.")
+    keywords = "draft several many multiple posts stories each separate all topics batch blog drafts"
+    triggers = (r"\b(all|each|every|several|multiple)\b.*\b(topics?|stories|posts|drafts)\b"
+                r"|\b(topics?|stories|posts|drafts)\b.*\b(all|each|every|several|multiple)\b"
+                r"|\btopics? \d+\s*(,|and|to|-)\s*\d+")
+    parameters = {
+        "type": "object",
+        "properties": {
+            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 5,
+                       "description": "story titles to draft, one post each"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3,
+                      "description": "when no topics are given: how many trending stories to draft"},
+            "focus": {"type": "string", "enum": ["news", "entertainment"]},
+        },
+    }
+
+    def run(self, topics: list[str] | None = None, count: int = 3, focus: str = "") -> str:
+        wanted = [t.strip() for t in (topics or []) if t and t.strip()][:5]
+        auto = not wanted
+        if auto:  # spares, in case a story has no readable sources
+            region = blog_cfg(self.ctx).get("region", "both")
+            wanted = [t["title"] for t in BlogFindTopics(self.ctx).topics(region, count + 3, focus)]
+            if not wanted:
+                return "No new trending stories to draft (everything hot was already posted)."
+        drafter = BlogDraftPost(self.ctx)
+        made, skipped = [], []
+        for title in wanted:
+            if auto and len(made) >= count:
+                break
+            try:
+                out = drafter.run(topic=title, focus=focus)
+            except SkillError as e:
+                skipped.append(f"- {title}: {str(e)[:120]}")
+                continue
+            link = next((ln for ln in out.splitlines() if ln.startswith(("Saved as a private draft", "Not saved to Blogger"))), "")
+            made.append(f"- {out.splitlines()[0]}" + (f"\n  {link}" if link else ""))
+        lines = [f"Made {len(made)} separate draft(s):"] + made if made else ["No drafts made."]
+        if skipped:
+            lines += ["Skipped (sources unreadable or failed):"] + skipped
+        return "\n".join(lines) + "\nAsk the user to review each draft; publish with blog_publish only after they approve."
+
+
 # ------------------------------------------------------------------- publishing
 
 def blogger_request(ctx, method: str, path: str, **kw) -> dict:

@@ -414,3 +414,33 @@ def test_low_originality_points_to_blogger_editor(ctx, signed_in, monkeypatch):
     _fake_blogger(monkeypatch)
     with pytest.raises(SkillError, match="publish it yourself in Blogger after editing: https://www.blogger.com/blog/post/edit/123/r1"):
         blog.BlogPublish(ctx).run(draft_id=pid)
+
+
+def _fake_drafter(monkeypatch, fail=()):
+    made = []
+
+    def fake_run(self, topic, source_urls=None, focus=""):
+        if topic in fail:
+            raise SkillError("couldn't read any source articles")
+        made.append(topic)
+        n = len(made)
+        return (f'Draft #{n} ready: "{topic}" (700 words)\nTeaser: t\nPreview: p\n'
+                f"Saved as a private draft in Blogger: https://www.blogger.com/blog/post/edit/123/r{n}\nCopy-check: passed")
+    monkeypatch.setattr(blog.BlogDraftPost, "run", fake_run)
+    return made
+
+
+def test_batch_drafts_each_story_separately(ctx, monkeypatch):
+    made = _fake_drafter(monkeypatch, fail={"Unreadable"})
+    out = blog.BlogDraftBatch(ctx).run(topics=["Sarkodie new album", "Unreadable", "Black Sherif tour"])
+    assert made == ["Sarkodie new album", "Black Sherif tour"]  # one draft per story, never merged
+    assert "Made 2 separate draft(s)" in out and "edit/123/r1" in out and "edit/123/r2" in out
+    assert "Skipped" in out and "Unreadable" in out
+
+
+def test_batch_by_count_uses_trending_with_spares(ctx, monkeypatch):
+    made = _fake_drafter(monkeypatch, fail={"A"})
+    monkeypatch.setattr(blog.BlogFindTopics, "topics",
+                        lambda self, region, count, focus="": [{"title": t} for t in ["A", "B", "C", "D", "E"]][:count])
+    out = blog.BlogDraftBatch(ctx).run(count=2)
+    assert made == ["B", "C"] and "Made 2 separate draft(s)" in out
