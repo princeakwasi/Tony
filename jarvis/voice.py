@@ -206,6 +206,8 @@ def run_service(app) -> int:
     word = app.cfg.get("voice", {}).get("wake", {}).get("word", "hey jarvis")
     loop = VoiceLoop(app, engine, lambda a, n: transcribe(a, n, app.cfg), speaker, wake_word=word, on_status=print)
     rt = Runtime(app, [])
+    from jarvis.app import warm_up
+    warm_up(app)
     rt.start()
     try:
         loop.run()

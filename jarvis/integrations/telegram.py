@@ -466,6 +466,8 @@ def run_service(app) -> int:
     if bot.chats():
         print(f"Already paired with {len(bot.chats())} account(s).")
     rt = Runtime(app, [bot])
+    from jarvis.app import warm_up
+    warm_up(app)
     rt.start()
     bot.start()
     try:

@@ -66,6 +66,8 @@ class UI:
                 console.print(f"[dim]memory: {f['text']} ({f['score']})[/dim]")
         elif self.debug and kind == "llm":
             console.print(f"[dim]step {d['step']} via {d['provider']}/{d['model']}[/dim]")
+        elif self.debug and kind == "timing":
+            console.print(f"[dim]  reply {d['total']:.1f}s · model {d['llm']:.1f}s x{d['llm_calls']} · tools {d['tools']:.1f}s · prep {d['prep']:.1f}s[/dim]")
         elif kind == "scheduled":
             when = d["start"].strftime("%a %d %b") + ("" if d["all_day"] else d["start"].strftime(" %H:%M"))
             console.print(f"\n[dim]📌 Noted in your schedule: {d['title']} ({d['kind']}), {when} (#{d['id']}). "
@@ -193,9 +195,12 @@ def _doctor(config_path: str | None = None) -> int:
     providers_cfg = cfg.get("providers", {})
     # pick a representative model per provider from the role chains
     model_for: dict[str, str] = {}
+    params_for: dict[str, dict] = {}
     for chain in (cfg.get("roles", {}) or {}).values():
         for b in chain:
-            model_for.setdefault(b.get("provider", ""), b.get("model", ""))
+            if b.get("provider", "") not in model_for:
+                model_for[b.get("provider", "")] = b.get("model", "")
+                params_for[b.get("provider", "")] = b.get("params") or {}
 
     console.print("\n[bold]Providers[/bold]")
     any_ok = False
@@ -210,10 +215,12 @@ def _doctor(config_path: str | None = None) -> int:
             console.print(f"  [yellow]--[/yellow]    {name:11} key present{shown}, but not used by any role")
             continue
         try:
-            client = LLMClient(name, pcfg["base_url"], model_for[name], key, timeout=20)
+            client = LLMClient(name, pcfg["base_url"], model_for[name], key, timeout=20, params=params_for.get(name))
+            t0 = __import__("time").monotonic()
             msg = client.chat([{"role": "user", "content": "ping"}], temperature=0)
+            secs = __import__("time").monotonic() - t0
             reply = (msg.content or "").strip().replace("\n", " ")[:40]
-            console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"")
+            console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"  ({secs:.1f}s)")
             any_ok = True
         except Exception as e:
             from jarvis.llm.client import error_detail
@@ -392,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
         dash.start()
         console.print(f"[dim]Dashboard at {dash.url}[/dim]")
     runtime = Runtime(app, outputs)
+    from jarvis.app import warm_up
+    warm_up(app)
     runtime.start()
     console.print(f"[bold cyan]{name}[/bold cyan] ready · chat via {' → '.join(app.router.describe()['chat'])} · /help")
     greeting = app.agent.proactive.greeting()

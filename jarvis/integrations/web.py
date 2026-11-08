@@ -84,6 +84,10 @@ class Dashboard:
             line = f"learned: {d.get('fact', '')[:60]}"
         elif kind == "scheduled":
             line = f"noted: {d.get('title', '')}"
+        elif kind == "timing":
+            line = (f"reply {d.get('total', 0):.1f}s · model {d.get('llm', 0):.1f}s x{d.get('llm_calls', 0)}"
+                    f" · tools {d.get('tools', 0):.1f}s · prep {d.get('prep', 0):.1f}s")
+            print(f"[{ts}] {line}  ({d.get('model', '')})", flush=True)
         if line:
             self.log.appendleft({"ts": ts, "text": str(line)[:90]})
 
@@ -287,6 +291,8 @@ def run_service(app, open_browser: bool = True) -> int:
     srv = DashboardServer(app, cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765)))
     from jarvis.runtime import Runtime
     rt = Runtime(app, [])
+    from jarvis.app import warm_up
+    warm_up(app)
     rt.start()
     srv.start()
     print(f"Tony's dashboard is running at {srv.url}  (Ctrl-C to stop)")

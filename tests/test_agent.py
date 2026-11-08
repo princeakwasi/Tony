@@ -132,3 +132,16 @@ def test_stream_gate():
     g2 = StreamGate(out2.append)
     g2('{"name": "x"}')
     assert out2 == [] and not g2.emitted
+
+
+def test_timing_event_reports_where_the_time_went(memory, embedder):
+    llm = ScriptedLLM([call("calculator", '{"expression": "6*7"}'), "It's 42."])
+    agent = make_agent(memory, embedder, llm)
+    events = []
+    agent.on_event = lambda kind, d: events.append((kind, d))
+    agent.run("what is 6 times 7")
+    timing = [d for k, d in events if k == "timing"]
+    assert len(timing) == 1
+    t = timing[0]
+    assert t["llm_calls"] == 2 and t["tool_names"] == ["calculator"]
+    assert t["total"] >= t["llm"] >= 0 and t["tools"] >= 0 and t["prep"] >= 0

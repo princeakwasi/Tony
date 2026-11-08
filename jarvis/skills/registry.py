@@ -85,6 +85,11 @@ class SkillRegistry:
     def get(self, name: str) -> Skill | None:
         return self.skills.get(name)
 
+    def warm(self) -> None:
+        """Embed every skill description now (call in a background thread at startup) so the user's
+        first request doesn't pay for embedding all skills on a CPU."""
+        self.embedder.embed([self._doc(s) for s in self.skills.values()])
+
     def _doc(self, s: Skill) -> str:
         return f"{s.name.replace('_', ' ')}: {s.description} {s.keywords}".strip()
 

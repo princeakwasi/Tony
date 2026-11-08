@@ -237,7 +237,7 @@ def _online_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     for role, specs in cfg["roles"].items():
         chain = []
         for spec in specs:
-            client = LLMClient.from_config(spec["provider"], spec["model"], providers)
+            client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"))
             if client is None:
                 log.info("skipping %s/%s for role %s: API key not set", spec["provider"], spec["model"], role)
                 continue
@@ -250,7 +250,7 @@ def _offline_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     providers = cfg["providers"]
     chains = {}
     for role, spec in cfg.get("offline", {}).items():
-        client = LLMClient.from_config(spec["provider"], spec["model"], providers)
+        client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"))
         chains[role] = [client] if client else []
     return chains
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from typing import Any, Callable
 
 from jarvis.llm.client import AssistantMessage
@@ -97,6 +98,9 @@ class Agent:
 
     # ------------------------------------------------------------------------
     def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
+        t_start = time.monotonic()
+        t_llm = t_tools = 0.0
+        llm_calls = 0
         with self._inbox_lock:
             for said in self._inbox:
                 self.history.append({"role": "assistant", "content": said})
@@ -120,10 +124,14 @@ class Agent:
         seen_calls: dict[str, str] = {}
         used: list[str] = []
         answer: str | None = None
+        t_prep = time.monotonic() - t_start
 
         for step in range(self.max_steps):
             gate = StreamGate(stream) if stream else None
+            t0 = time.monotonic()
             msg = self.router.chat("chat", messages, tools=tools, stream_cb=gate)
+            t_llm += time.monotonic() - t0
+            llm_calls += 1
             self.on_event("llm", {"provider": msg.provider, "model": msg.model, "step": step})
 
             calls = msg.tool_calls or parse_text_tool_calls(msg.content, known)
@@ -137,17 +145,25 @@ class Agent:
             messages.append(msg.to_dict())
             for call in calls:
                 used.append(call.name)
+                t0 = time.monotonic()
                 result = self._execute(call.name, call.arguments, seen_calls)
+                t_tools += time.monotonic() - t0
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
 
         if answer is None:  # out of steps: force a final answer without tools
             messages.append({"role": "user", "content": "Stop using tools. Answer now with what you have."})
             gate = StreamGate(stream) if stream else None
+            t0 = time.monotonic()
             msg = self.router.chat("chat", messages, stream_cb=gate)
+            t_llm += time.monotonic() - t0
+            llm_calls += 1
             answer = msg.content.strip()
             if gate and not gate.emitted and answer:
                 stream(answer)
 
+        self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
+                                 "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
+                                 "model": getattr(self.router, "last_used", {}).get("chat", "")})
         self.recent_skills = list(dict.fromkeys(used))[-4:]
         self.memory.add_message(self.session_id, "assistant", answer)
         self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]

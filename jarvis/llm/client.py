@@ -39,21 +39,24 @@ class AssistantMessage:
 
 
 class LLMClient:
-    def __init__(self, provider: str, base_url: str, model: str, api_key: str | None, timeout: float = 120):
+    def __init__(self, provider: str, base_url: str, model: str, api_key: str | None, timeout: float = 120,
+                 params: dict[str, Any] | None = None):
         self.provider = provider
         self.model = model
+        self.params = dict(params or {})  # extra per-model request fields, e.g. {"reasoning_effort": "low"}
         # Ollama ignores the key but the SDK requires a non-empty one.
         self._client = OpenAI(base_url=base_url, api_key=api_key or "not-needed", timeout=timeout, max_retries=0)
 
     @classmethod
-    def from_config(cls, provider: str, model: str, providers_cfg: dict[str, Any]) -> "LLMClient | None":
+    def from_config(cls, provider: str, model: str, providers_cfg: dict[str, Any],
+                    params: dict[str, Any] | None = None) -> "LLMClient | None":
         """Returns None when the provider needs a key that isn't set."""
         p = providers_cfg[provider]
         env = p.get("api_key_env")
         key = os.environ.get(env) if env else None
         if env and not key:
             return None
-        return cls(provider, p["base_url"], model, key)
+        return cls(provider, p["base_url"], model, key, params=params)
 
     @property
     def label(self) -> str:
@@ -68,6 +71,8 @@ class LLMClient:
         json_mode: bool = False,
     ) -> AssistantMessage:
         kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "temperature": temperature}
+        if self.params:
+            kwargs["extra_body"] = dict(self.params)
         if tools:
             kwargs["tools"] = tools
         if json_mode:

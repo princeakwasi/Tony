@@ -54,3 +54,11 @@ def close_browser(app) -> None:
             b.close()
             s.ctx._browser = None
             return
+
+
+def warm_up(app) -> None:
+    """Pre-compute skill embeddings in the background so the user's first request isn't slow
+    (embedding ~125 skill descriptions through a local CPU model takes a while, once)."""
+    import threading
+
+    threading.Thread(target=app.registry.warm, daemon=True, name="warm-embeddings").start()
