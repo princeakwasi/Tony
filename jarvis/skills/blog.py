@@ -38,6 +38,42 @@ DEFAULT_FEEDS = {
         "https://www.aljazeera.com/xml/rss/all.xml",
     ],
 }
+GN = "hl=en-GH&gl=GH&ceid=GH:en"
+FOCUS_FEEDS = {  # blog.focus: entertainment
+    "entertainment": {
+        "ghana": [
+            f"https://news.google.com/rss/search?q=Ghana+entertainment&{GN}",
+            f"https://news.google.com/rss/search?q=Ghana+music+OR+Ghanaian+celebrity+OR+Kumawood&{GN}",
+            f"https://news.google.com/rss/search?q=Ghanaian+movie+OR+Ghana+showbiz+OR+Afrobeats&{GN}",
+        ],
+        "world": [
+            f"https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?{GN}",
+            "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+        ],
+    },
+}
+FOCUS_STYLE = {
+    "news": {
+        "editor": "the editor of a Ghanaian news-and-analysis blog",
+        "value": ("context/background, what it means for ordinary Ghanaians (prices, jobs, daily life), and what to "
+                  "watch next. Mark anything uncertain as unconfirmed."),
+        "label": "Ghana or World",
+    },
+    "entertainment": {
+        "editor": "the editor of a Ghanaian entertainment blog (music, movies, celebrities, showbiz)",
+        "value": ("context fans want (the artist's or film's background, past work, how this fits their story), why it "
+                  "matters to fans, and what's next (releases, shows, dates). Report rumours only as unconfirmed "
+                  "rumours, never as fact; nothing defamatory; respect people's privacy."),
+        "label": "Entertainment plus Ghana or World",
+    },
+}
+
+
+def blog_focus(ctx, focus: str = "") -> str:
+    f = (focus or blog_cfg(ctx).get("focus") or "news").strip().lower()
+    return f if f in FOCUS_STYLE else "news"
+
+
 TRENDS_FEEDS = ["https://trends.google.com/trending/rss?geo={geo}", "https://trends.google.com/trends/trendingsearches/daily/rss?geo={geo}"]
 HT = "{https://trends.google.com/trending/rss}"
 
@@ -116,19 +152,22 @@ def cluster_topics(headlines: list[dict], trends: list[dict], posted: list[str],
 
 class BlogFindTopics(Skill):
     name = "blog_find_topics"
-    description = ("Find today's trending news topics for the blog (Ghana, world, or both) from Google News, Google Trends and "
+    description = ("Find today's trending topics for the blog (news or entertainment; Ghana, world, or both) from Google News, Google Trends and "
                    "Ghanaian news sites, ranked by how many outlets cover them and freshness; skips topics already posted.")
-    keywords = "blog trending news topics today ghana world what to write post ideas hot stories"
+    keywords = "blog trending news topics today ghana world what to write post ideas hot stories entertainment music celebrity showbiz movies"
     parameters = {
         "type": "object",
         "properties": {
             "region": {"type": "string", "enum": ["ghana", "world", "both"], "default": "both"},
             "count": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
+            "focus": {"type": "string", "enum": ["news", "entertainment"],
+                      "description": "kind of stories; defaults to the blog's configured focus"},
         },
     }
 
-    def topics(self, region: str = "both", count: int = 8) -> list[dict]:
-        feeds = {**DEFAULT_FEEDS, **blog_cfg(self.ctx).get("feeds", {})}
+    def topics(self, region: str = "both", count: int = 8, focus: str = "") -> list[dict]:
+        f = blog_focus(self.ctx, focus)
+        feeds = FOCUS_FEEDS[f] if f in FOCUS_FEEDS else {**DEFAULT_FEEDS, **blog_cfg(self.ctx).get("feeds", {})}
         regions = ["ghana", "world"] if region == "both" else [region]
         jobs = [(r, u) for r in regions for u in feeds.get(r, [])]
         headlines = []
@@ -152,8 +191,8 @@ class BlogFindTopics(Skill):
             ranked = mixed
         return ranked[:count]
 
-    def run(self, region: str = "both", count: int = 8) -> str:
-        ts = self.topics(region, count)
+    def run(self, region: str = "both", count: int = 8, focus: str = "") -> str:
+        ts = self.topics(region, count, focus)
         if not ts:
             return "No new trending topics found (everything hot was already posted)."
         return "\n".join(
@@ -164,14 +203,13 @@ class BlogFindTopics(Skill):
 
 # ------------------------------------------------------------------- drafting
 
-DRAFT_PROMPT = """You are the editor of a Ghanaian news-and-analysis blog. Write an ORIGINAL post about: {topic}
+DRAFT_PROMPT = """You are {editor}. Write an ORIGINAL post about: {topic}
 
 Use the source reports below for facts only. Hard rules:
 - Do not copy sentences or near-copies from the sources. Explain in your own structure and words.
 - Every key fact must be attributed and linked, e.g. <a href="URL">according to Citi Newsroom</a>.
 - At most one short direct quote per source (under 25 words), in quotation marks, attributed.
-- Add genuine value the sources don't: context/background, what it means for ordinary Ghanaians (prices, jobs, daily
-  life), and what to watch next. Mark anything uncertain as unconfirmed. No invented facts, numbers or quotes.
+- Add genuine value the sources don't: {value} No invented facts, numbers or quotes.
 - 600-900 words. Clear subheadings. Neutral, readable tone. No clickbait.
 - Never use dashes as punctuation: no em dash, no en dash, no " - " between words or clauses. Use commas, full stops,
   colons or brackets instead, and write number ranges as "2019 to 2020". Hyphens inside words (24-hour) are fine.
@@ -179,7 +217,7 @@ Use the source reports below for facts only. Hard rules:
 Return EXACTLY this format:
 TITLE: <headline, max 70 chars, specific>
 META: <search description, max 155 chars>
-LABELS: <3-5 comma-separated labels, include Ghana or World>
+LABELS: <3-5 comma-separated labels, include {label}>
 SOCIAL: <a 1-2 sentence teaser for Facebook/X, max 200 chars, no hashtag spam (max 2)>
 BODY:
 <HTML using only <h2>, <p>, <ul>, <li>, <a>, <strong>, <em>, <blockquote>; end with a "Sources" <ul> of the links>
@@ -316,11 +354,13 @@ class BlogDraftPost(Skill):
         "properties": {
             "topic": {"type": "string"},
             "source_urls": {"type": "array", "items": {"type": "string"}, "description": "optional specific article links"},
+            "focus": {"type": "string", "enum": ["news", "entertainment"],
+                      "description": "writing style; defaults to the blog's configured focus"},
         },
         "required": ["topic"],
     }
 
-    def run(self, topic: str, source_urls: list[str] | None = None) -> str:
+    def run(self, topic: str, source_urls: list[str] | None = None, focus: str = "") -> str:
         router = _need_router(self.ctx)
         found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in (source_urls or [])]
         found += _news_sources(topic, 6)
@@ -345,7 +385,7 @@ class BlogDraftPost(Skill):
         if not usable:
             raise SkillError(f"couldn't read any source articles about '{topic}'; give source_urls or pick another topic")
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
-        prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block)
+        prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)])
         src_texts = [t for _, t in usable]
         draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5).content)
         copied, score = copy_check(draft["html"], src_texts)

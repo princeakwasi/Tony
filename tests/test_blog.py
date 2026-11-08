@@ -329,3 +329,31 @@ def test_old_database_gets_originality_column(tmp_path, embedder):
     pd = personal(MemoryStore(db, embedder))
     pid = pd.add_blog_draft(topic="t", title="T", html="h", originality=99.0)
     assert pd.get_blog_post(pid)["originality"] == 99.0
+
+
+def test_entertainment_focus_uses_entertainment_feeds(ctx, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    seen = []
+
+    def fake_get(url, timeout=12):
+        seen.append(url)
+        return TRENDS if "trends" in url else GN_RSS.format(now=rfc(now), old=rfc(now))
+    monkeypatch.setattr(blog, "get_text", fake_get)
+    ctx.config.setdefault("blog", {})["focus"] = "entertainment"
+    blog.BlogFindTopics(ctx).run(region="both")
+    feeds = [u for u in seen if "trends" not in u]
+    assert set(feeds) == set(blog.FOCUS_FEEDS["entertainment"]["ghana"] + blog.FOCUS_FEEDS["entertainment"]["world"])
+    seen.clear()
+    blog.BlogFindTopics(ctx).run(region="ghana", focus="news")  # explicit focus overrides the setting
+    ent = set(blog.FOCUS_FEEDS["entertainment"]["ghana"])
+    assert "https://gn/gh" in seen and not ent & set(seen)  # back to the (configured) news feeds
+
+
+def test_draft_prompt_follows_focus(ctx):
+    ent = blog.DRAFT_PROMPT.format(topic="t", sources="s", **blog.FOCUS_STYLE["entertainment"])
+    news = blog.DRAFT_PROMPT.format(topic="t", sources="s", **blog.FOCUS_STYLE["news"])
+    assert "entertainment blog" in ent and "rumours" in ent and "Entertainment" in ent
+    assert "news-and-analysis" in news and "prices, jobs" in news
+    assert blog.blog_focus(ctx) == "news"  # default
+    ctx.config.setdefault("blog", {})["focus"] = "gossip"  # unknown values fall back safely
+    assert blog.blog_focus(ctx) == "news"

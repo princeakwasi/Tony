@@ -114,6 +114,7 @@ google:                          # OAuth for Blogger + AdSense; run `jarvis goog
 blog:
   blogger_blog_id: ""            # number in your Blogger dashboard URL: blogger.com/blog/posts/<THIS>
   region: both                   # ghana | world | both
+  focus: news                    # news | entertainment (what stories to find and how drafts are written)
   trends_geo: GH                 # Google Trends country
   daily_draft_time: ""           # e.g. "07:30" -> drafts are prepared daily and you're notified to approve
   drafts_per_day: 1
