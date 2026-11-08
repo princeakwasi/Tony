@@ -6,3 +6,9 @@ __pycache__/
 venv/
 .env
 *.db
+
+# secrets and personal data: never commit (on some machines the repo sits in the home folder)
+.jarvis/
+client_secret*.json
+google_client_secret.json
+google_token.json
