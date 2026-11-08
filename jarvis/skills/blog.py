@@ -708,13 +708,16 @@ class BlogDraftBatch(Skill):
 class BlogSyncDrafts(Skill):
     name = "blog_sync_drafts"
     description = ("Send drafts that are only saved on this computer into Blogger as private drafts (e.g. ones kept "
-                   "locally while Blogger was refusing, or over the daily limit), respecting the pacing limits.")
+                   "locally while Blogger was refusing, or over the daily limit), newest first, respecting the pacing "
+                   "limits. Set oldest_first to send the oldest instead.")
     keywords = "send save sync upload push drafts to blogger local drafts not saved"
-    parameters = {"type": "object", "properties": {"max": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5}}}
+    parameters = {"type": "object", "properties": {"max": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+                                                   "oldest_first": {"type": "boolean", "default": False}}}
 
-    def run(self, max: int = 5) -> str:
+    def run(self, max: int = 5, oldest_first: bool = False) -> str:
         pd = personal(self.ctx.memory)
-        local = [p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")][::-1][:max]  # oldest first
+        local = [p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")]  # newest first: news goes stale
+        local = (local[::-1] if oldest_first else local)[:max]
         if not local:
             return "Every draft is already in Blogger (or there are no drafts)."
         done, notes = [], []

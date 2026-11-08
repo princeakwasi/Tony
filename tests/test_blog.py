@@ -640,7 +640,7 @@ def test_sync_sends_local_drafts_to_blogger(ctx, signed_in, monkeypatch):
     sent = []
     monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
     out = blog.BlogSyncDrafts(ctx).run()
-    assert sent == ["Older", "Newest"] and "Sent 2 draft(s)" in out
+    assert sent == ["Newest", "Older"] and "Sent 2 draft(s)" in out  # newest first: news goes stale
     assert pd.get_blog_post(a)["remote_id"] == "id-Older" and pd.get_blog_post(c)["remote_id"] == "id-Newest"
     assert "already in Blogger" in blog.BlogSyncDrafts(ctx).run()
 
