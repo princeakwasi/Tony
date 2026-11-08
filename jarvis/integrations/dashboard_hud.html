@@ -406,18 +406,28 @@ function btListen(msg){const e=btEl("bt-listen");if(e)e.textContent=msg;}
 function btFade(a,ms){if(!a||a.paused)return;const v0=a.volume;let i=0;const t=setInterval(()=>{a.volume=Math.max(0,v0*(1-++i/15));
   if(i>=15){clearInterval(t);a.pause();}},(ms||1500)/15);}
 function btDuck(){const a=btEl("bt-ambient");if(a&&!a.paused)a.volume=Math.min(a.volume,BT_DUCK_VOL);}
-function btIntro(){   // Tony introduces himself in his own (chosen) voice, then the brief follows
+function btIntro(sync){   // Tony introduces himself, one sentence at a time, so the start-up can move with his words
   const txt=String(BOOTCFG.intro||"").trim();if(!txt||!window.speechSynthesis)return false;
   const h=new Date().getHours(),g=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
   const line=txt.replace(/\{greeting\}/g,g).replace(/\{name\}/g,document.title||"Tony");
-  INTRO_SPEAKING=true;
-  const done=()=>{if(!INTRO_SPEAKING)return;INTRO_SPEAKING=false;btFade(btEl("bt-ambient"),1500);
+  const parts=(line.match(/[^.!?]+[.!?]*/g)||[line]).map(x=>x.trim()).filter(Boolean);
+  INTRO_SPEAKING=true;window.__introLine=line;let finished=false;
+  const stop=()=>{finished=true;INTRO_SPEAKING=false;};
+  const done=()=>{if(finished)return;stop();
+    const a=btEl("bt-ambient");if(a&&!a.paused){a.volume=BT_AMBIENT_VOL;btFade(a,1800);}   // music swells back, then fades out
+    if(sync&&sync.end)sync.end();
     if(!BOOTING&&PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}};
-  try{const u=new SpeechSynthesisUtterance(line);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
-    u.pitch=Math.max(0.1,Math.min(2,vPitch()));u.rate=Math.max(0.5,Math.min(2,vRate()));
-    u.onstart=btDuck;u.onend=done;
-    u.onerror=e=>{INTRO_SPEAKING=false;if(e&&e.error==="not-allowed")needTap();else done();};
-    speechSynthesis.cancel();speechSynthesis.speak(u);window.__introLine=line;
+  try{const v=pickVoice(),pitch=Math.max(0.1,Math.min(2,vPitch())),rate=Math.max(0.5,Math.min(2,vRate()));
+    speechSynthesis.cancel();
+    parts.forEach((p,k)=>{const u=new SpeechSynthesisUtterance(p);if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
+      u.pitch=pitch;u.rate=rate;
+      u.onstart=()=>{if(finished)return;if(k===0)btDuck();if(sync&&sync.stage)sync.stage(k,parts.length,parts);};
+      if(k===parts.length-1)u.onend=done;
+      u.onerror=e=>{const err=e&&e.error;if(finished)return;
+        if(err==="not-allowed"){stop();if(sync&&sync.fail)sync.fail();needTap();}
+        else if(err==="interrupted"||err==="canceled")stop();   // something else took over the voice
+        else if(k===parts.length-1)done();};
+      speechSynthesis.speak(u);});
   }catch(e){INTRO_SPEAKING=false;return false;}
   return true;}
 function needTap(){   // the browser blocked sound (Tony woke by clap/voice, not a click): one tap catches up
@@ -498,21 +508,44 @@ function powerUp(how){
   const today=new Date().toISOString().slice(0,10);let last="";try{last=localStorage.getItem("tony_boot_day")||"";}catch(e){}
   const full=BOOTCFG.full==="always"||(BOOTCFG.full==="daily"&&last!==today);
   try{localStorage.setItem("tony_boot_day",today);}catch(e){}
-  if(BOOTCFG.full!=="never"){
-    if(BOOTCFG.music){const a=btEl("bt-ambient");btPlay(a,BT_AMBIENT_VOL);setTimeout(()=>{if(!INTRO_SPEAKING)btFade(a);},12000);}
-    btIntro();}
   const LOG=["LOADING MEMORY .... <b>OK</b>","AI ENGINES .... <b>OK</b>","SKILLS "+(window.__skills||"")+" .... <b>OK</b>",
              "SCHEDULE &amp; REMINDERS .... <b>OK</b>","PREPARING YOUR BRIEF ...."];
   const bar=btEl("bt-bar"),log=btEl("bt-log");
   const T=BOOTCFG.full==="never"?{bar:0,rings:0,end:0}:full?{bar:1800,rings:3400,end:4800}:{bar:0,rings:0,end:1100};
-  const t0=Date.now()+(how==="clap"?400:0);   // after a clap, let the burst show before the sequence starts
+  let t0=Date.now()+(how==="clap"?400:0);   // after a clap, let the burst show before the sequence starts
+  // Full start-up with an intro: the stages follow Tony's sentences (systems bar -> rings -> reactor) and the
+  // dashboard opens as he finishes, so picture, voice and music end together. No voice -> the timed sequence.
+  const S={waiting:false,voice:false,k:0,n:1,parts:[],at:0,end:0,rate:Math.max(0.5,vRate())};
+  if(BOOTCFG.full!=="never"){
+    const a=btEl("bt-ambient");
+    if(BOOTCFG.music)btPlay(a,BT_AMBIENT_VOL).then(ok=>{if(ok)setTimeout(()=>{if(!INTRO_SPEAKING&&!S.voice)btFade(a);},12000);});
+    if(full&&String(BOOTCFG.intro||"").trim()&&window.speechSynthesis){S.waiting=true;
+      const sync={stage:(k,n,parts)=>{S.waiting=false;S.voice=true;S.k=k;S.n=n;S.parts=parts;S.at=Date.now();},
+                  end:()=>{if(S.voice&&!S.end)S.end=Date.now();},
+                  fail:()=>{S.waiting=false;S.voice=false;t0=Date.now();}};
+      setTimeout(()=>{if(BOOTING)btIntro(sync);else btIntro();},BOOTCFG.music?700:0);   // a beat of music, then he speaks
+    } else btIntro();}
+  const fillBar=f=>{btShow("bt-s-bar");const n=Math.round(22*Math.max(0,Math.min(1,f)));
+    [...bar.children].forEach((c,i)=>c.classList.toggle("on",i<n));
+    log.innerHTML=LOG.slice(0,Math.min(LOG.length,1+Math.floor(Math.max(0,f)*LOG.length))).join("<br>");};
+  const reactor=since=>{btShow("bt-s-reactor");btEl("bt-core").style.opacity=String(Math.min(1,since/700));};
   setTimeout(()=>{btEl("bt").addEventListener("click",btFinish);btEl("bt-skip").hidden=false;},350);
-  const tick=setInterval(()=>{const t=Date.now()-t0;if(t<0)return;
-    if(t<T.bar){btShow("bt-s-bar");const n=Math.round(22*Math.min(1,t/(T.bar-200)));
-      [...bar.children].forEach((c,i)=>c.classList.toggle("on",i<n));
-      log.innerHTML=LOG.slice(0,Math.min(LOG.length,1+Math.floor(t/(T.bar/LOG.length)))).join("<br>");}
+  const tick=setInterval(()=>{const now=Date.now();
+    if(S.waiting){   // the voice is warming up; if it never starts, fall back to the timed sequence
+      if(now-t0<3500){fillBar(0.2*Math.max(0,now-t0)/3500);return;}S.waiting=false;t0=now;INTRO_SPEAKING=false;}
+    if(S.voice){
+      if(S.end){reactor(700);if(now-S.end>900){clearInterval(tick);btFinish();}return;}
+      if(now-t0>30000){clearInterval(tick);btFinish();return;}   // a voice that never reports its end
+      const st=Math.min(2,Math.floor(S.k*3/S.n));
+      if(st===0){const est=Math.max(600,(S.parts[S.k]||"").length*70/S.rate);
+        fillBar((S.k+Math.min(0.95,(now-S.at)/est))/Math.ceil(S.n/3));}
+      else if(st===1)btShow("bt-s-rings");
+      else reactor(now-S.at);
+      return;}
+    const t=now-t0;if(t<0)return;
+    if(t<T.bar)fillBar(t/(T.bar-200));
     else if(t<T.rings)btShow("bt-s-rings");
-    else{btShow("bt-s-reactor");btEl("bt-core").style.opacity=String(Math.min(1,(t-T.rings)/700));}
+    else reactor(t-T.rings);
     if(t>=T.end){clearInterval(tick);btFinish();}},50);
   window.__btTick=tick;
 }
