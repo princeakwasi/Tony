@@ -39,7 +39,7 @@ roles:
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
-    - {provider: ollama, model: "qwen2.5:3b-instruct"}
+    - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: ollama, model: "qwen2.5vl:3b"}
@@ -78,7 +78,7 @@ embeddings:
   model: nomic-embed-text
 
 approval:                        # what Tony must ask you before doing
-  mode: all                      # all = ask before every action | actions = only side-effecting ones | none
+  mode: actions                  # all = ask before every action | actions = only side-effecting ones | none
   allow: []                      # tools that never prompt even in 'all' mode, e.g. [calculator, web_search, world_clock]
   always_ask: []                 # tools that always prompt even in 'actions' mode
   # Note: run_shell, run_python, send_email, delete_file, create_skill, remove_custom_skill ALWAYS ask

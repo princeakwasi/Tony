@@ -128,3 +128,32 @@ def test_bad_request_moves_on_without_penalty():
     r, _ = router({"chat": [a, b]})
     assert r.chat("chat", []).content == "b"
     assert r.chat("chat", []).content == "a later"  # not cooled down
+
+
+class APITimeoutError(Exception):
+    pass
+
+
+def test_timeout_is_not_retried_on_the_same_provider():
+    slow = ScriptedLLM([APITimeoutError("Request timed out."), "should not be reached"], label="ollama/m")
+    backup = ScriptedLLM(["from backup"], label="groq/m")
+    r, _ = router({"chat": [slow, backup]})
+    assert r.chat("chat", [{"role": "user", "content": "hi"}]).content == "from backup"
+    assert len(slow.calls) == 1  # moved on immediately instead of waiting out a second timeout
+
+
+def test_dropped_connection_still_gets_one_retry():
+    flaky = ScriptedLLM([ConnectionError("reset"), "second try"], label="groq/m")
+    r, _ = router({"chat": [flaky]})
+    assert r.chat("chat", [{"role": "user", "content": "hi"}]).content == "second try"
+    assert len(flaky.calls) == 2
+
+
+def test_role_spec_timeout_overrides_provider_timeout(monkeypatch):
+    from jarvis.llm.router import build_router
+    cfg = {"providers": {"ollama": {"base_url": "http://x/v1", "api_key_env": None, "timeout": 300}},
+           "roles": {"chat": [{"provider": "ollama", "model": "m", "timeout": 60}]},
+           "offline": {"chat": {"provider": "ollama", "model": "m"}}}
+    r = build_router(cfg)
+    assert r._modes["online"]["chat"][0]._client.timeout == 60
+    assert r._modes["offline"]["chat"][0]._client.timeout == 300

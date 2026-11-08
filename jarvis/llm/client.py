@@ -49,14 +49,14 @@ class LLMClient:
 
     @classmethod
     def from_config(cls, provider: str, model: str, providers_cfg: dict[str, Any],
-                    params: dict[str, Any] | None = None) -> "LLMClient | None":
+                    params: dict[str, Any] | None = None, timeout: float | None = None) -> "LLMClient | None":
         """Returns None when the provider needs a key that isn't set."""
         p = providers_cfg[provider]
         env = p.get("api_key_env")
         key = os.environ.get(env) if env else None
         if env and not key:
             return None
-        return cls(provider, p["base_url"], model, key, timeout=float(p.get("timeout", 120)), params=params)
+        return cls(provider, p["base_url"], model, key, timeout=float(timeout or p.get("timeout", 120)), params=params)
 
     @property
     def label(self) -> str:

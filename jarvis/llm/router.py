@@ -167,7 +167,9 @@ class Router:
                             raise PartialStreamError(f"{b.label} failed mid-answer: {e}") from e
                         kind, retry_after = classify(e)
                         log.warning("provider %s (%s) failed for role %s: %s", b.label, kind, role, error_detail(e))
-                        if kind == "transient" and attempt == 0:
+                        # a dropped connection is worth one quick retry; a timeout is not (it would just
+                        # wait the full timeout again before falling back to the next provider)
+                        if kind == "transient" and attempt == 0 and "timeout" not in type(e).__name__.lower():
                             self.sleep(0.5)
                             continue
                         now = self.clock()
@@ -237,7 +239,8 @@ def _online_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     for role, specs in cfg["roles"].items():
         chain = []
         for spec in specs:
-            client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"))
+            client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"),
+                                           timeout=spec.get("timeout"))
             if client is None:
                 log.info("skipping %s/%s for role %s: API key not set", spec["provider"], spec["model"], role)
                 continue
