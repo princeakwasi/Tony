@@ -6,9 +6,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
+import smtplib
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -418,11 +422,14 @@ class BlogDraftPost(Skill):
         remote = ""
         if blog_cfg(self.ctx).get("save_to_blogger", True) and blog_cfg(self.ctx).get("blogger_blog_id"):
             try:
-                rid = save_blogger_draft(self.ctx, draft["title"], draft["html"], draft["labels"])
-                if rid:
-                    pd.update_blog_post(pid, remote_id=rid)
-                    remote = (f"Saved as a private draft in Blogger: {blogger_edit_url(self.ctx, rid)}\n"
+                saved = save_blogger_draft(self.ctx, draft["title"], draft["html"], draft["labels"])
+                how = " (sent by email; labels need adding in Blogger)" if saved["via"] == "email" else ""
+                if saved["id"]:
+                    pd.update_blog_post(pid, remote_id=saved["id"])
+                    remote = (f"Saved as a private draft in Blogger{how}: {blogger_edit_url(self.ctx, saved['id'])}\n"
                               "The user can edit it there; blog_publish publishes the Blogger version with their edits.\n")
+                else:
+                    remote = f"Sent to Blogger as a draft{how}; it appears under Posts > Drafts within a few minutes.\n"
             except SkillError as e:
                 remote = f"Not saved to Blogger ({e}); it's kept locally.\n"
         words = len(BeautifulSoup(draft["html"], "html.parser").get_text(" ").split())
@@ -481,7 +488,8 @@ class BlogDraftBatch(Skill):
             except SkillError as e:
                 skipped.append(f"- {title}: {str(e)[:120]}")
                 continue
-            link = next((ln for ln in out.splitlines() if ln.startswith(("Saved as a private draft", "Not saved to Blogger"))), "")
+            link = next((ln for ln in out.splitlines()
+                         if ln.startswith(("Saved as a private draft", "Sent to Blogger", "Not saved to Blogger"))), "")
             made.append(f"- {out.splitlines()[0]}" + (f"\n  {link}" if link else ""))
         lines = [f"Made {len(made)} separate draft(s):"] + made if made else ["No drafts made."]
         if skipped:
@@ -516,11 +524,72 @@ def blogger_edit_url(ctx, remote_id: str) -> str:
     return f"https://www.blogger.com/blog/post/edit/{blog_cfg(ctx).get('blogger_blog_id')}/{remote_id}"
 
 
-def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> str:
-    """Create a private draft in Blogger (not public). Returns its post id."""
+def _api_save_draft(ctx, title: str, html: str, labels: list[str]) -> str:
     res = blogger_request(ctx, "POST", "/posts/", params={"isDraft": "true"},
                           json={"kind": "blogger#post", "title": title, "content": html, "labels": labels})
     return str(res.get("id", ""))
+
+
+def _api_refused(e: Exception) -> bool:
+    msg = str(e)
+    return "403" in msg or "verify your account" in msg
+
+
+def email_blogger_draft(ctx, title: str, html: str) -> None:
+    """Send the post to the blog's secret 'Post using email' address (Blogger > Settings > Email), which Blogger
+    turns into a draft when that setting is 'Save emails as draft posts'. Uses the email.* SMTP settings."""
+    to = str(blog_cfg(ctx).get("post_by_email") or "").strip()
+    if not to or "@blogger.com" not in to:
+        raise SkillError("post-by-email isn't set up: in Blogger > Settings > Email, turn on 'Post using email' with "
+                         "'Save emails as draft posts', then `jarvis set blog.post_by_email <that address>`")
+    ecfg = ctx.config.get("email", {}) or {}
+    sender = ecfg.get("address")
+    pw = os.environ.get(ecfg.get("password_env", "JARVIS_EMAIL_PASSWORD"))
+    if not sender or not pw:
+        raise SkillError("email sending isn't set up: `jarvis set email.address you@gmail.com` and put a Gmail app "
+                         "password in ~/.jarvis/env as JARVIS_EMAIL_PASSWORD=...")
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = sender, to, title
+    msg.set_content(BeautifulSoup(html, "html.parser").get_text("\n"))
+    msg.add_alternative(html, subtype="html")
+    try:
+        with smtplib.SMTP_SSL(ecfg.get("smtp_host", "smtp.gmail.com"), ecfg.get("smtp_port", 465), timeout=30) as s:
+            s.login(sender, pw)
+            s.send_message(msg)
+    except (smtplib.SMTPException, OSError) as e:
+        raise SkillError(f"emailing the draft to Blogger failed: {e}") from e
+
+
+def find_blogger_draft(ctx, title: str, wait: float = 40.0, sleep=time.sleep) -> str:
+    """Id of the newest Blogger draft with this title (reading still works when creating is blocked)."""
+    want = re.sub(r"\s+", " ", title).strip().lower()
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            items = blogger_request(ctx, "GET", "/posts", params={"status": "draft", "view": "ADMIN",
+                                                                  "fetchBodies": "false", "maxResults": 20}).get("items", [])
+            for it in items:
+                if re.sub(r"\s+", " ", it.get("title", "")).strip().lower() == want:
+                    return str(it.get("id", ""))
+        except SkillError:
+            return ""
+        if time.monotonic() >= deadline:
+            return ""
+        sleep(5)
+
+
+def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
+    """Save a private draft in Blogger. Tries the Blogger API; if Google refuses (403), falls back to the blog's
+    post-by-email address when configured. Returns {"id": post id or "", "via": "api" | "email"}."""
+    method = str(blog_cfg(ctx).get("save_method", "auto")).lower()
+    if method != "email":
+        try:
+            return {"id": _api_save_draft(ctx, title, html, labels), "via": "api"}
+        except SkillError as e:
+            if method == "api" or not _api_refused(e) or not blog_cfg(ctx).get("post_by_email"):
+                raise
+    email_blogger_draft(ctx, title, html)
+    return {"id": find_blogger_draft(ctx, title), "via": "email"}
 
 
 class BlogPublish(Skill):
@@ -560,6 +629,10 @@ class BlogPublish(Skill):
         if p["status"] == "published":
             return f"Draft #{draft_id} is already live: {p['url']}"
         remote = p.get("remote_id") or ""
+        if not remote and blog_cfg(self.ctx).get("post_by_email"):  # emailed draft whose id we didn't know yet
+            remote = find_blogger_draft(self.ctx, p["title"], wait=0)
+            if remote:
+                pd.update_blog_post(draft_id, remote_id=remote)
         live = None
         if remote:  # the user may have edited (or already published) it in Blogger
             live = blogger_request(self.ctx, "GET", f"/posts/{remote}", params={"view": "ADMIN"})
@@ -573,7 +646,14 @@ class BlogPublish(Skill):
         if already_live:
             res = live
         elif remote:
-            res = blogger_request(self.ctx, "POST", f"/posts/{remote}/publish")
+            try:
+                res = blogger_request(self.ctx, "POST", f"/posts/{remote}/publish")
+            except SkillError as e:
+                if not _api_refused(e):
+                    raise
+                raise SkillError(f"Google is blocking apps from publishing on this blog for now. Fix: open "
+                                 f"{blogger_edit_url(self.ctx, remote)} and click Publish yourself, then ask me to "
+                                 f"publish draft {draft_id} again and I'll share it to Facebook and X.") from e
         else:
             res = blogger_request(self.ctx, "POST", "/posts/", json={
                 "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})

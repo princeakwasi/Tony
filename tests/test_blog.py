@@ -454,3 +454,84 @@ def test_account_verification_refusal_is_explained(ctx, signed_in, monkeypatch):
                         lambda method, url, **kw: httpx.Response(403, json=body, request=httpx.Request(method, url)))
     with pytest.raises(SkillError, match="verify your account.*blogger.com.*New Post"):
         blog.save_blogger_draft(ctx, "t", "<p>x</p>", [])
+
+
+class FakeSMTP:
+    sent = []
+
+    def __init__(self, host, port, timeout=None):
+        self.host = host
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, user, pw):
+        self.user = user
+
+    def send_message(self, msg):
+        FakeSMTP.sent.append(msg)
+
+
+def _blocked_api(monkeypatch, drafts=(), publish_blocked=True):
+    calls = []
+    verify = {"error": {"code": 403, "message": "The caller does not have permission", "status": "PERMISSION_DENIED"}}
+
+    def fake_request(method, url, params=None, **kw):
+        path = url.split("/blogs/123")[1]
+        calls.append((method, path))
+        if method == "POST" and (path == "/posts/" or (publish_blocked and path.endswith("/publish"))):
+            return httpx.Response(403, json=verify, request=httpx.Request(method, url))
+        if method == "GET" and path == "/posts":
+            return httpx.Response(200, json={"items": list(drafts)}, request=httpx.Request(method, url))
+        if method == "GET":
+            return httpx.Response(200, json={"id": "e1", "status": "DRAFT"}, request=httpx.Request(method, url))
+        return httpx.Response(200, json={"id": "e1", "status": "LIVE", "url": "https://b/p.html"}, request=httpx.Request(method, url))
+    monkeypatch.setattr(blog.httpx, "request", fake_request)
+    FakeSMTP.sent = []
+    monkeypatch.setattr(blog.smtplib, "SMTP_SSL", FakeSMTP)
+    return calls
+
+
+def _email_setup(ctx, monkeypatch):
+    ctx.config.setdefault("blog", {})["post_by_email"] = "storyhub.secret123@blogger.com"
+    ctx.config["email"] = {"address": "me@gmail.com"}
+    monkeypatch.setenv("JARVIS_EMAIL_PASSWORD", "app-pass")
+
+
+def test_refused_api_falls_back_to_post_by_email(ctx, signed_in, monkeypatch):
+    _email_setup(ctx, monkeypatch)
+    _blocked_api(monkeypatch, drafts=[{"id": "e1", "title": "Big  News"}])
+    saved = blog.save_blogger_draft(ctx, "Big News", "<p>Hello <b>fans</b></p>", ["Music"])
+    assert saved == {"id": "e1", "via": "email"}
+    msg = FakeSMTP.sent[0]
+    assert msg["To"] == "storyhub.secret123@blogger.com" and msg["Subject"] == "Big News"
+    assert "<b>fans</b>" in msg.get_body(("html",)).get_content()
+
+
+def test_email_fallback_needs_setup_and_is_explained(ctx, signed_in, monkeypatch):
+    _blocked_api(monkeypatch)
+    with pytest.raises(SkillError, match="403"):  # no post_by_email: the API error is reported as is
+        blog.save_blogger_draft(ctx, "T", "<p>x</p>", [])
+    ctx.config["blog"]["post_by_email"] = "storyhub.secret123@blogger.com"
+    ctx.config["email"] = {}
+    with pytest.raises(SkillError, match="email sending isn't set up"):
+        blog.save_blogger_draft(ctx, "T", "<p>x</p>", [])
+
+
+def test_draft_sent_by_email_not_yet_visible(ctx, signed_in, monkeypatch):
+    _email_setup(ctx, monkeypatch)
+    _blocked_api(monkeypatch, drafts=[])
+    monkeypatch.setattr(blog, "find_blogger_draft", lambda c, t, wait=40.0: "")
+    assert blog.save_blogger_draft(ctx, "T", "<p>x</p>", []) == {"id": "", "via": "email"}
+
+
+def test_blocked_publish_tells_user_to_click_publish(ctx, signed_in, monkeypatch):
+    _email_setup(ctx, monkeypatch)
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="Big News", html="<p>x</p>", social="", warnings="")
+    _blocked_api(monkeypatch, drafts=[{"id": "e1", "title": "Big News"}])  # emailed draft found by title
+    with pytest.raises(SkillError, match=r"open https://www.blogger.com/blog/post/edit/123/e1 and click Publish"):
+        blog.BlogPublish(ctx).run(draft_id=pid)
+    assert personal(ctx.memory).get_blog_post(pid)["remote_id"] == "e1"

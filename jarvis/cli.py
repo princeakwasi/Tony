@@ -309,12 +309,20 @@ def _blog_test() -> int:
 
     ctx = SimpleNamespace(config=load_config())
     try:
-        rid = save_blogger_draft(ctx, "Tony test draft (safe to delete)", "<p>Test from Tony. Safe to delete.</p>", [])
+        saved = save_blogger_draft(ctx, "Tony test draft (safe to delete)", "<p>Test from Tony. Safe to delete.</p>", [])
     except SkillError as e:
         console.print("[red]Blogger refused the test draft.[/red] Its full answer:\n")
         print(str(e))
+        if not ctx.config.get("blog", {}).get("post_by_email"):
+            console.print("\nWorkaround: set up Blogger's 'Post using email' so Tony can save drafts by email instead.")
         return 1
-    console.print(f"[green]OK[/green] Blogger accepted a private test draft: {blogger_edit_url(ctx, rid)}")
+    rid = saved["id"]
+    if saved["via"] == "email":
+        console.print("[yellow]The Blogger API refused, so the test draft was sent by email instead.[/yellow]")
+        if not rid:
+            console.print("It should appear under Posts > Drafts within a few minutes. Delete 'Tony test draft' there.")
+            return 0
+    console.print(f"[green]OK[/green] Blogger has a private test draft: {blogger_edit_url(ctx, rid)}")
     try:
         blogger_request(ctx, "DELETE", f"/posts/{rid}")
         console.print("Deleted the test draft again. Saving drafts works.")

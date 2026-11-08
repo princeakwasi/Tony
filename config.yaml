@@ -119,6 +119,8 @@ blog:
   daily_draft_time: ""           # e.g. "07:30" -> drafts are prepared daily and you're notified to approve
   drafts_per_day: 1
   save_to_blogger: true           # also save each draft privately in Blogger, so you can review/edit it there
+  save_method: auto              # auto = Blogger API, falling back to email if Google refuses | api | email
+  post_by_email: ""              # Blogger > Settings > Email > 'Post using email' address (secret; set with jarvis set)
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording
   min_originality: 97            # blog_publish refuses drafts below this % original
   facebook_page_id: ""           # token goes in env FACEBOOK_PAGE_TOKEN
