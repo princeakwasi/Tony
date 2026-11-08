@@ -145,3 +145,31 @@ def test_timing_event_reports_where_the_time_went(memory, embedder):
     t = timing[0]
     assert t["llm_calls"] == 2 and t["tool_names"] == ["calculator"]
     assert t["total"] >= t["llm"] >= 0 and t["tools"] >= 0 and t["prep"] >= 0
+
+
+def test_offline_mode_uses_lean_settings(memory, embedder):
+    llm = ScriptedLLM(["ok"] * 4)
+    agent = make_agent(memory, embedder, llm)
+    agent.offline_overrides = {"top_k_skills": 1, "history_char_budget": 40, "learn": False}
+    agent.history = [{"role": "user", "content": "x" * 30}, {"role": "assistant", "content": "y" * 30},
+                     {"role": "user", "content": "short"}, {"role": "assistant", "content": "reply"}]
+    agent.router.mode = "offline"
+    agent.run("hello there")
+    sent = llm.calls[-1]["messages"]
+    # system + trimmed history (only the last short pair fits) + the new user message
+    assert [m["content"] for m in sent[1:]] == ["short", "reply", "hello there"]
+    assert agent._bg == []  # no background learning offline
+    n_offline = len(llm.calls[-1]["tools"] or [])
+
+    agent.router.mode = "online"
+    agent.run("hello there")
+    assert len(llm.calls[-1]["tools"] or []) > n_offline
+    assert len(llm.calls[-1]["messages"]) > len(sent)
+
+
+def test_history_tail_starts_at_a_user_turn(memory, embedder):
+    agent = make_agent(memory, embedder, ScriptedLLM(["ok"]))
+    agent.history = [{"role": "assistant", "content": "Good morning!"},
+                     {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    assert agent._history_tail(1000)[0]["role"] == "user"
+    assert agent._history_tail(0) == []

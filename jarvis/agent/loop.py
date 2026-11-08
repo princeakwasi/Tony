@@ -56,6 +56,9 @@ class Agent:
         self._inbox: list[str] = []          # messages Jarvis said on its own (greeting, alerts, follow-ups)
         self._inbox_lock = threading.Lock()
         self._bg: list[threading.Thread] = []
+        # lighter settings used while the router is in offline mode (a small local model on a CPU
+        # is slow and has a short context window): e.g. {"top_k_skills": 3, "history_char_budget": 3000, "learn": False}
+        self.offline_overrides: dict[str, Any] = {}
         self.reset()
 
     @classmethod
@@ -70,6 +73,7 @@ class Agent:
         )
         agent.name = assistant_name(cfg)
         agent.approval = ApprovalPolicy.from_config(cfg)
+        agent.offline_overrides = dict(cfg.get("offline_agent") or {})
         return agent
 
     def reset(self) -> None:
@@ -106,8 +110,9 @@ class Agent:
                 self.history.append({"role": "assistant", "content": said})
             self._inbox.clear()
         self.memory.add_message(self.session_id, "user", user_text)
-        facts = self.memory.relevant_facts(user_text, k=self.facts_per_turn)
-        skills = self.registry.select(user_text, self.top_k, sticky=self.recent_skills)
+        lean = self.offline_overrides if getattr(self.router, "mode", "online") == "offline" else {}
+        facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
+        skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
         tools = [s.schema() for s in skills]
         known = {s.name for s in skills}
         self.on_event("context", {"facts": facts, "skills": sorted(known)})
@@ -120,7 +125,8 @@ class Agent:
                 log.exception("context provider failed")
         system = SYSTEM_PROMPT.format(name=getattr(self, "name", "Jarvis"), now=now_string(),
                                       memory_block=memory_block(facts, self.summary), schedule_block=extra)
-        messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *self.history, {"role": "user", "content": user_text}]
+        history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
         used: list[str] = []
         answer: str | None = None
@@ -168,9 +174,23 @@ class Agent:
         self.memory.add_message(self.session_id, "assistant", answer)
         self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]
         self._compact_history()
-        if self.learn:
+        if lean.get("learn", self.learn):
             self._background(self._learn, user_text, answer)
         return answer
+
+    def _history_tail(self, budget: int) -> list[dict[str, Any]]:
+        """The most recent messages that fit in `budget` characters, starting at a user turn."""
+        out: list[dict[str, Any]] = []
+        used = 0
+        for m in reversed(self.history):
+            size = len(m.get("content") or "")
+            if used + size > budget:
+                break
+            out.insert(0, m)
+            used += size
+        while out and out[0].get("role") != "user":
+            out.pop(0)
+        return out
 
     # ------------------------------------------------------------------------
     def _execute(self, name: str, raw_args: str, seen: dict[str, str]) -> str:

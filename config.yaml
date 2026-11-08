@@ -9,6 +9,7 @@ providers:
   ollama:
     base_url: http://localhost:11434/v1
     api_key_env: null            # local, no key
+    timeout: 300                 # seconds; a CPU model reading a long prompt can take minutes
   groq:
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
@@ -53,6 +54,14 @@ offline:
   chat: {provider: ollama, model: "qwen2.5:3b-instruct"}
   utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
   vision: {provider: ollama, model: "qwen2.5vl:3b"}
+
+# While in offline mode (small local model on a CPU), Tony sends a much smaller prompt so replies are
+# quicker and fit Ollama's default ~4k-token window. Online settings are unaffected.
+offline_agent:
+  top_k_skills: 3                # fewer tool descriptions per message
+  history_char_budget: 3000      # only the most recent bit of conversation
+  facts_per_turn: 3
+  learn: false                   # skip background fact-extraction (it would compete for the CPU)
 
 # Client-side request budgets per provider, so free tiers are spread out instead of hitting 429s.
 # These are conservative guesses: check your provider console for your actual free-tier limits.

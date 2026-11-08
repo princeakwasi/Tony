@@ -56,7 +56,7 @@ class LLMClient:
         key = os.environ.get(env) if env else None
         if env and not key:
             return None
-        return cls(provider, p["base_url"], model, key, params=params)
+        return cls(provider, p["base_url"], model, key, timeout=float(p.get("timeout", 120)), params=params)
 
     @property
     def label(self) -> str:
