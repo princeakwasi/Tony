@@ -112,10 +112,50 @@ class CreateSkill(Skill):
                 f"Try it, and tell me if you want changes (I can rewrite it) or 'remove skill {name}'.")
 
 
+def _area(skill: Skill) -> str:
+    mod = type(skill).__module__.rsplit(".", 1)[-1]
+    for suf in ("_skills", "_skill"):
+        mod = mod.removesuffix(suf)
+    return {"file_ops": "files", "knowledge_base": "knowledge", "code_exec": "code", "time_tools": "time"}.get(
+        mod, mod).replace("_", " ")
+
+
+class ListSkills(Skill):
+    name = "list_skills"
+    description = ("How many skills Jarvis has and what it can do: every built-in and self-written skill, grouped "
+                   "by area. Use for 'how many skills do you have', 'what can you do', 'list your abilities'. "
+                   "Pass `area` (e.g. 'money', 'schedule') to see what each skill in that area does.")
+    keywords = "skills how many abilities capabilities what can you do features tools list all help functions"
+    parameters = {"type": "object", "properties": {
+        "area": {"type": "string", "description": "optional area name to show details for"}}}
+
+    def run(self, area: str = "") -> str:
+        reg = self.ctx.registry
+        if reg is None:
+            raise SkillError("skill registry not available")
+        groups: dict[str, list[Skill]] = {}
+        for sk in reg.skills.values():
+            groups.setdefault(_area(sk), []).append(sk)
+        d = custom_dir(self.ctx.config)
+        custom = len([f for f in d.glob("*.py") if not f.name.startswith("_")]) if d.is_dir() else 0
+        if area:
+            key = area.strip().lower()
+            hits = {a: g for a, g in groups.items() if key in a or a in key}
+            if not hits:
+                raise SkillError(f"no area called '{area}'. Areas: {', '.join(sorted(groups))}")
+            return "\n".join(f"{a}:\n" + "\n".join(f"- {sk.name}: {sk.description}" for sk in sorted(g, key=lambda x: x.name))
+                             for a, g in sorted(hits.items()))
+        lines = [f"I have {len(reg.skills)} skills in {len(groups)} areas ({custom} self-written):"]
+        for a, g in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            lines.append(f"- {a} ({len(g)}): " + ", ".join(sorted(sk.name for sk in g)))
+        return "\n".join(lines)
+
+
 class ListCustomSkills(Skill):
     name = "list_custom_skills"
-    description = "List the self-written skills Jarvis has added (the ones created with create_skill)."
-    keywords = "custom skills self written added created my skills extensions list"
+    description = ("List ONLY the self-written skills Jarvis created with create_skill. "
+                   "For how many skills Jarvis has in total or what it can do, use list_skills instead.")
+    keywords = "custom self written added created extensions"
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
