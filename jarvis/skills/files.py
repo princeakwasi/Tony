@@ -1,6 +1,7 @@
 """File skills, sandboxed to config `files.allowed_dirs`."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from jarvis.config import expand
@@ -10,9 +11,29 @@ from .base import Skill, SkillError
 MAX_READ = 20000
 
 
+# Never readable/writable by the file tools, even inside allowed folders: keys, sign-ins, browser password stores.
+DEFAULT_BLOCKED_DIRS = ["~/.jarvis", "~/.ssh", "~/.aws", "~/.gnupg", "~/.azure", "~/.kube", "~/.docker",
+                        "~/.config/gcloud", "~/AppData", "~/Library/Keychains", "~/Library/Application Support",
+                        "~/Library/Cookies"]
+SECRET_FILE = re.compile(r"(^\.env(\..*)?$|^client_secret.*\.json$|^google_token\.json$|\.pem$|\.key$|\.p12$|\.pfx$"
+                         r"|^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$|^\.netrc$|^\.git-credentials$|^credentials(\.json)?$)", re.I)
+
+
 class _FileSkill(Skill):
     def roots(self) -> list[Path]:
-        return [expand(d) for d in self.ctx.config.get("files", {}).get("allowed_dirs", [])]
+        roots = [expand(d) for d in self.ctx.config.get("files", {}).get("allowed_dirs", [])]
+        try:  # the real Desktop (often inside OneDrive on Windows) is always reachable
+            from .blog import desktop_dir
+            desk = desktop_dir().resolve()
+            if desk not in roots:
+                roots.append(desk)
+        except Exception:
+            pass
+        return roots
+
+    def blocked(self) -> list[Path]:
+        extra = self.ctx.config.get("files", {}).get("blocked_dirs", []) or []
+        return [expand(d) for d in DEFAULT_BLOCKED_DIRS + list(extra)]
 
     def resolve(self, path: str) -> Path:
         roots = self.roots()
@@ -24,6 +45,8 @@ class _FileSkill(Skill):
         p = p.resolve()
         if not any(p == r or r in p.parents for r in roots):
             raise SkillError(f"{p} is outside allowed directories: {', '.join(map(str, roots))}")
+        if any(p == b or b in p.parents for b in self.blocked()) or SECRET_FILE.search(p.name):
+            raise SkillError(f"{p} is off-limits: it may hold passwords, keys or sign-in data")
         return p
 
 

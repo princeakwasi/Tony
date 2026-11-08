@@ -184,7 +184,8 @@ voice:                           # Tony speaking replies aloud (text-to-speech)
     max_seconds: 15              # hard cap on one command
 
 files:
-  allowed_dirs:                  # file skill is sandboxed to these
-    - ~/Documents
-    - ~/Desktop
-    - ~/jarvis-workspace
+  allowed_dirs:                  # file tools can reach these (your real Desktop is always included)
+    - ~/Documents                # first entry = where relative paths like "notes.txt" go
+    - ~                          # your whole user folder...
+  blocked_dirs: []               # ...except these, on top of the built-in off-limits list (~/.jarvis keys, ~/.ssh,
+                                 # ~/AppData browser passwords, ...) and secret files (.env, client_secret*.json, *.pem)
