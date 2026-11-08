@@ -357,3 +357,60 @@ def test_draft_prompt_follows_focus(ctx):
     assert blog.blog_focus(ctx) == "news"  # default
     ctx.config.setdefault("blog", {})["focus"] = "gossip"  # unknown values fall back safely
     assert blog.blog_focus(ctx) == "news"
+
+
+def _fake_blogger(monkeypatch, status="DRAFT"):
+    calls = []
+
+    def fake_request(method, url, headers=None, json=None, params=None, **kw):
+        calls.append((method, url.split("/blogs/123")[1], params, json))
+        if url.endswith("/publish") or status == "LIVE":
+            body = {"id": "r1", "status": "LIVE", "url": "https://myblog.blogspot.com/2026/11/edited.html"}
+        else:
+            body = {"id": "r1", "status": "DRAFT", "url": ""}
+        return httpx.Response(200, json=body, request=httpx.Request(method, url))
+    monkeypatch.setattr(blog.httpx, "request", fake_request)
+    monkeypatch.setattr(social, "post_to_facebook_page", lambda m, l, page, v: (_ for _ in ()).throw(social.SocialError("no")))
+    monkeypatch.setattr(social, "post_to_x", lambda t, l: (_ for _ in ()).throw(social.SocialError("no")))
+    return calls
+
+
+def test_draft_is_saved_privately_in_blogger(ctx, signed_in, monkeypatch):
+    calls = _fake_blogger(monkeypatch)
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
+    out = blog.BlogDraftPost(ctx).run(topic="Cedi")
+    assert calls == [("POST", "/posts/", {"isDraft": "true"}, calls[0][3])] and calls[0][3]["title"]
+    assert "Saved as a private draft in Blogger: https://www.blogger.com/blog/post/edit/123/r1" in out
+    assert personal(ctx.memory).get_blog_post(1)["remote_id"] == "r1"
+    assert "edit: https://www.blogger.com/blog/post/edit/123/r1" in blog.BlogPosts(ctx).run()
+
+
+def test_publish_uses_the_edited_blogger_draft(ctx, signed_in, monkeypatch):
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="Old title", html="<p>x</p>", social="Teaser", warnings="")
+    personal(ctx.memory).update_blog_post(pid, remote_id="r1")
+    calls = _fake_blogger(monkeypatch)
+    p = blog.BlogPublish(ctx)
+    assert "with your edits" in p.describe_call({"draft_id": pid})
+    out = p.run(draft_id=pid)
+    assert [(m, path) for m, path, _, _ in calls] == [("GET", "/posts/r1"), ("POST", "/posts/r1/publish")]  # no duplicate post
+    assert "Published: https://myblog.blogspot.com/2026/11/edited.html" in out
+    assert personal(ctx.memory).get_blog_post(pid)["status"] == "published"
+
+
+def test_publish_when_user_already_published_in_blogger(ctx, signed_in, monkeypatch):
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="T", html="<p>x</p>", social="Teaser", warnings="",
+                                              originality=50.0)  # below the gate, but the user published it themselves
+    personal(ctx.memory).update_blog_post(pid, remote_id="r1")
+    calls = _fake_blogger(monkeypatch, status="LIVE")
+    out = blog.BlogPublish(ctx).run(draft_id=pid)
+    assert [m for m, *_ in calls] == ["GET"] and out.startswith("Already published in Blogger: https://myblog")
+
+
+def test_low_originality_points_to_blogger_editor(ctx, signed_in, monkeypatch):
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="T", html="<p>x</p>", social="", warnings="", originality=50.0)
+    personal(ctx.memory).update_blog_post(pid, remote_id="r1")
+    _fake_blogger(monkeypatch)
+    with pytest.raises(SkillError, match="publish it yourself in Blogger after editing: https://www.blogger.com/blog/post/edit/123/r1"):
+        blog.BlogPublish(ctx).run(draft_id=pid)

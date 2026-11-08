@@ -410,9 +410,19 @@ class BlogDraftPost(Skill):
                                 summary=draft["meta"], social=draft["social"], warnings=warnings, originality=score,
                                 sources=json.dumps([s["url"] for s, _ in usable]))
         preview = self.write_preview(pid, draft)
+        remote = ""
+        if blog_cfg(self.ctx).get("save_to_blogger", True) and blog_cfg(self.ctx).get("blogger_blog_id"):
+            try:
+                rid = save_blogger_draft(self.ctx, draft["title"], draft["html"], draft["labels"])
+                if rid:
+                    pd.update_blog_post(pid, remote_id=rid)
+                    remote = (f"Saved as a private draft in Blogger: {blogger_edit_url(self.ctx, rid)}\n"
+                              "The user can edit it there; blog_publish publishes the Blogger version with their edits.\n")
+            except SkillError as e:
+                remote = f"Not saved to Blogger ({e}); it's kept locally.\n"
         words = len(BeautifulSoup(draft["html"], "html.parser").get_text(" ").split())
         return (f"Draft #{pid} ready: \"{draft['title']}\" ({words} words, {len(usable)} sources, labels: {', '.join(draft['labels'])})\n"
-                f"Teaser: {draft['social']}\nPreview: {preview}\n"
+                f"Teaser: {draft['social']}\nPreview: {preview}\n" + remote
                 + (f"WARNING: {warnings}: {copied[:3]}\n" if warnings else f"Copy-check: passed, {score}% original"
                    + (f" after {attempts} rewrite(s)" if attempts else "") + ".\n")
                 + "Ask the user to review it; publish with blog_publish only after they approve.")
@@ -444,6 +454,17 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
     return r.json()
 
 
+def blogger_edit_url(ctx, remote_id: str) -> str:
+    return f"https://www.blogger.com/blog/post/edit/{blog_cfg(ctx).get('blogger_blog_id')}/{remote_id}"
+
+
+def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> str:
+    """Create a private draft in Blogger (not public). Returns its post id."""
+    res = blogger_request(ctx, "POST", "/posts/", params={"isDraft": "true"},
+                          json={"kind": "blogger#post", "title": title, "content": html, "labels": labels})
+    return str(res.get("id", ""))
+
+
 class BlogPublish(Skill):
     name = "blog_publish"
     description = ("Publish an approved blog draft (by draft number) to the Blogger site, then share it to the Facebook Page and X. "
@@ -468,6 +489,8 @@ class BlogPublish(Skill):
         warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
         if p.get("originality") is not None:
             warn = f"\n  Originality: {p['originality']}%" + warn
+        if p.get("remote_id"):
+            warn += f"\n  Publishes the Blogger draft as it is now (with your edits): {blogger_edit_url(self.ctx, p['remote_id'])}"
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
                 f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / f'draft-{p['id']}.html'}{warn}\n")
 
@@ -478,15 +501,27 @@ class BlogPublish(Skill):
             raise SkillError(f"no draft #{draft_id}")
         if p["status"] == "published":
             return f"Draft #{draft_id} is already live: {p['url']}"
+        remote = p.get("remote_id") or ""
+        live = None
+        if remote:  # the user may have edited (or already published) it in Blogger
+            live = blogger_request(self.ctx, "GET", f"/posts/{remote}", params={"view": "ADMIN"})
         minimum = float(blog_cfg(self.ctx).get("min_originality", 97))
-        if p.get("originality") is not None and p["originality"] < minimum:
+        already_live = bool(live and live.get("status") == "LIVE")
+        if not already_live and p.get("originality") is not None and p["originality"] < minimum:
+            where = (" (or publish it yourself in Blogger after editing: " + blogger_edit_url(self.ctx, remote) + ")"
+                     if remote else "")
             raise SkillError(f"draft #{draft_id} is only {p['originality']}% original (minimum {minimum:g}%). Edit the flagged "
-                             "passages, or redraft it with blog_draft_post, before publishing.")
-        res = blogger_request(self.ctx, "POST", "/posts/", json={
-            "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})
+                             f"passages, or redraft it with blog_draft_post, before publishing{where}.")
+        if already_live:
+            res = live
+        elif remote:
+            res = blogger_request(self.ctx, "POST", f"/posts/{remote}/publish")
+        else:
+            res = blogger_request(self.ctx, "POST", "/posts/", json={
+                "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})
         url = res.get("url", "")
         pd.update_blog_post(draft_id, status="published", url=url, published=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
-        lines = [f"Published: {url}"]
+        lines = [f"Already published in Blogger: {url}" if already_live else f"Published: {url}"]
         shares = {}
         teaser = p["social"] or p["title"]
         if share_facebook:
@@ -516,7 +551,9 @@ class BlogPosts(Skill):
         ps = personal(self.ctx.memory).blog_posts("" if status == "all" else status)
         return "\n".join(f"#{p['id']} [{p['status']}] {p['title']}"
                          + (f" ({p['originality']}% original)" if p.get("originality") is not None else "") + (f" - {p['url']}" if p["url"] else "")
-                         + (f"  ⚠ {p['warnings']}" if p["warnings"] and p["status"] == "draft" else "") for p in ps) or "No posts yet."
+                         + (f"  ⚠ {p['warnings']}" if p["warnings"] and p["status"] == "draft" else "")
+                         + (f"  edit: {blogger_edit_url(self.ctx, p['remote_id'])}" if p.get("remote_id") and p["status"] == "draft" else "")
+                         for p in ps) or "No posts yet."
 
 
 class ShareToFacebook(Skill):
