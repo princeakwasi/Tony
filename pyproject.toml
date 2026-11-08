@@ -39,7 +39,7 @@ voice = ["sounddevice>=0.4", "openwakeword>=0.6", "numpy>=1.24", "faster-whisper
 jarvis = "jarvis.cli:main"
 
 [tool.setuptools.package-data]
-"jarvis.integrations" = ["*.html"]
+"jarvis.integrations" = ["*.html", "static/sounds/*.mp3", "static/sounds/*.md"]
 
 [tool.setuptools.packages.find]
 include = ["jarvis*"]

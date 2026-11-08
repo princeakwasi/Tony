@@ -159,6 +159,12 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
   host: 127.0.0.1                # localhost only; it has no login, do not expose it to a network
   port: 8765
   theme: hud                     # clean | hud (sci-fi heads-up display); or open /?theme=hud to try it
+  boot:                          # the HUD's start-up screen (INITIALISE): click, double-clap or say "Tony" to power up
+    enabled: true
+    full: daily                  # daily = full sequence on the first launch of the day, quick after | always | never
+    music: true                  # boot music (Kevin MacLeod, CC BY 4.0; credit shown on screen)
+    clap: true                   # listen for a double clap on the start-up screen
+    wake_words: [tony, hey tony, wake up]   # say one of these to power up (uses the browser's speech recognition)
 
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup

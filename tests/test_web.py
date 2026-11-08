@@ -226,3 +226,21 @@ def test_state_carries_voice_preferences(server):
     srv, app = server
     app.cfg["voice"] = {"browser_voices": ["Christopher", "Guy"], "pitch": 0.8, "rate": 0.95}
     assert get(srv, "/api/state")["voice"] == {"voices": ["Christopher", "Guy"], "pitch": 0.8, "rate": 0.95}
+
+
+def test_static_sounds_served_and_nothing_else(server):
+    srv, _ = server
+    r = httpx.get(srv.url + "/static/sounds/boot-music.mp3", timeout=5)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(r.content) > 100_000
+    for bad in ("/static/../web.py", "/static/sounds/../../web.py", "/static/%2e%2e/web.py", "/static/web.py",
+                "/static/sounds/nope.mp3", "/static/sounds/x.exe"):
+        assert httpx.get(srv.url + bad, timeout=5).status_code == 404, bad
+
+
+def test_state_carries_boot_settings(server):
+    srv, app = server
+    b = get(srv, "/api/state")["boot"]
+    assert b["enabled"] and b["full"] == "daily" and b["music"] and b["clap"] and "tony" in b["wake_words"]
+    app.cfg["dashboard"] = {"boot": {"enabled": False, "wake_words": ["jarvis"]}}
+    b = get(srv, "/api/state")["boot"]
+    assert not b["enabled"] and b["wake_words"] == ["jarvis"]

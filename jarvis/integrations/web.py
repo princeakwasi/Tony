@@ -18,6 +18,8 @@ from jarvis import channels
 
 log = logging.getLogger(__name__)
 PAGES = {"clean": Path(__file__).with_name("dashboard.html"), "hud": Path(__file__).with_name("dashboard_hud.html")}
+STATIC_DIR = Path(__file__).with_name("static")
+STATIC_TYPES = {".mp3": "audio/mpeg", ".md": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 RESPONSE_WAIT = 300  # seconds to wait for the user to answer an approval dialog
 
 
@@ -168,7 +170,14 @@ class Dashboard:
             "providers": self._providers(), "capabilities": self._capabilities(),
             "voice": self._voice(),
             "inbox": self.inbox.recent(),
+            "boot": self._boot(),
         }
+
+    def _boot(self) -> dict:
+        b = (self.app.cfg.get("dashboard", {}) or {}).get("boot", {}) or {}
+        return {"enabled": bool(b.get("enabled", True)), "full": str(b.get("full", "daily")),
+                "music": bool(b.get("music", True)), "clap": bool(b.get("clap", True)),
+                "wake_words": list(b.get("wake_words") or ["tony", "hey tony", "wake up"])}
 
     def _voice(self) -> dict:
         v = self.app.cfg.get("voice", {}) or {}
@@ -278,6 +287,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 html = "<h1>dashboard page missing</h1>"
             return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if self.path.startswith("/static/"):
+            return self._static(self.path.split("?", 1)[0][len("/static/"):])
         if self.path == "/api/state":
             return self._json(self.dash.state())
         if self.path.startswith("/api/turn"):
@@ -285,6 +296,17 @@ class Handler(BaseHTTPRequestHandler):
             st = self.dash.turn_state(tid)
             return self._json(st) if st else self._json({"error": "unknown turn"}, 404)
         self._json({"error": "not found"}, 404)
+
+    def _static(self, rel: str):
+        """Serve a file from integrations/static only (sounds for the start-up screen); nothing outside it."""
+        import re as _re
+        if not _re.fullmatch(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)*\.[a-z0-9]+", rel or "") or ".." in rel:
+            return self._json({"error": "not found"}, 404)
+        path = (STATIC_DIR / rel).resolve()
+        ctype = STATIC_TYPES.get(path.suffix.lower())
+        if ctype is None or STATIC_DIR.resolve() not in path.parents or not path.is_file():
+            return self._json({"error": "not found"}, 404)
+        return self._send(200, path.read_bytes(), ctype)
 
     def do_POST(self):
         data = self._body()

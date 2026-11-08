@@ -80,9 +80,78 @@
   .dlg .opts{display:flex;gap:10px;justify-content:flex-end;margin-top:14px;}
   .dlg button{font-family:var(--mono);font-weight:700;letter-spacing:.1em;border:none;padding:9px 16px;cursor:pointer;background:var(--cyan2);color:#021018;}
   .dlg .no{background:transparent;color:var(--fg);border:1px solid var(--edge);}
+
+  /* ---- start-up screen (INITIALISE): click, double-clap or say "Tony" ---- */
+  #bt{position:fixed;inset:0;z-index:100;display:grid;place-items:center;transition:opacity .9s;
+      background:radial-gradient(ellipse at center,#06141c 0%,#02070b 70%);font-family:ui-monospace,Menlo,Consolas,monospace;color:#35d6e8}
+  #bt.done{opacity:0;pointer-events:none}
+  #bt [hidden],#bt[hidden]{display:none!important}
+  .bt-stage{position:absolute;inset:0;display:grid;place-items:center}
+  #bt-orb{width:190px;height:190px;border-radius:50%;border:2px solid #35d6e8;display:grid;place-items:center;letter-spacing:.3em;
+          font-size:13px;cursor:pointer;background:transparent;color:#35d6e8;font-family:inherit;
+          box-shadow:0 0 40px rgba(53,214,232,.35),inset 0 0 30px rgba(53,214,232,.2);animation:bt-pulse 2.2s ease-in-out infinite}
+  #bt-orb:focus-visible{outline:2px solid #e8fbff;outline-offset:6px}
+  @keyframes bt-pulse{50%{box-shadow:0 0 70px rgba(53,214,232,.6),inset 0 0 40px rgba(53,214,232,.35)}}
+  .bt-hint{position:absolute;bottom:22%;left:0;right:0;text-align:center;color:#5f8a93;font-size:12px;letter-spacing:.2em;padding:0 16px}
+  .bt-listen{position:absolute;bottom:16%;left:0;right:0;text-align:center;color:#35d6e8;font-size:11px;letter-spacing:.15em;min-height:1em;padding:0 16px}
+  .bt-skip{position:absolute;bottom:6%;right:5%;color:#5f8a93;font-size:11px;letter-spacing:.2em}
+  .bt-credit{position:absolute;bottom:3%;left:0;right:0;text-align:center;font-size:9px;color:#33545b;letter-spacing:.1em}
+  .bt-panel{width:min(560px,86vw)}
+  .bt-title{letter-spacing:.35em;font-size:13px;margin-bottom:12px}
+  .bt-bar{display:flex;gap:3px}
+  .bt-bar i{flex:1;height:14px;border:1px solid #1aa9bb}
+  .bt-bar i.on{background:#35d6e8;box-shadow:0 0 8px #35d6e8}
+  .bt-log{margin-top:16px;font-size:11px;color:#5f8a93;line-height:1.8;letter-spacing:.08em}
+  .bt-log b{color:#35d6e8}
+  .bt-ring{fill:none;stroke:#35d6e8;transform-origin:center;transform-box:fill-box}
+  .bt-r1{animation:bt-spin 6s linear infinite}.bt-r2{animation:bt-spin 9s linear infinite reverse}.bt-r3{animation:bt-spin 4s linear infinite}
+  @keyframes bt-spin{to{transform:rotate(360deg)}}
+  .bt-name{font-size:28px;letter-spacing:.55em;fill:#e8fbff}
+  .bt-sub{font-size:8px;letter-spacing:.35em;fill:#5f8a93}
+  .bt-spoke{stroke:#35d6e8;stroke-width:3;opacity:.9}
+  .bt-core{fill:#bff6ff;filter:drop-shadow(0 0 18px #35d6e8) drop-shadow(0 0 40px #35d6e8)}
+  #bt-tap{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:101;background:#061018;border:1px solid #35d6e8;
+          color:#e8fbff;padding:9px 16px;font-size:12px;letter-spacing:.1em;cursor:pointer;font-family:inherit}
+  @media (max-width:600px){#bt-orb{width:150px;height:150px}.bt-hint{bottom:18%}}
 </style>
 </head>
 <body>
+<div id="bt" aria-label="Tony start-up screen">
+  <div class="bt-stage" id="bt-s-orb">
+    <button id="bt-orb" type="button">INITIALISE</button>
+    <div class="bt-hint">CLICK, CLAP TWICE, OR SAY "TONY" TO POWER UP</div>
+    <div class="bt-listen" id="bt-listen" aria-live="polite"></div>
+  </div>
+  <div class="bt-stage" id="bt-s-bar" hidden>
+    <div class="bt-panel"><div class="bt-title">T.O.N.Y. · INITIATING SYSTEMS</div>
+      <div class="bt-bar" id="bt-bar"></div><div class="bt-log" id="bt-log"></div></div>
+  </div>
+  <div class="bt-stage" id="bt-s-rings" hidden>
+    <svg viewBox="-170 -170 340 340" width="420" height="420" style="max-width:90vw">
+      <circle class="bt-ring bt-r1" r="155" stroke-width="1.2" stroke-dasharray="3 7"/>
+      <circle class="bt-ring bt-r2" r="128" stroke-width="2" stroke-dasharray="60 10 14 10"/>
+      <circle class="bt-ring bt-r3" r="104" stroke-width="1" stroke-dasharray="1 4"/>
+      <circle class="bt-ring" r="86" stroke-width="1" opacity=".5"/>
+      <text class="bt-name" text-anchor="middle" y="6" id="bt-name">T.O.N.Y.</text>
+      <text class="bt-sub" text-anchor="middle" y="28">JUST A RATHER VERY INTELLIGENT SYSTEM</text>
+    </svg>
+  </div>
+  <div class="bt-stage" id="bt-s-reactor" hidden>
+    <svg viewBox="-170 -170 340 340" width="420" height="420" style="max-width:90vw">
+      <circle class="bt-ring bt-r1" r="128" stroke-width="1" stroke-dasharray="2 6" opacity=".6"/>
+      <circle r="98" fill="none" stroke="#1aa9bb" stroke-width="10" opacity=".35"/>
+      <g id="bt-spokes"></g>
+      <circle r="62" fill="none" stroke="#35d6e8" stroke-width="2"/>
+      <circle class="bt-core" id="bt-core" r="34"/>
+      <text class="bt-sub" text-anchor="middle" y="156" id="bt-online">SYSTEMS ONLINE</text>
+    </svg>
+  </div>
+  <div class="bt-skip" id="bt-skip" hidden>CLICK / ESC TO SKIP</div>
+  <div class="bt-credit">Music: Kevin MacLeod (incompetech.com), CC BY 4.0</div>
+  <audio id="bt-music" src="/static/sounds/boot-music.mp3" preload="auto"></audio>
+  <audio id="bt-ambient" src="/static/sounds/ambient.mp3" preload="auto" loop></audio>
+</div>
+
 <canvas id="stars"></canvas>
 <div class="frame">
   <div class="top">
@@ -147,6 +216,8 @@ function voiceLabel(){return PICKED?PICKED.replace(/^(Microsoft|Google)\s+/,"").
 function sayNow(text){if(!window.speechSynthesis)return;
   try{const u=new SpeechSynthesisUtterance(text);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
     u.pitch=Math.max(0.1,Math.min(2,vPitch()));u.rate=Math.max(0.5,Math.min(2,vRate()));
+    u.onstart=()=>{if(typeof btDuck==="function")btDuck();};
+    u.onerror=e=>{if(e&&e.error==="not-allowed"&&typeof needTap==="function"){PENDING_SAY=text;needTap();}};
     speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{const v=pickVoice();PICKED=v?v.name:null;if(typeof paint==="function")paint();if(typeof updateSpeakBtn==="function")updateSpeakBtn();};
 
@@ -222,7 +293,8 @@ async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
-    showInbox(s.inbox, speak);
+    if(s.boot)Object.assign(BOOTCFG,s.boot);window.__skills=s.skills;
+    showInbox(s.inbox, bootSay);
     const nm=(s.name||"Tony").toUpperCase();
     $("brand").textContent=nm.split("").join(".")+".";
     $("wakebrand").textContent='"HEY '+nm+'"'; $("prompt").dataset.name=nm;
@@ -314,7 +386,114 @@ $("input").addEventListener("keydown",e=>{if(e.key==="Enter")sendMsg();});
 
 paint();
 if(WAKE)startWake();
-load().then(()=>addMsg("Systems online. Awaiting your command.","tony",true));  // shown, not spoken: it would cut off the morning brief
+
+/* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
+const BOOTCFG={enabled:true,full:"daily",music:true,clap:true,wake_words:["tony","hey tony","wake up"]};
+let BOOTING=true, POWERED=false, PENDING_SAY=null, BT_STREAM=null, BT_ACTX=null, BT_CLAP=null, BT_REC=null;
+const BT_MUSIC_VOL=0.55, BT_AMBIENT_VOL=0.12, BT_DUCK_VOL=0.08;
+function bootSay(t){if(BOOTING){PENDING_SAY=t;return;}speak(t);}   // the brief waits until Tony is up
+function btEl(id){return document.getElementById(id);}
+function btListen(msg){const e=btEl("bt-listen");if(e)e.textContent=msg;}
+function btFade(a,ms){if(!a||a.paused)return;const v0=a.volume;let i=0;const t=setInterval(()=>{a.volume=Math.max(0,v0*(1-++i/15));
+  if(i>=15){clearInterval(t);a.pause();}},(ms||1500)/15);}
+function btDuck(){const m=btEl("bt-music"),a=btEl("bt-ambient");if(m&&!m.paused)m.volume=Math.min(m.volume,BT_DUCK_VOL);btFade(a,600);}
+function needTap(){   // the browser blocked sound (Tony woke by clap/voice, not a click): one tap catches up
+  if(btEl("bt-tap"))return;const b=document.createElement("button");b.id="bt-tap";b.textContent="🔊 Tap anywhere for sound";
+  document.body.appendChild(b);
+  const go=()=>{document.removeEventListener("click",go,true);b.remove();
+    const m=btEl("bt-music");if(BOOTCFG.music&&m&&BOOTING)m.play().catch(()=>{});   // music only while starting up
+    if(PENDING_SAY&&!BOOTING){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}};   // else btFinish speaks it
+  document.addEventListener("click",go,true);}
+function btPlay(a,v){if(!a)return Promise.resolve(false);a.volume=v;a.currentTime=0;a.muted=false;
+  return a.play().then(()=>true).catch(()=>{needTap();return false;});}
+
+function btMatchWake(text){const t=" "+String(text||"").toLowerCase().replace(/[^a-z ]/g," ").replace(/\s+/g," ")+" ";
+  const words=(BOOTCFG.wake_words||[]).map(w=>String(w).toLowerCase().trim()).filter(Boolean);
+  if(words.includes("tony"))words.push("toni","tonny","tonie");
+  return words.some(w=>t.includes(" "+w+" "));}
+window.btMatchWake=btMatchWake;
+
+async function btStartListening(){
+  const parts=[];
+  if(BOOTCFG.clap&&navigator.mediaDevices&&window.AudioContext){
+    try{
+      BT_STREAM=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+      if(!BOOTING||POWERED){btStopListening();return;}
+      BT_ACTX=new AudioContext();if(BT_ACTX.state==="suspended"){try{await BT_ACTX.resume();}catch(e){}}
+      const an=BT_ACTX.createAnalyser();an.fftSize=1024;BT_ACTX.createMediaStreamSource(BT_STREAM).connect(an);
+      const buf=new Float32Array(an.fftSize);let floor=0.01,last=0,first=0;
+      BT_CLAP=setInterval(()=>{an.getFloatTimeDomainData(buf);let peak=0,sum=0;
+        for(let i=0;i<buf.length;i++){const a=Math.abs(buf[i]);if(a>peak)peak=a;sum+=buf[i]*buf[i];}
+        const rms=Math.sqrt(sum/buf.length),now=performance.now();
+        if(!(peak>0.25&&rms>Math.max(0.02,floor*4)&&now-last>150)){floor=floor*0.98+rms*0.02;return;}
+        last=now;   // a sharp, loud transient: a clap. Two within ~1s powers up (one bang won't)
+        if(first&&now-first>=180&&now-first<=1000){first=0;powerUp("clap");}else first=now;},25);
+      if(BT_ACTX.state==="running")parts.push("a double clap");
+    }catch(e){/* no mic or permission refused: clicking still works */}
+  }
+  const SRx=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SRx&&(BOOTCFG.wake_words||[]).length&&BOOTING&&!POWERED){
+    try{BT_REC=new SRx();BT_REC.continuous=true;BT_REC.interimResults=true;BT_REC.lang="en-US";
+      BT_REC.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){if(btMatchWake(e.results[i][0].transcript)){powerUp("voice");return;}}};
+      BT_REC.onend=()=>{if(BOOTING&&!POWERED){try{BT_REC.start();}catch(e){}}};
+      BT_REC.start();parts.push("“"+String(BOOTCFG.wake_words[0]).replace(/^./,c=>c.toUpperCase())+"”");
+    }catch(e){BT_REC=null;}
+  }
+  if(BOOTING&&!POWERED)btListen(parts.length?"🎙 Listening for "+parts.join(" or "):"");
+}
+function btStopListening(){
+  if(BT_CLAP){clearInterval(BT_CLAP);BT_CLAP=null;}
+  if(BT_STREAM){BT_STREAM.getTracks().forEach(t=>t.stop());BT_STREAM=null;}
+  if(BT_ACTX){try{BT_ACTX.close();}catch(e){}BT_ACTX=null;}
+  if(BT_REC){BT_REC.onend=null;try{BT_REC.abort();}catch(e){}BT_REC=null;}
+  btListen("");
+}
+
+function btShow(id){for(const s of ["bt-s-orb","bt-s-bar","bt-s-rings","bt-s-reactor"])btEl(s).hidden=s!==id;}
+function powerUp(how){
+  if(!BOOTING||POWERED)return;POWERED=true;window.__btHow=how;btStopListening();
+  const today=new Date().toISOString().slice(0,10);let last="";try{last=localStorage.getItem("tony_boot_day")||"";}catch(e){}
+  const full=BOOTCFG.full==="always"||(BOOTCFG.full==="daily"&&last!==today);
+  try{localStorage.setItem("tony_boot_day",today);}catch(e){}
+  if(BOOTCFG.music&&BOOTCFG.full!=="never"){const m=btEl("bt-music"),a=btEl("bt-ambient");
+    btPlay(m,BT_MUSIC_VOL);btPlay(a,BT_AMBIENT_VOL);
+    m.addEventListener("ended",()=>btFade(a),{once:true});setTimeout(()=>btFade(a),7000);}
+  const LOG=["LOADING MEMORY .... <b>OK</b>","AI ENGINES .... <b>OK</b>","SKILLS "+(window.__skills||"")+" .... <b>OK</b>",
+             "SCHEDULE &amp; REMINDERS .... <b>OK</b>","PREPARING YOUR BRIEF ...."];
+  const bar=btEl("bt-bar"),log=btEl("bt-log");
+  const T=BOOTCFG.full==="never"?{bar:0,rings:0,end:0}:full?{bar:1800,rings:3400,end:4800}:{bar:0,rings:0,end:1100};
+  const t0=Date.now();
+  setTimeout(()=>{btEl("bt").addEventListener("click",btFinish);btEl("bt-skip").hidden=false;},350);
+  const tick=setInterval(()=>{const t=Date.now()-t0;
+    if(t<T.bar){btShow("bt-s-bar");const n=Math.round(22*Math.min(1,t/(T.bar-200)));
+      [...bar.children].forEach((c,i)=>c.classList.toggle("on",i<n));
+      log.innerHTML=LOG.slice(0,Math.min(LOG.length,1+Math.floor(t/(T.bar/LOG.length)))).join("<br>");}
+    else if(t<T.rings)btShow("bt-s-rings");
+    else{btShow("bt-s-reactor");btEl("bt-core").style.opacity=String(Math.min(1,(t-T.rings)/700));}
+    if(t>=T.end){clearInterval(tick);btFinish();}},50);
+  window.__btTick=tick;
+}
+function btFinish(){
+  if(!BOOTING)return;BOOTING=false;if(window.__btTick)clearInterval(window.__btTick);
+  const bt=btEl("bt");bt.classList.add("done");setTimeout(()=>{bt.hidden=true;},900);
+  if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}
+  const inp=document.getElementById("input");if(inp)inp.focus();
+}
+function bootInit(){
+  if(!BOOTCFG.enabled){BOOTING=false;btEl("bt").hidden=true;if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}return;}
+  const bar=btEl("bt-bar");for(let i=0;i<22;i++)bar.appendChild(document.createElement("i"));
+  const sp=btEl("bt-spokes");for(let i=0;i<16;i++){const a=i*Math.PI/8;
+    sp.insertAdjacentHTML("beforeend",'<line class="bt-spoke" x1="'+Math.cos(a)*68+'" y1="'+Math.sin(a)*68+'" x2="'+Math.cos(a)*94+'" y2="'+Math.sin(a)*94+'"/>');}
+  btEl("bt-name").textContent=(document.title||"Tony").toUpperCase().split("").join(".")+".";
+  const h=new Date().getHours();btEl("bt-online").textContent="SYSTEMS ONLINE · "+(h<12?"GOOD MORNING":h<17?"GOOD AFTERNOON":"GOOD EVENING");
+  if(!POWERED){btEl("bt-orb").focus();btStartListening();}
+}
+btEl("bt-orb").addEventListener("click",e=>{e.stopPropagation();powerUp("click");});
+window.addEventListener("keydown",e=>{if(!BOOTING)return;   // while the start-up screen is up, keys are its own
+  if(!POWERED&&(e.key==="Enter"||e.key===" ")){e.preventDefault();powerUp("key");}
+  else if(POWERED&&e.key==="Escape")btFinish();
+  e.stopPropagation();},true);
+load().then(()=>{addMsg("Systems online. Awaiting your command.","tony",true);bootInit();});  // greeting shown, not spoken
 setInterval(load,6000);
 </script>
 </body>
