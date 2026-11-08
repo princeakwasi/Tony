@@ -358,6 +358,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["facebook-setup"]:
+        import getpass
+
+        from jarvis.integrations.facebook_setup import run as fb_setup
+        return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
     if argv[:1] == ["blog-test"]:
         return _blog_test()
     if argv[:1] == ["set"]:

@@ -62,6 +62,37 @@ def load_env_file(path: str | Path | None = None) -> list[str]:
     return set_names
 
 
+def env_file_path() -> Path:
+    return Path("~/.jarvis/env").expanduser()
+
+
+def set_env_value(name: str, value: str, path: str | Path | None = None) -> Path:
+    """Add or replace NAME=value in ~/.jarvis/env (the secrets file), and set it for this process."""
+    if not name.replace("_", "").isalnum() or "\n" in value:
+        raise ValueError(f"bad env name/value for {name}")
+    p = Path(path).expanduser() if path else env_file_path()
+    lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if p.is_file() else []
+    out, done = [], False
+    for ln in lines:
+        key = ln.split("=", 1)[0].strip().removeprefix("export ").strip()
+        if key == name:
+            if not done:
+                out.append(f"{name}={value}")
+                done = True
+            continue
+        out.append(ln)
+    if not done:
+        out.append(f"{name}={value}")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(out) + "\n", encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    os.environ[name] = value
+    return p
+
+
 def user_config_path() -> Path:
     """Personal settings, kept out of the code folder so `git pull` never conflicts with them."""
     return Path(os.environ.get("JARVIS_USER_CONFIG", "~/.jarvis/config.yaml")).expanduser()

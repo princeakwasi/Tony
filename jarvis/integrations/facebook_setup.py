@@ -1,0 +1,80 @@
+"""`jarvis facebook-setup`: turn a short-lived token from Meta's Graph API Explorer into a Page token that doesn't
+expire, and save it. Needs the Meta app's App ID and App Secret (they stay on this computer).
+
+Flow: short-lived user token -> long-lived user token (fb_exchange_token) -> /me/accounts -> the Page's token.
+A Page token obtained from a long-lived user token has no expiry.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import httpx
+
+
+class FacebookSetupError(RuntimeError):
+    pass
+
+
+def _err(r: httpx.Response) -> str:
+    try:
+        return r.json().get("error", {}).get("message") or r.text[:200]
+    except ValueError:
+        return r.text[:200]
+
+
+def long_lived_user_token(app_id: str, app_secret: str, short_token: str, ver: str = "v21.0", http=httpx) -> str:
+    r = http.get(f"https://graph.facebook.com/{ver}/oauth/access_token", params={
+        "grant_type": "fb_exchange_token", "client_id": app_id, "client_secret": app_secret,
+        "fb_exchange_token": short_token}, timeout=20)
+    if r.status_code != 200:
+        raise FacebookSetupError(f"Facebook refused the token exchange: {_err(r)} "
+                                 "(check the App ID/Secret, and that the token came from this same app)")
+    return r.json()["access_token"]
+
+
+def pages(user_token: str, ver: str = "v21.0", http=httpx) -> list[dict[str, Any]]:
+    r = http.get(f"https://graph.facebook.com/{ver}/me/accounts",
+                 params={"access_token": user_token, "fields": "id,name,access_token,tasks"}, timeout=20)
+    if r.status_code != 200:
+        raise FacebookSetupError(f"couldn't list your Pages: {_err(r)}")
+    return [p for p in r.json().get("data", []) if p.get("access_token")]
+
+
+def run(ask: Callable[[str], str], ask_secret: Callable[[str], str], say: Callable[[str], None],
+        ver: str = "v21.0", http=httpx) -> int:
+    from jarvis.config import set_env_value, set_user_setting
+
+    say("Paste from developers.facebook.com (nothing is sent anywhere except to Facebook).")
+    app_id = ask("App ID: ").strip()
+    app_secret = ask_secret("App Secret (hidden as you paste): ").strip()
+    short = ask_secret("User access token from Graph API Explorer (hidden): ").strip()
+    if not (app_id and app_secret and short):
+        say("All three are needed. Nothing was saved.")
+        return 1
+    try:
+        long_token = long_lived_user_token(app_id, app_secret, short, ver, http)
+        found = pages(long_token, ver, http)
+    except FacebookSetupError as e:
+        say(f"Failed: {e}")
+        return 1
+    if not found:
+        say("No Pages found. Make sure the token has pages_show_list and pages_manage_posts, and that you chose your "
+            "Page when Facebook asked which Pages to allow.")
+        return 1
+    if len(found) == 1:
+        page = found[0]
+    else:
+        for i, p in enumerate(found, 1):
+            say(f"  {i}. {p['name']}")
+        choice = ask("Which Page should Tony share to? Number: ").strip()
+        if not choice.isdigit() or not 1 <= int(choice) <= len(found):
+            say("No valid choice. Nothing was saved.")
+            return 1
+        page = found[int(choice) - 1]
+    if "CREATE_CONTENT" not in (page.get("tasks") or ["CREATE_CONTENT"]):
+        say(f"Warning: your role on '{page['name']}' may not allow posting (tasks: {page.get('tasks')}).")
+    env = set_env_value("FACEBOOK_PAGE_TOKEN", page["access_token"])
+    set_user_setting("blog.facebook_page_id", str(page["id"]))
+    say(f"Saved. Tony will share to the Page '{page['name']}'. The Page token is in {env} and doesn't expire.")
+    say("Check with:  jarvis doctor   (Earning pipeline -> facebook)")
+    return 0
