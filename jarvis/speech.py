@@ -15,7 +15,7 @@ class TranscriptionError(RuntimeError):
 
 
 def transcribe(audio: bytes, filename: str, cfg: dict[str, Any]) -> str:
-    sp = {"provider": "groq", "model": "whisper-large-v3-turbo", "local_model": "base", "language": None, **cfg.get("speech", {})}
+    sp = {"provider": "groq", "model": "whisper-large-v3-turbo", "local_model": "base", "language": None, "prompt": "", **cfg.get("speech", {})}
     errors = []
     prov = cfg.get("providers", {}).get(sp["provider"])
     if prov:
@@ -27,6 +27,8 @@ def transcribe(audio: bytes, filename: str, cfg: dict[str, Any]) -> str:
 
                 client = OpenAI(base_url=prov["base_url"], api_key=key, timeout=60, max_retries=1)
                 kw = {"language": sp["language"]} if sp["language"] else {}
+                if sp["prompt"]:
+                    kw["prompt"] = sp["prompt"]   # spelling hints for names Whisper tends to get wrong
                 r = client.audio.transcriptions.create(model=sp["model"], file=(filename, audio), **kw)
                 text = (getattr(r, "text", "") or "").strip()
                 if text:

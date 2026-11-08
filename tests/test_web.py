@@ -246,3 +246,26 @@ def test_state_carries_boot_settings(server):
     app.cfg["dashboard"] = {"boot": {"enabled": False, "wake_words": ["jarvis"]}}
     b = get(srv, "/api/state")["boot"]
     assert not b["enabled"] and b["wake_words"] == ["jarvis"]
+
+
+def test_transcribe_endpoint_for_hold_space_talk(server, monkeypatch):
+    srv, _ = server
+    import jarvis.speech as speech
+    seen = {}
+
+    def fake(audio, filename, cfg):
+        seen.update(n=len(audio), filename=filename)
+        return "What's the weather in Kumasi?"
+
+    monkeypatch.setattr(speech, "transcribe", fake)
+    r = httpx.post(srv.url + "/api/transcribe", content=b"x" * 2000,
+                   headers={"Content-Type": "audio/webm;codecs=opus"}, timeout=5)
+    assert r.json() == {"text": "What's the weather in Kumasi?"} and seen == {"n": 2000, "filename": "voice.webm"}
+
+    def broken(audio, filename, cfg):
+        raise speech.TranscriptionError("groq: GROQ_API_KEY not set")
+
+    monkeypatch.setattr(speech, "transcribe", broken)
+    r = httpx.post(srv.url + "/api/transcribe", content=b"x" * 10, headers={"Content-Type": "audio/webm"}, timeout=5)
+    assert r.status_code == 502 and "GROQ_API_KEY" in r.json()["error"]
+    assert httpx.post(srv.url + "/api/transcribe", content=b"", timeout=5).status_code == 400

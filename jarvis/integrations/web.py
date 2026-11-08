@@ -301,6 +301,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(st) if st else self._json({"error": "unknown turn"}, 404)
         self._json({"error": "not found"}, 404)
 
+    def _transcribe(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 15_000_000:
+            return self._json({"error": "no audio" if n <= 0 else "recording too long"}, 400)
+        audio = self.rfile.read(n)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        ext = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/wav": "wav",
+               "audio/mpeg": "mp3"}.get(ctype, "webm")
+        from jarvis.speech import TranscriptionError, transcribe
+        try:
+            text = transcribe(audio, f"voice.{ext}", self.dash.app.cfg)
+        except TranscriptionError as e:
+            log.warning("dashboard transcription failed: %s", e)
+            return self._json({"error": str(e)}, 502)
+        return self._json({"text": text})
+
     def _static(self, rel: str):
         """Serve a file from integrations/static only (sounds for the start-up screen); nothing outside it."""
         import re as _re
@@ -313,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, path.read_bytes(), ctype)
 
     def do_POST(self):
+        if self.path == "/api/transcribe":   # hold-Space talk: raw recorded audio in, text out
+            return self._transcribe()
         data = self._body()
         if self.path == "/api/chat":
             msg = (data.get("message") or "").strip()

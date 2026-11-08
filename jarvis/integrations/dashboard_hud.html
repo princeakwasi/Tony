@@ -367,36 +367,64 @@ function pttAllowed(){const a=document.activeElement;
   if(BOOTING||document.querySelector(".dlg-wrap,.vp-wrap"))return false;   // start-up screen / a dialog owns the keys
   if(a===$("input"))return !$("input").value;   // empty box: Space talks; once you've typed, Space is a space
   return !(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable));}
+let PTT_STREAM=null,PTT_STREAM_T=null;   // the mic stays open ~1 min after use so the next press starts instantly
+async function pttMic(){
+  if(PTT_STREAM&&PTT_STREAM.getAudioTracks().some(t=>t.readyState==="live"))return PTT_STREAM;
+  PTT_STREAM=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  return PTT_STREAM;}
+function pttMicLater(){clearTimeout(PTT_STREAM_T);PTT_STREAM_T=setTimeout(()=>{if(PTT_STREAM&&!PTT){
+  PTT_STREAM.getTracks().forEach(t=>t.stop());PTT_STREAM=null;}},60000);}
 function pttStart(){
-  if(!SR){$("prompt").textContent="Voice input needs Chrome or Edge — type instead.";return;}
   if(PTT||recog)return;
+  if(!navigator.mediaDevices||!window.MediaRecorder){$("prompt").textContent="This browser can't record — use Edge or Chrome, or type.";return;}
   if(window.speechSynthesis)speechSynthesis.cancel();   // talking over Tony interrupts him
   if(typeof btDuck==="function")btDuck();
   const hadWake=!!wakeRecog;stopWake();   // only one listener at a time
-  const r=new SR();r.lang="en-US";r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
-  PTT={rec:r,final:"",interim:"",t0:Date.now(),released:false,hadWake,err:""};const me=PTT;
+  const me=PTT={chunks:[],rec:null,sr:null,final:"",interim:"",t0:Date.now(),released:false,hadWake,err:""};
   $("mic").classList.add("live");$("prompt").textContent="Listening… let go of Space to send.";
-  r.onresult=e=>{let fin="",tmp="";for(let i=0;i<e.results.length;i++){const x=e.results[i];
-      if(x.isFinal)fin+=x[0].transcript+" ";else tmp+=x[0].transcript+" ";}
-    me.final=fin.trim();me.interim=tmp.trim();
-    const t=(me.final+" "+me.interim).trim();if(t)$("prompt").textContent="🎙 "+t;};
-  r.onerror=e=>{me.err=(e&&e.error)||"error";};
-  r.onend=()=>{   // the browser may stop on its own while you're still holding: keep listening
-    if(!me.released&&PTT===me&&!me.err){try{r.start();return;}catch(x){}}
-    pttDone(me);};
-  try{r.start();}catch(x){me.err="busy";pttDone(me);}
+  pttMic().then(st=>{if(PTT!==me){pttMicLater();return;}
+    const type=["audio/webm;codecs=opus","audio/webm","audio/ogg;codecs=opus","audio/mp4"].find(t=>MediaRecorder.isTypeSupported(t))||"";
+    const r=me.rec=new MediaRecorder(st,type?{mimeType:type}:{});
+    r.ondataavailable=e=>{if(e.data&&e.data.size)me.chunks.push(e.data);};
+    r.onstop=()=>pttSend(me);
+    r.start(250);
+    if(me.released)setTimeout(()=>{try{r.stop();}catch(x){}},350);
+  }).catch(e=>{me.err=(e&&e.name)||"mic";pttDone(me,"");});
+  if(SR){try{   // Edge/Chrome live words: shown while you talk, and a backup if Whisper can't be reached
+    const r=me.sr=new SR();r.lang="en-US";r.continuous=true;r.interimResults=true;
+    r.onresult=e=>{let fin="",tmp="";for(let i=0;i<e.results.length;i++){const x=e.results[i];
+        if(x.isFinal)fin+=x[0].transcript+" ";else tmp+=x[0].transcript+" ";}
+      me.final=fin.trim();me.interim=tmp.trim();const t=(me.final+" "+me.interim).trim();
+      if(t&&!me.released)$("prompt").textContent="🎙 "+t;};
+    r.onerror=()=>{};r.onend=()=>{if(!me.released&&PTT===me){try{r.start();}catch(x){}}};
+    r.start();}catch(x){me.sr=null;}}
 }
 function pttStop(){const me=PTT;if(!me||me.released)return;me.released=true;
-  setTimeout(()=>{try{me.rec.stop();}catch(x){pttDone(me);}},350);}   // a moment more for your last word
-function pttDone(me){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
-  const t=(me.final+" "+me.interim).trim();
-  if(t){$("input").value=t;sendMsg();}
-  else if(me.err==="not-allowed"||me.err==="service-not-allowed")
-    $("prompt").textContent="Microphone blocked — click the 🔒 in the address bar and allow the microphone.";
-  else if(me.err==="network")$("prompt").textContent="Voice needs the internet (the browser's speech service). Type instead.";
-  else if(Date.now()-me.t0<600)$("prompt").textContent="Hold Space down while you talk, then let go.";
-  else $("prompt").textContent="Didn't catch that — hold Space and try again.";
-  if(!t)setTimeout(resetPrompt,3500);
+  setTimeout(()=>{   // a moment more for your last word
+    if(me.sr){try{me.sr.stop();}catch(x){}}
+    if(me.rec&&me.rec.state!=="inactive"){try{me.rec.stop();}catch(x){pttSend(me);}}},350);}
+async function pttSend(me){
+  if(PTT!==me)return;pttMicLater();
+  const live=(me.final+" "+me.interim).trim();
+  if(Date.now()-me.t0<700&&!live){pttDone(me,"");return;}   // just a tap
+  $("prompt").textContent="Transcribing…";
+  const blob=new Blob(me.chunks,{type:(me.rec&&me.rec.mimeType)||"audio/webm"});
+  let text="";
+  try{const r=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":blob.type},body:blob});
+    const j=await r.json();text=(j.text||"").trim();if(!text)me.err=j.error||"empty";}
+  catch(e){me.err="offline";}
+  if(!text&&live)text=live;   // Whisper unavailable: use what Edge heard
+  pttDone(me,text);}
+function pttDone(me,text){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
+  text=(text||"").replace(/^\s*(thank you\.?|thanks for watching!?|you)\s*$/i,"").trim();   // Whisper's "silence" words
+  if(text){$("input").value=text;sendMsg();}
+  else if(me.err==="NotAllowedError"||me.err==="SecurityError")
+    $("prompt").textContent="Microphone blocked — click the 🔒 in the address bar, allow the microphone, then press Ctrl+F5.";
+  else if(me.err==="NotFoundError")$("prompt").textContent="No microphone found — plug one in or check Windows sound settings.";
+  else if(Date.now()-me.t0<700)$("prompt").textContent="Hold Space down while you talk, then let go.";
+  else if(me.err&&me.err!=="empty")$("prompt").textContent="Couldn't transcribe: "+String(me.err).slice(0,160);
+  else $("prompt").textContent="Didn't hear any words — check the mic is on and not muted, then try again.";
+  if(!text)setTimeout(resetPrompt,6000);
   if(me.hadWake&&WAKE)setTimeout(startWake,500);}
 window.__ptt=()=>PTT;
 addEventListener("keydown",e=>{if(e.code!=="Space"||e.ctrlKey||e.altKey||e.metaKey)return;
