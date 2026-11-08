@@ -157,3 +157,40 @@ def earning_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:
     checks += facebook_checks(cfg, http)
     checks += x_checks(http)
     return checks
+
+
+def email_checks(cfg: dict[str, Any], imap_factory=None, smtp_factory=None) -> list[Check]:
+    """Log in to the mailbox (read-only) and to the mail server for sending, without sending anything."""
+    import imaplib
+    import smtplib
+
+    e = cfg.get("email", {}) or {}
+    addr = e.get("address")
+    pw = os.environ.get(e.get("password_env", "JARVIS_EMAIL_PASSWORD"))
+    if not addr:
+        return [("TODO", "email", "not linked: jarvis set email.address you@gmail.com")]
+    if not pw:
+        return [("TODO", "email", "no app password yet: jarvis secret JARVIS_EMAIL_PASSWORD")]
+    out: list[Check] = []
+    hint = " (use a Gmail app password, not your normal password; check the address)"
+    try:
+        conn = (imap_factory or imaplib.IMAP4_SSL)(e.get("imap_host", "imap.gmail.com"), timeout=20)
+        conn.login(addr, pw)
+        conn.select(e.get("mailbox", "INBOX"), readonly=True)
+        typ, data = conn.search(None, "UNSEEN")
+        unread = len(data[0].split()) if typ == "OK" and data and data[0] else 0
+        try:
+            conn.logout()
+        except Exception:
+            pass
+        out.append(("OK", "email", f"reading works for {addr} ({unread} unread)"))
+    except (imaplib.IMAP4.error, OSError) as ex:
+        out.append(("FAIL", "email", f"can't read the mailbox: {str(ex)[:150]}{hint}"))
+    try:
+        with (smtp_factory or smtplib.SMTP_SSL)(e.get("smtp_host", "smtp.gmail.com"), int(e.get("smtp_port", 465)),
+                                                timeout=20) as s:
+            s.login(addr, pw)
+        out.append(("OK", "email", "sending works (nothing was sent)"))
+    except (smtplib.SMTPException, OSError) as ex:
+        out.append(("FAIL", "email", f"can't log in for sending: {str(ex)[:150]}{hint}"))
+    return out

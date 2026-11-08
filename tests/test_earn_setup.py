@@ -189,3 +189,51 @@ def test_blog_test_command_reports_refusal_and_cleans_up_on_success(monkeypatch,
     monkeypatch.setattr(blog.httpx, "request", accept)
     assert main(["blog-test"]) == 0
     assert calls == ["POST", "DELETE"] and "Saving drafts works" in capsys.readouterr().out
+
+
+class FakeIMAP:
+    def __init__(self, host, timeout=None, fail=False):
+        self.fail = fail
+
+    def login(self, user, pw):
+        import imaplib
+        if pw != "app-pass":
+            raise imaplib.IMAP4.error("[AUTHENTICATIONFAILED] Invalid credentials")
+
+    def select(self, box, readonly=False):
+        return "OK", [b"3"]
+
+    def search(self, charset, crit):
+        return "OK", [b"4 7 9"]
+
+    def logout(self):
+        pass
+
+
+class FakeSMTP:
+    def __init__(self, host, port, timeout=None):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, user, pw):
+        import smtplib
+        if pw != "app-pass":
+            raise smtplib.SMTPAuthenticationError(535, b"Username and Password not accepted")
+
+
+def test_email_check(monkeypatch):
+    from jarvis.integrations.earn_check import email_checks
+    monkeypatch.delenv("JARVIS_EMAIL_PASSWORD", raising=False)
+    assert email_checks({"email": {}})[0][0] == "TODO"
+    assert "jarvis secret JARVIS_EMAIL_PASSWORD" in email_checks({"email": {"address": "me@gmail.com"}})[0][2]
+    monkeypatch.setenv("JARVIS_EMAIL_PASSWORD", "app-pass")
+    ok = email_checks({"email": {"address": "me@gmail.com"}}, FakeIMAP, FakeSMTP)
+    assert ok == [("OK", "email", "reading works for me@gmail.com (3 unread)"), ("OK", "email", "sending works (nothing was sent)")]
+    monkeypatch.setenv("JARVIS_EMAIL_PASSWORD", "my-normal-password")
+    bad = email_checks({"email": {"address": "me@gmail.com"}}, FakeIMAP, FakeSMTP)
+    assert [s for s, _, _ in bad] == ["FAIL", "FAIL"] and "app password" in bad[0][2]

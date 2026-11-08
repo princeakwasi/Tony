@@ -307,6 +307,14 @@ def _doctor_earning(cfg: dict) -> None:
         tag = "" if status == "INFO" else status
         console.print(f"  [{style[status]}]{tag:5}[/{style[status]}] {label:9} {detail}")
 
+    from jarvis.integrations.earn_check import email_checks
+    console.print("\n[bold]Email[/bold] (Gmail)")
+    try:
+        for status, label, detail in email_checks(cfg):
+            console.print(f"  [{style[status]}]{status:5}[/{style[status]}] {label:9} {detail}")
+    except Exception as e:
+        console.print(f"  [red]FAIL[/red]  email     couldn't run the check: {type(e).__name__}: {str(e)[:120]}")
+
 
 def _blog_test() -> int:
     """Try saving one private test draft to Blogger; print Blogger's full answer; delete the test draft."""
