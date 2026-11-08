@@ -179,6 +179,7 @@ class Dashboard:
                 "music": bool(b.get("music", True)), "clap": bool(b.get("clap", True)),
                 "claps": 2 if int(b.get("claps", 1) or 1) >= 2 else 1,
                 "wake_words": list(b.get("wake_words") or ["tony", "hey tony", "wake up"]),
+                "sound": "voice" if str(b.get("sound", "original")).lower() == "voice" else "original",
                 "intro": str(b.get("intro", "{greeting}. Allow me to introduce myself. I am {name}, your virtual "
                                            "artificial intelligence. All systems are online.") or "")}
 

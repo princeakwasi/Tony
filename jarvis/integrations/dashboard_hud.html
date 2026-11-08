@@ -155,7 +155,8 @@
     </svg>
   </div>
   <div class="bt-skip" id="bt-skip" hidden>CLICK / ESC TO SKIP</div>
-  <div class="bt-credit">Background music: Kevin MacLeod (incompetech.com), CC BY 4.0</div>
+  <div class="bt-credit" id="bt-credit">Background music: Kevin MacLeod (incompetech.com), CC BY 4.0</div>
+  <audio id="bt-music" src="/static/sounds/boot-music.mp3" preload="auto"></audio>
   <audio id="bt-ambient" src="/static/sounds/ambient.mp3" preload="auto" loop></audio>
 </div>
 
@@ -300,7 +301,8 @@ async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
-    if(s.boot)Object.assign(BOOTCFG,s.boot);window.__skills=s.skills;
+    if(s.boot){Object.assign(BOOTCFG,s.boot);const cr=document.getElementById("bt-credit");
+      if(cr&&BOOTCFG.sound!=="voice")cr.textContent="Start-up sound: from the original Jarvis project";}window.__skills=s.skills;
     showInbox(s.inbox, bootSay);
     const nm=(s.name||"Tony").toUpperCase();
     $("brand").textContent=nm.split("").join(".")+".";
@@ -395,7 +397,7 @@ paint();
 // hands-free ("Hey Tony") starts once the start-up screen is done: see btFinish/bootInit
 
 /* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
-const BOOTCFG={enabled:true,full:"always",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"],
+const BOOTCFG={enabled:true,full:"always",music:true,sound:"original",clap:true,claps:1,wake_words:["tony","hey tony","wake up"],
   intro:"{greeting}. Allow me to introduce myself. I am {name}, your virtual artificial intelligence. All systems are online."};
 let INTRO_SPEAKING=false;
 let BOOTING=true, POWERED=false, PENDING_SAY=null, BT_STREAM=null, BT_ACTX=null, BT_CLAP=null, BT_REC=null;
@@ -405,7 +407,8 @@ function btEl(id){return document.getElementById(id);}
 function btListen(msg){const e=btEl("bt-listen");if(e)e.textContent=msg;}
 function btFade(a,ms){if(!a||a.paused)return;const v0=a.volume;let i=0;const t=setInterval(()=>{a.volume=Math.max(0,v0*(1-++i/15));
   if(i>=15){clearInterval(t);a.pause();}},(ms||1500)/15);}
-function btDuck(){const a=btEl("bt-ambient");if(a&&!a.paused)a.volume=Math.min(a.volume,BT_DUCK_VOL);}
+function btDuck(){for(const id of ["bt-ambient","bt-music"]){const a=btEl(id);if(a&&!a.paused)a.volume=Math.min(a.volume,BT_DUCK_VOL);}}
+function btOriginal(){return BOOTCFG.sound!=="voice"&&BOOTCFG.music;}   // the original Jarvis start-up clip (voice + music in one)
 function btIntro(sync){   // Tony introduces himself, one sentence at a time, so the start-up can move with his words
   const txt=String(BOOTCFG.intro||"").trim();if(!txt||!window.speechSynthesis)return false;
   const h=new Date().getHours(),g=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
@@ -434,7 +437,8 @@ function needTap(){   // the browser blocked sound (Tony woke by clap/voice, not
   if(btEl("bt-tap"))return;const b=document.createElement("button");b.id="bt-tap";b.textContent="🔊 Tap anywhere for sound";
   document.body.appendChild(b);
   const go=()=>{document.removeEventListener("click",go,true);b.remove();
-    if(BOOTING){const a=btEl("bt-ambient");if(BOOTCFG.music&&a)a.play().catch(()=>{});btIntro();}   // catch up the start-up
+    if(BOOTING&&btOriginal()){const m=btEl("bt-music");if(m)m.play().catch(()=>{});}   // catch up the start-up
+    else if(BOOTING){const a=btEl("bt-ambient");if(BOOTCFG.music&&a)a.play().catch(()=>{});btIntro();}
     else if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}};
   document.addEventListener("click",go,true);}
 function btPlay(a,v){if(!a)return Promise.resolve(false);a.volume=v;a.currentTime=0;a.muted=false;
@@ -515,8 +519,9 @@ function powerUp(how){
   let t0=Date.now()+(how==="clap"?400:0);   // after a clap, let the burst show before the sequence starts
   // Full start-up with an intro: the stages follow Tony's sentences (systems bar -> rings -> reactor) and the
   // dashboard opens as he finishes, so picture, voice and music end together. No voice -> the timed sequence.
-  const S={waiting:false,voice:false,k:0,n:1,parts:[],at:0,end:0,rate:Math.max(0.5,vRate())};
-  if(BOOTCFG.full!=="never"){
+  const S={clip:null,waiting:false,voice:false,k:0,n:1,parts:[],at:0,end:0,rate:Math.max(0.5,vRate())};
+  if(BOOTCFG.full!=="never"&&full&&btOriginal()){S.clip=btEl("bt-music");btPlay(S.clip,0.9);}   // its own words + music
+  else if(BOOTCFG.full!=="never"){
     const a=btEl("bt-ambient");
     if(BOOTCFG.music)btPlay(a,BT_AMBIENT_VOL).then(ok=>{if(ok)setTimeout(()=>{if(!INTRO_SPEAKING&&!S.voice)btFade(a);},12000);});
     if(full&&String(BOOTCFG.intro||"").trim()&&window.speechSynthesis){S.waiting=true;
@@ -531,6 +536,11 @@ function powerUp(how){
   const reactor=since=>{btShow("bt-s-reactor");btEl("bt-core").style.opacity=String(Math.min(1,since/700));};
   setTimeout(()=>{btEl("bt").addEventListener("click",btFinish);btEl("bt-skip").hidden=false;},350);
   const tick=setInterval(()=>{const now=Date.now();
+    if(S.clip){const m=S.clip,ct=m.currentTime||0;   // stages follow the clip: greeting -> introduction -> "online"
+      if(m.ended||(ct>0&&ct>=(m.duration||99)-0.05)){clearInterval(tick);btFinish();return;}
+      if(m.paused&&ct===0){if(now-t0<3500){fillBar(0.2*Math.max(0,now-t0)/3500);return;}S.clip=null;t0=now;}   // no sound: timed
+      else{if(ct<6.5)fillBar(ct/6.3);else if(ct<10.5)btShow("bt-s-rings");else reactor((ct-10.5)*1000);
+        if(now-t0>25000){clearInterval(tick);btFinish();}return;}}
     if(S.waiting){   // the voice is warming up; if it never starts, fall back to the timed sequence
       if(now-t0<3500){fillBar(0.2*Math.max(0,now-t0)/3500);return;}S.waiting=false;t0=now;INTRO_SPEAKING=false;}
     if(S.voice){

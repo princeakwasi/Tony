@@ -163,6 +163,8 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
     enabled: true
     full: always                 # always = all four stages every launch | daily = full on the first launch of the day, quick after | never
     music: true                  # quiet background music under the start-up (Kevin MacLeod, CC BY 4.0; credit shown)
+    sound: original              # original = the start-up clip from the Jarvis project (it says "JARVIS");
+                                 # voice = Tony introduces himself by name over quiet music (uses intro below)
     intro: "{greeting}. Allow me to introduce myself. I am {name}, your virtual artificial intelligence. All systems are online."
                                  # Tony says this at start-up in his chosen voice ({greeting}, {name} are filled in; "" = silent)
     clap: true                   # listen for a clap on the start-up screen

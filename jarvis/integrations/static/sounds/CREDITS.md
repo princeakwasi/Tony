@@ -2,14 +2,11 @@
 
 | File | Track | Used for |
 |---|---|---|
-| `ambient.mp3` | *Ossuary 6 – Air* by **Kevin MacLeod** (incompetech.com) | Quiet background under the start-up |
+| `boot-music.mp3` | The start-up clip from the original Jarvis project (voice + music; says "I am JARVIS") | Default start-up sound (`dashboard.boot.sound: original`) |
+| `ambient.mp3` | *Ossuary 6 – Air* by **Kevin MacLeod** (incompetech.com), CC BY 4.0 | Quiet background when `dashboard.boot.sound: voice` |
 
-Licensed **Creative Commons Attribution 4.0** (http://creativecommons.org/licenses/by/4.0/); the credit
-line is shown on Tony's start-up screen. (Attribution as given by the source this file came from.)
+`boot-music.mp3` was labelled in the Jarvis project as Kevin MacLeod's instrumental "Impact Prelude", but it
+is actually a spoken intro with music; its real source and licence are unknown. It is kept for personal use
+at the owner's request. Don't redistribute it or use it in published videos without finding its source.
 
-Tony's start-up intro is spoken live by the browser in Tony's chosen voice (setting
-`dashboard.boot.intro`), so there is no voice recording to credit.
-
-An earlier `boot-music.mp3` was removed: it was labelled as Kevin MacLeod's instrumental "Impact
-Prelude", but it actually contains a spoken "I am JARVIS" voice line of unknown origin and licence.
-To add your own start-up music, use a track you have the rights to.
+With `dashboard.boot.sound: voice`, Tony speaks the `dashboard.boot.intro` line live in his chosen voice.
