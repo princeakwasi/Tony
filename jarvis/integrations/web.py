@@ -285,11 +285,38 @@ class DashboardServer:
         self.httpd.shutdown()
 
 
+ALREADY_RUNNING = 3  # exit code the launchers use to close quietly instead of saying "Tony has stopped"
+
+
+def already_running(host: str, port: int) -> bool:
+    """Is a Tony dashboard already answering on this port? (e.g. an earlier window left open)"""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/api/state", timeout=3) as r:
+            return r.status == 200 and b'"name"' in r.read(2000)
+    except Exception:
+        return False
+
+
 def run_service(app, open_browser: bool = True) -> int:
     import webbrowser
 
     cfg = app.cfg.get("dashboard", {})
-    srv = DashboardServer(app, cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765)))
+    host, port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765))
+    try:
+        srv = DashboardServer(app, host, port)
+    except OSError:
+        if port and already_running(host, port):
+            url = f"http://{host}:{port}"
+            print(f"Tony is already running at {url} (another window). Opening it.")
+            if open_browser:
+                try:
+                    webbrowser.open(url)
+                except Exception:
+                    pass
+            return ALREADY_RUNNING
+        print(f"Port {port} is in use by another program. Close it, or run:  jarvis set dashboard.port 8766")
+        return 1
     from jarvis.runtime import Runtime
     outputs = []
     bot = None

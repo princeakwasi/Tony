@@ -207,3 +207,14 @@ def test_dashboard_without_token_skips_telegram(monkeypatch, memory, embedder, c
     monkeypatch.setattr("jarvis.integrations.telegram.from_env", lambda a: called.append(1))
     assert _run_dashboard_once(monkeypatch, app) == 0
     assert not called and "Telegram" not in capsys.readouterr().out
+
+
+def test_second_launch_opens_the_running_dashboard(monkeypatch, memory, embedder, server, capsys):
+    import jarvis.integrations.web as web
+    srv, _ = server
+    app2 = make_app(memory, embedder, ["hi"])
+    app2.cfg["dashboard"] = {"host": "127.0.0.1", "port": srv.port}  # port already taken by a running Tony
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
+    assert web.run_service(app2) == web.ALREADY_RUNNING
+    assert opened == [srv.url] and "already running" in capsys.readouterr().out
