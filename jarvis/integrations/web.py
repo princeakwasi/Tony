@@ -138,7 +138,13 @@ class Dashboard:
             "facts": facts, "reminders": reminders,
             "system": self.system(), "log": list(self.log),
             "providers": self._providers(), "capabilities": self._capabilities(),
+            "voice": self._voice(),
         }
+
+    def _voice(self) -> dict:
+        v = self.app.cfg.get("voice", {}) or {}
+        return {"voices": list(v.get("browser_voices") or []), "pitch": float(v.get("pitch", 1.0) or 1.0),
+                "rate": float(v.get("rate", 1.0) or 1.0)}
 
     def _providers(self) -> list[dict]:
         """Which LLM providers are configured (online = a client exists in some chain / key is set)."""

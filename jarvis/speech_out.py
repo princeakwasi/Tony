@@ -40,38 +40,92 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
-def build_command(text: str, system: str, engine: str = "auto") -> list[str] | None:
-    """The argv to speak `text` on this OS, or None if no built-in voice is available."""
+def _pitch_word(pitch: float) -> str:
+    return "x-low" if pitch <= 0.7 else "low" if pitch < 0.95 else "x-high" if pitch >= 1.3 else "high" if pitch > 1.05 else ""
+
+
+def _windows_script(text: str, voice: dict, out_path: str | None = None) -> str:
+    """PowerShell for Windows' built-in voices: pick a voice by name or gender, set speed, lower/raise pitch with SSML."""
+    name = str(voice.get("os_voice") or "").strip()
+    gender = str(voice.get("gender") or "").strip().lower()
+    pitch, rate = float(voice.get("pitch", 1.0) or 1.0), float(voice.get("rate", 1.0) or 1.0)
+    parts = ["Add-Type -AssemblyName System.Speech", "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer"]
+    if name:
+        parts.append(f"try {{ $s.SelectVoice({_ps_quote(name)}) }} catch {{}}")
+    elif gender in ("male", "female"):
+        parts.append(f"try {{ $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::{gender.title()}) }} catch {{}}")
+    r = max(-10, min(10, int(round((rate - 1) * 10))))
+    if r:
+        parts.append(f"$s.Rate={r}")
+    if out_path:
+        parts.append(f"$s.SetOutputToWaveFile({_ps_quote(out_path)})")
+    word = _pitch_word(pitch)
+    if word:
+        parts.append(f"$t={_ps_quote(text)}; $x=\"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' "
+                     f"xml:lang='en-US'><prosody pitch='{word}'>\"+[Security.SecurityElement]::Escape($t)+'</prosody></speak>'; "
+                     "try { $s.SpeakSsml($x) } catch { $s.Speak($t) }")
+    else:
+        parts.append(f"$s.Speak({_ps_quote(text)})")
+    if out_path:
+        parts.append("$s.Dispose()")
+    return "; ".join(parts)
+
+
+def _say_args(voice: dict) -> list[str]:
+    args = []
+    if str(voice.get("os_voice") or "").strip():
+        args += ["-v", str(voice["os_voice"]).strip()]
+    rate = float(voice.get("rate", 1.0) or 1.0)
+    if abs(rate - 1) > 0.01:
+        args += ["-r", str(int(175 * rate))]
+    return args
+
+
+def _espeak_args(voice: dict) -> list[str]:
+    if not voice:
+        return []
+    gender = str(voice.get("gender") or "").lower()
+    args = ["-v", "en+f3" if gender == "female" else "en+m3"] if gender in ("male", "female") else []
+    pitch, rate = float(voice.get("pitch", 1.0) or 1.0), float(voice.get("rate", 1.0) or 1.0)
+    if abs(pitch - 1) > 0.01:
+        args += ["-p", str(max(0, min(99, int(50 * pitch))))]
+    if abs(rate - 1) > 0.01:
+        args += ["-s", str(int(175 * rate))]
+    return args
+
+
+def build_command(text: str, system: str, engine: str = "auto", voice: dict | None = None) -> list[str] | None:
+    """The argv to speak `text` on this OS, or None if no built-in voice is available. `voice` is the config's
+    voice section (os_voice, gender, pitch, rate)."""
+    voice = voice or {}
     eng = engine if engine != "auto" else {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(system, "")
     if eng == "macos":
-        return ["say", text]
+        return ["say", *_say_args(voice), text]
     if eng == "windows":
-        script = ("Add-Type -AssemblyName System.Speech; "
-                  f"(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak({_ps_quote(text)})")
-        return ["powershell", "-NoProfile", "-Command", script]
+        return ["powershell", "-NoProfile", "-Command", _windows_script(text, voice)]
     if eng == "linux":
         exe = shutil.which("espeak-ng") or shutil.which("espeak")
-        return [exe, text] if exe else None
+        return [exe, *_espeak_args(voice), text] if exe else None
     return None
 
 
-def build_tts_file_command(text: str, out_path: str, system: str, engine: str = "auto") -> list[str] | None:
+def build_tts_file_command(text: str, out_path: str, system: str, engine: str = "auto",
+                           voice: dict | None = None) -> list[str] | None:
     """argv to synthesize `text` into an audio file (AIFF on macOS, WAV elsewhere), or None if unavailable."""
+    voice = voice or {}
     eng = engine if engine != "auto" else {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}.get(system, "")
     if eng == "macos":
-        return ["say", "-o", out_path, text]
+        return ["say", *_say_args(voice), "-o", out_path, text]
     if eng == "windows":
-        script = ("Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-                  f"$s.SetOutputToWaveFile({_ps_quote(out_path)}); $s.Speak({_ps_quote(text)}); $s.Dispose()")
-        return ["powershell", "-NoProfile", "-Command", script]
+        return ["powershell", "-NoProfile", "-Command", _windows_script(text, voice, out_path)]
     if eng == "linux":
         exe = shutil.which("espeak-ng") or shutil.which("espeak")
-        return [exe, "-w", out_path, text] if exe else None
+        return [exe, *_espeak_args(voice), "-w", out_path, text] if exe else None
     return None
 
 
 def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str = "auto",
-                 max_chars: int = 600, run=subprocess.run) -> bool:
+                 max_chars: int = 600, run=subprocess.run, voice: dict | None = None) -> bool:
     """Synthesize speech to an OGG/Opus file Telegram can play. Needs ffmpeg and an OS voice; returns False if either
     is missing (the caller then just sends text)."""
     import os
@@ -86,7 +140,7 @@ def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str
     ext = ".aiff" if system == "Darwin" else ".wav"
     raw = tempfile.NamedTemporaryFile(suffix=ext, delete=False).name
     try:
-        cmd = build_tts_file_command(spoken, raw, system, engine)
+        cmd = build_tts_file_command(spoken, raw, system, engine, voice)
         if cmd is None:
             return False
         run(cmd, timeout=120, capture_output=True)
@@ -142,7 +196,7 @@ class Speaker:
             text = self._q.get()
             if text is None:
                 break
-            cmd = build_command(text, self._system, self._v().get("engine", "auto"))
+            cmd = build_command(text, self._system, self._v().get("engine", "auto"), self._v())
             if cmd is None:
                 log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
                 continue
@@ -157,7 +211,7 @@ class Speaker:
         spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)))
         if not spoken:
             return
-        cmd = build_command(spoken, self._system, self._v().get("engine", "auto"))
+        cmd = build_command(spoken, self._system, self._v().get("engine", "auto"), self._v())
         if cmd is None:
             return
         try:

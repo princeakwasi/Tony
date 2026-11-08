@@ -90,14 +90,29 @@
 const $ = id => document.getElementById(id);
 const esc = s => (s||"").replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 
+
+/* ---- voice choice: a deep male voice from the browser's voices (Edge has natural Microsoft voices) ---- */
+let VPREF={voices:[],pitch:1,rate:1}, PICKED=null;
+const MALE=/\b(male|guy|christopher|eric|roger|davis|andrew|brian|ryan|thomas|william|george|james|david|daniel|alex|fred|mark|liam|steffan|tony)\b/i;
+function pickVoice(){const all=(window.speechSynthesis&&speechSynthesis.getVoices())||[];if(!all.length)return null;
+  const en=all.filter(v=>/^en/i.test(v.lang||""));
+  for(const want of (VPREF.voices||[])){const w=String(want).toLowerCase();
+    const hit=en.find(v=>v.name.toLowerCase().includes(w))||all.find(v=>v.name.toLowerCase().includes(w));if(hit)return hit;}
+  return en.find(v=>MALE.test(v.name))||null;}
+function voiceLabel(){return PICKED?PICKED.replace(/^(Microsoft|Google)\s+/,"").split(/\s+Online|\s*\(|\s+-\s/)[0]:"";}
+function sayNow(text){if(!window.speechSynthesis)return;
+  try{const u=new SpeechSynthesisUtterance(text);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
+    u.pitch=Math.max(0.1,Math.min(2,+VPREF.pitch||1));u.rate=Math.max(0.5,Math.min(2,+VPREF.rate||1));
+    speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{const v=pickVoice();PICKED=v?v.name:null;if(typeof paint==="function")paint();if(typeof updateSpeakBtn==="function")updateSpeakBtn();};
 let SPEAK=false;
 try{SPEAK=localStorage.getItem("tony_speak")==="1";}catch(e){}
 function speakText(t){
   if(!SPEAK||!window.speechSynthesis)return;
   const clean=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
-  try{const u=new SpeechSynthesisUtterance(clean.slice(0,600));window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}
+  sayNow(clean.slice(0,600));updateSpeakBtn();
 }
-function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?"🔊 Voice on":"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}
+function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?("🔊 Voice on"+(voiceLabel()?" · "+voiceLabel():"")):"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}
 function addMsg(text, cls){
   const d = document.createElement("div");
   d.className = "msg " + cls; d.textContent = text;
@@ -109,6 +124,7 @@ function addMsg(text, cls){
 async function loadState(){
   try {
     const s = await (await fetch("/api/state")).json();
+    if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;updateSpeakBtn();}
     $("title").textContent = s.name; $("logo").textContent = (s.name||"T")[0];
     document.title = s.name;
     $("m-model").textContent = (s.offline ? "offline · " : "") + s.model;
@@ -193,7 +209,8 @@ $("composer").addEventListener("submit", async e => {
 });
 
 $("speakbtn").addEventListener("click",()=>{SPEAK=!SPEAK;try{localStorage.setItem("tony_speak",SPEAK?"1":"0");}catch(e){}
-  if(!SPEAK&&window.speechSynthesis)window.speechSynthesis.cancel();updateSpeakBtn();});
+  if(!SPEAK&&window.speechSynthesis)window.speechSynthesis.cancel();
+  if(SPEAK)sayNow("Voice online. "+(document.title||"Tony")+" at your service.");updateSpeakBtn();});
 updateSpeakBtn();
 loadState().then(() => { $("greeting").textContent = "Hi, I'm here. Ask me anything, or tell me what to do."; });
 setInterval(loadState, 8000);

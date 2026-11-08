@@ -110,3 +110,31 @@ def test_to_voice_ogg_runs_tts_then_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(speech_out.subprocess, "run", fake_run)
     assert speech_out.to_voice_ogg("hello there", out, system="Darwin", engine="macos", run=fake_run) is True
     assert "say" in calls and "ffmpeg" in calls and (tmp_path / "out.ogg").read_bytes() == b"OGG"
+
+
+DEEP = {"gender": "male", "pitch": 0.8, "rate": 0.95}
+
+
+def test_windows_deep_male_voice():
+    script = build_command("Tony & <co>", "Windows", "auto", DEEP)[-1]
+    assert "SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Male)" in script
+    assert "prosody pitch='low'" in script and "SecurityElement]::Escape" in script  # text is XML-escaped
+    assert "catch { $s.Speak($t) }" in script  # plain speech if SSML isn't supported
+    assert "$s.Rate=-1" in script
+
+
+def test_windows_named_voice_and_normal_pitch():
+    script = build_command("hi", "Windows", "auto", {"os_voice": "Microsoft David Desktop", "pitch": 1.0})[-1]
+    assert "SelectVoice('Microsoft David Desktop')" in script and "prosody" not in script
+
+
+def test_macos_and_linux_voice_options(monkeypatch):
+    assert build_command("hi", "Darwin", "auto", {"os_voice": "Daniel", "rate": 0.9}) == ["say", "-v", "Daniel", "-r", "157", "hi"]
+    monkeypatch.setattr("jarvis.speech_out.shutil.which", lambda n: "/usr/bin/espeak-ng" if "espeak-ng" in n else None)
+    assert build_command("hi", "Linux", "auto", DEEP) == ["/usr/bin/espeak-ng", "-v", "en+m3", "-p", "40", "-s", "166", "hi"]
+
+
+def test_voice_note_file_uses_the_same_voice():
+    from jarvis.speech_out import build_tts_file_command
+    script = build_tts_file_command("hi", r"C:\t\a.wav", "Windows", "auto", DEEP)[-1]
+    assert "SetOutputToWaveFile" in script and "VoiceGender]::Male" in script and "pitch='low'" in script

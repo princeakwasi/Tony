@@ -177,6 +177,14 @@ voice:                           # Tony speaking replies aloud (text-to-speech)
   speak: false                   # true, or run with --speak / toggle with /speak
   engine: auto                   # auto | macos | windows | linux | off
   max_chars: 600                 # don't read out more than this per reply
+  # How Tony sounds: a deep male voice.
+  # Dashboard: uses your browser's voices; Microsoft Edge has natural Microsoft voices (Christopher, Guy, ...).
+  # The first name found on your computer wins.
+  browser_voices: [Christopher, Guy, Eric, Roger, Davis, Andrew, Brian, Ryan, "Google UK English Male", David, Daniel, Alex]
+  pitch: 0.8                     # 1 = normal; lower = deeper (0.5 to 1.5 sounds natural)
+  rate: 0.95                     # 1 = normal speed
+  gender: male                   # terminal/Telegram: pick a male built-in voice
+  os_voice: ""                   # terminal/Telegram: a specific computer voice, e.g. "Microsoft David Desktop" (Windows), "Daniel" (macOS)
   wake:                          # `jarvis voice`: say the wake word, then speak your command (needs the [voice] extra)
     word: hey jarvis             # an openWakeWord built-in model (e.g. "hey jarvis", "alexa"); custom words need a trained model
     sensitivity: 0.5             # 0-1; raise to trigger less, lower to trigger more

@@ -218,3 +218,9 @@ def test_second_launch_opens_the_running_dashboard(monkeypatch, memory, embedder
     monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url))
     assert web.run_service(app2) == web.ALREADY_RUNNING
     assert opened == [srv.url] and "already running" in capsys.readouterr().out
+
+
+def test_state_carries_voice_preferences(server):
+    srv, app = server
+    app.cfg["voice"] = {"browser_voices": ["Christopher", "Guy"], "pitch": 0.8, "rate": 0.95}
+    assert get(srv, "/api/state")["voice"] == {"voices": ["Christopher", "Guy"], "pitch": 0.8, "rate": 0.95}

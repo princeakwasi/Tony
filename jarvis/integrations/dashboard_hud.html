@@ -131,6 +131,21 @@
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>(s||"").replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+/* ---- voice choice: a deep male voice from the browser's voices (Edge has natural Microsoft voices) ---- */
+let VPREF={voices:[],pitch:1,rate:1}, PICKED=null;
+const MALE=/\b(male|guy|christopher|eric|roger|davis|andrew|brian|ryan|thomas|william|george|james|david|daniel|alex|fred|mark|liam|steffan|tony)\b/i;
+function pickVoice(){const all=(window.speechSynthesis&&speechSynthesis.getVoices())||[];if(!all.length)return null;
+  const en=all.filter(v=>/^en/i.test(v.lang||""));
+  for(const want of (VPREF.voices||[])){const w=String(want).toLowerCase();
+    const hit=en.find(v=>v.name.toLowerCase().includes(w))||all.find(v=>v.name.toLowerCase().includes(w));if(hit)return hit;}
+  return en.find(v=>MALE.test(v.name))||null;}
+function voiceLabel(){return PICKED?PICKED.replace(/^(Microsoft|Google)\s+/,"").split(/\s+Online|\s*\(|\s+-\s/)[0]:"";}
+function sayNow(text){if(!window.speechSynthesis)return;
+  try{const u=new SpeechSynthesisUtterance(text);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
+    u.pitch=Math.max(0.1,Math.min(2,+VPREF.pitch||1));u.rate=Math.max(0.5,Math.min(2,+VPREF.rate||1));
+    speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{const v=pickVoice();PICKED=v?v.name:null;if(typeof paint==="function")paint();if(typeof updateSpeakBtn==="function")updateSpeakBtn();};
 let VOICE=false, WAKE=false;
 try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("tony_wake")==="1";}catch(e){}
 
@@ -149,12 +164,13 @@ function addMsg(t,cls){const d=document.createElement("div");d.className="msg "+
 /* ---- text to speech (Voice mode) ---- */
 function speak(t){if(!VOICE||!window.speechSynthesis)return;
   const c=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
-  try{const u=new SpeechSynthesisUtterance(c.slice(0,600));window.speechSynthesis.cancel();window.speechSynthesis.speak(u);}catch(e){}}
+  sayNow(c.slice(0,600));paint();}
 
 /* ---- state ---- */
 async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
+    if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
     const nm=(s.name||"Tony").toUpperCase();
     $("brand").textContent=nm.split("").join(".")+".";
     $("wakebrand").textContent='"HEY '+nm+'"'; $("prompt").dataset.name=nm;
@@ -176,10 +192,11 @@ function renderSystems(prov){
 /* ---- toggles ---- */
 function paint(){
   $("t-voice").classList.toggle("on",VOICE); $("t-wake").classList.toggle("on",WAKE);
-  $("f-voice").textContent=VOICE?"ON":"OFF"; $("f-wake").textContent=WAKE?"ON":"OFF";
+  $("f-voice").textContent=VOICE?("ON"+(voiceLabel()?" · "+voiceLabel().toUpperCase():"")):"OFF"; $("f-wake").textContent=WAKE?"ON":"OFF";
 }
 $("t-voice").onclick=()=>{VOICE=!VOICE;try{localStorage.setItem("tony_voice",VOICE?"1":"0");}catch(e){}
-  if(!VOICE&&window.speechSynthesis)speechSynthesis.cancel();paint();};
+  if(!VOICE&&window.speechSynthesis)speechSynthesis.cancel();
+  if(VOICE)sayNow("Voice online. "+(document.title||"Tony")+" at your service.");paint();};
 $("t-wake").onclick=()=>{WAKE=!WAKE;try{localStorage.setItem("tony_wake",WAKE?"1":"0");}catch(e){}paint();
   if(WAKE)startWake(); else stopWake();};
 
