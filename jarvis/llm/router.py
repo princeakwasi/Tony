@@ -20,7 +20,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
-from .client import AssistantMessage, LLMClient
+from .client import AssistantMessage, LLMClient, error_detail
 
 log = logging.getLogger(__name__)
 
@@ -68,10 +68,11 @@ def classify(e: Exception) -> tuple[str, float | None]:
             retry_after = float(ra) if ra else None
         except (TypeError, ValueError):
             retry_after = None
+    blob = f"{e} {getattr(e, 'body', '') or ''}"  # Gemini's error body is a list the SDK doesn't fold into str(e)
     if retry_after is None:  # Gemini puts it in the body: "retryDelay": "31s"
-        m = re.search(r"retry[_ -]?(?:after|delay)\D{0,6}(\d+(?:\.\d+)?)", str(e), re.I)
+        m = re.search(r"retry[_ -]?(?:after|delay)\D{0,6}(\d+(?:\.\d+)?)", blob, re.I)
         retry_after = float(m.group(1)) if m else None
-    if status == 429 or name == "RateLimitError" or re.search(r"rate.?limit|quota|resource.?exhausted|too many requests", str(e), re.I):
+    if status == 429 or name == "RateLimitError" or re.search(r"rate.?limit|quota|resource.?exhausted|too many requests", blob, re.I):
         return "rate_limit", retry_after
     if status in (401, 403, 404) or name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError"):
         return "disable", None
@@ -165,7 +166,7 @@ class Router:
                         if emitted[0]:
                             raise PartialStreamError(f"{b.label} failed mid-answer: {e}") from e
                         kind, retry_after = classify(e)
-                        log.warning("provider %s (%s) failed for role %s: %s", b.label, kind, role, e)
+                        log.warning("provider %s (%s) failed for role %s: %s", b.label, kind, role, error_detail(e))
                         if kind == "transient" and attempt == 0:
                             self.sleep(0.5)
                             continue
@@ -174,10 +175,10 @@ class Router:
                             st.rate_limited += 1
                             st.cooldown_until, st.reason = now + (retry_after or RATE_LIMIT_DEFAULT_COOLDOWN), "rate limited"
                         elif kind == "disable":
-                            st.cooldown_until, st.reason = now + DISABLE_COOLDOWN, f"disabled: {str(e)[:80]}"
+                            st.cooldown_until, st.reason = now + DISABLE_COOLDOWN, f"disabled: {error_detail(e)[:80]}"
                         elif kind == "transient":
                             st.cooldown_until, st.reason = now + TRANSIENT_COOLDOWN, "unreachable"
-                        errors.append(f"{b.label}: {kind}: {str(e)[:160]}")
+                        errors.append(f"{b.label}: {kind}: {error_detail(e)[:160]}")
                         break
             now = self.clock()
             waits = []

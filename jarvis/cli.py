@@ -216,7 +216,8 @@ def _doctor(config_path: str | None = None) -> int:
             console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"")
             any_ok = True
         except Exception as e:
-            detail = str(e).splitlines()[0][:120]
+            from jarvis.llm.client import error_detail
+            detail = error_detail(e).splitlines()[0][:220]
             hint = ""
             if "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
                 hint = "  [this key is wrong/expired — create a fresh one]"
@@ -238,15 +239,23 @@ def _doctor(config_path: str | None = None) -> int:
                                "safeguard", "live", "aqa", "research", "computer-use", "antigravity")
                         cand = [m for m in ids
                                 if any(k in m.lower() for k in good) and not any(b in m.lower() for b in bad)]
+                        # newest first (preview builds last), and try the name with and without "models/"
+                        cand.sort(key=lambda m: ("preview" in m, [-int(x) if x.isdigit() else 0
+                                                                  for x in __import__("re").findall(r"\d+", m)]))
+                        tries: list[str] = []
+                        for m in cand:
+                            for form in (m.split("/", 1)[1] if m.startswith("models/") else m, m):
+                                if form not in tries:
+                                    tries.append(form)
                         worked = None
-                        for mid in cand[:8]:
+                        for mid in tries[:12]:
                             try:
                                 c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20)
                                 c2.chat([{"role": "user", "content": "ping"}], temperature=0)
                                 worked = mid
                                 break
-                            except Exception:
-                                continue
+                            except Exception as e3:
+                                console.print(f"             tried {mid}: {error_detail(e3).splitlines()[0][:90]}")
                         if worked:
                             console.print(f"           [green]>>> WORKS:[/green] set {name}'s model to  [bold]{worked}[/bold]")
                         else:

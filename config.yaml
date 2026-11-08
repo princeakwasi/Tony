@@ -36,15 +36,15 @@ money:
 roles:
   chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
     - {provider: groq, model: openai/gpt-oss-120b}
-    - {provider: gemini, model: gemini-2.5-flash}
+    - {provider: gemini, model: gemini-3.5-flash}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
     - {provider: ollama, model: "qwen2.5:7b-instruct"}
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
-    - {provider: gemini, model: gemini-2.5-flash}
+    - {provider: gemini, model: gemini-3.5-flash}
     - {provider: ollama, model: "qwen2.5vl:3b"}
   utility:                       # background jobs: fact extraction, summarisation
     - {provider: groq, model: openai/gpt-oss-20b}
-    - {provider: gemini, model: gemini-2.5-flash}
+    - {provider: gemini, model: gemini-3.5-flash}
     - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct}
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
 

@@ -118,3 +118,23 @@ class LLMClient:
     def embed(self, texts: list[str]) -> list[list[float]]:
         resp = self._client.embeddings.create(model=self.model, input=texts)
         return [d.embedding for d in resp.data]
+
+
+def error_detail(e: Exception) -> str:
+    """Human-readable error text, including the provider's message even when the
+    SDK dropped it. Gemini's OpenAI-compatible API returns errors as a JSON *list*
+    ([{"error": {...}}]); the OpenAI SDK only reads a message from a JSON object,
+    so str(e) is just 'Error code: 404' and the real reason is lost."""
+    text = str(e)
+    body = getattr(e, "body", None)
+    if isinstance(body, list) and body:
+        body = body[0]
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict):
+            msg = err.get("message")
+            status = err.get("status")
+            extra = " - ".join(str(x) for x in (status, msg) if x)
+            if extra and str(msg or "") not in text:
+                text = f"{text} - {extra}"
+    return text
