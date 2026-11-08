@@ -18,6 +18,7 @@ from .parsing import StreamGate, parse_arguments, parse_text_tool_calls
 from .prompts import SYSTEM_PROMPT, memory_block
 
 log = logging.getLogger(__name__)
+activity = logging.getLogger("jarvis.activity")
 
 MAX_TOOL_RESULT = 8000
 Confirm = Callable[[str], bool]
@@ -169,6 +170,8 @@ class Agent:
             if gate and not gate.emitted and answer:
                 stream(answer)
 
+        activity.info("turn: model %s, %d call(s), tools used %s, offered %s", getattr(self.router, "last_used", {}).get("chat", "?"),
+                      llm_calls, used or "none", sorted(known))
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
                                  "model": getattr(self.router, "last_used", {}).get("chat", "")})
@@ -198,12 +201,15 @@ class Agent:
     def _execute(self, name: str, raw_args: str, seen: dict[str, str]) -> str:
         skill = self.registry.get(name)
         if skill is None:
+            activity.info("tool %s: unknown tool (not offered or doesn't exist)", name)
             return f"ERROR: unknown tool '{name}'."
         args, err = parse_arguments(raw_args)
         if err:
+            activity.info("tool %s: unreadable arguments: %s", name, err)
             return f"ERROR: {err}. Call {name} again with a valid JSON object."
         problems = self.registry.validate(name, args)
         if problems:
+            activity.info("tool %s: invalid arguments: %s", name, "; ".join(problems)[:300])
             return f"ERROR: invalid arguments for {name}: {'; '.join(problems)}. Fix them and call again."
 
         key = f"{name}:{json.dumps(args, sort_keys=True)}"
@@ -213,6 +219,7 @@ class Agent:
         desc = skill.describe_call(args)
         if self.approval.needs(name, skill, args) and not self.confirm(desc):
             self.on_event("denied", {"tool": name, "desc": desc})
+            activity.info("tool %s: declined by the user (or the approval box wasn't answered)", name)
             seen[key] = "denied"
             return "The user declined this action. Do not retry it; ask what they want instead."
 
@@ -228,6 +235,7 @@ class Agent:
         if len(result) > MAX_TOOL_RESULT:
             result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
         seen[key] = result
+        activity.info("tool %s: %s", name, "ok" if ok else " ".join(result.split())[:400])
         self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})
         return result
 

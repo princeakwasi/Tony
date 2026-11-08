@@ -173,3 +173,24 @@ def test_history_tail_starts_at_a_user_turn(memory, embedder):
                      {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
     assert agent._history_tail(1000)[0]["role"] == "user"
     assert agent._history_tail(0) == []
+
+
+def test_activity_log_records_offered_used_errors_and_denials(memory, embedder, tmp_path, monkeypatch, capsys):
+    import logging
+    from jarvis import logfile
+    for lg in (logging.getLogger(), logging.getLogger(logfile.ACTIVITY)):  # fresh handler for this test's file
+        for h in [h for h in lg.handlers if getattr(h, "_tony", False)]:
+            lg.removeHandler(h)
+    monkeypatch.setenv("JARVIS_LOG_FILE", str(tmp_path / "tony.log"))
+    logfile.setup_file_logging()
+    llm = ScriptedLLM([call("calculator", '{"expr": "1"}'), call("delete_file", '{"path": "x.txt"}', id="c2"), "done"])
+    agent = make_agent(memory, embedder, llm, confirm=lambda d: False)
+    agent.run("compute and delete")
+    for h in logging.getLogger(logfile.ACTIVITY).handlers:
+        h.flush()
+    text = logfile.tail()
+    assert "tool calculator: invalid arguments" in text
+    assert "tool delete_file: declined by the user" in text
+    assert "turn: model" in text and "offered" in text and "compute and delete" not in text  # no message text
+    from jarvis.cli import main
+    assert main(["logs", "5"]) == 0 and "turn: model" in capsys.readouterr().out

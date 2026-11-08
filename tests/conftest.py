@@ -69,3 +69,8 @@ def _no_personal_settings(tmp_path, monkeypatch):
 def _no_real_desktop(tmp_path, monkeypatch):
     """Tests must not write draft text files to a real Desktop."""
     monkeypatch.setattr("jarvis.skills.blog.desktop_dir", lambda: tmp_path / "Desktop")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_log_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_LOG_FILE", str(tmp_path / "tony.log"))

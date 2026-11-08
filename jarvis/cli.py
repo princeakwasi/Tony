@@ -363,6 +363,12 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     from jarvis.config import load_env_file
     load_env_file()  # read ~/.jarvis/env so API keys work however Tony is launched
+    from jarvis.logfile import setup_file_logging, tail
+    if argv[:1] == ["logs"]:
+        n = int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 40
+        print(tail(n))
+        return 0
+    setup_file_logging()
     if argv[:1] == ["google-auth"]:
         from jarvis.config import load_config
         from jarvis.integrations.google_auth import GoogleAuthError, from_config
