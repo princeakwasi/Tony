@@ -223,6 +223,17 @@ def _doctor(config_path: str | None = None) -> int:
             elif "Connection" in detail or "connect" in detail.lower():
                 hint = "  [can't reach it — offline, or the service isn't running]"
             console.print(f"  [red]FAIL[/red]  {name:11} {model_for[name]}{shown}\n           {detail}{hint}")
+            if "404" in detail or "does not exist" in detail or "not found" in detail.lower():
+                try:
+                    from openai import OpenAI
+                    oc = OpenAI(base_url=pcfg["base_url"], api_key=key or "x", timeout=20, max_retries=0)
+                    ids = sorted(m.id for m in oc.models.list().data)
+                    if ids:
+                        console.print(f"           models your {name} key CAN use:")
+                        for mid in ids[:30]:
+                            console.print(f"             - {mid}")
+                except Exception as e2:
+                    console.print(f"           (couldn't list models: {str(e2).splitlines()[0][:80]})")
 
     console.print("")
     if any_ok:
