@@ -8,6 +8,7 @@ import importlib
 import inspect
 import logging
 import pkgutil
+import re
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -97,7 +98,9 @@ class SkillRegistry:
         """Pinned skills + skills used in the previous turn (so follow-ups like 'now email it' keep their tools)
         + top-k by relevance."""
         pinned = [s for s in self.skills.values() if s.always_offer]
-        pinned += [self.skills[n] for n in dict.fromkeys(sticky) if n in self.skills and not self.skills[n].always_offer]
+        pinned += [s for s in self.skills.values()
+                   if not s.always_offer and s.triggers and re.search(s.triggers, query, re.I)]
+        pinned += [self.skills[n] for n in dict.fromkeys(sticky) if n in self.skills and self.skills[n] not in pinned]
         rest = [s for s in self.skills.values() if s not in pinned]
         if len(rest) <= k:
             return pinned + rest

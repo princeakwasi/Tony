@@ -41,6 +41,7 @@ class WorldClock(Skill):
     name = "world_clock"
     keywords = "time zone timezone clock night morning what time is it now right abroad city country local"
     description = "Current local time in another city or country, and the time difference from here."
+    triggers = r"\btime\b.*\b(in|at)\b|\btime ?zones?\b|\bclock\b|\bwhat(?:'s| is) the time\b|\bwhat time\b"
     parameters = {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}
 
     def run(self, place: str) -> str:

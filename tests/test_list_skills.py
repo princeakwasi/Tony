@@ -31,3 +31,19 @@ def test_how_many_skills_offers_list_skills():
     reg = _reg()
     for q in ("how many skills do you have", "what can you do", "list your abilities"):
         assert "list_skills" in [s.name for s in reg.select(q, 6)], q
+
+
+def test_time_questions_get_the_clock_not_create_skill():
+    reg = _reg()
+    for q in ("what time is it", "what time is it in London", "what's the time", "time in Tokyo now"):
+        names = [s.name for s in reg.select(q, 6)]
+        assert "world_clock" in names and "create_skill" not in names, (q, names)
+
+
+def test_create_skill_only_offered_when_asked_about_skills():
+    reg = _reg()
+    for q in ("create a skill that converts cedis to dollars", "can you write your own skills",
+              "build yourself a new tool"):
+        assert "create_skill" in [s.name for s in reg.select(q, 6)], q
+    for q in ("remind me to call mum at 5pm", "what's the weather in Accra", "add a task: buy milk"):
+        assert "create_skill" not in [s.name for s in reg.select(q, 6)], q

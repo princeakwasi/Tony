@@ -60,7 +60,7 @@ def test_validate_bad_schema():
 # ---------- create_skill ----------
 def test_create_skill_installs_and_runs(ctx, tmp_path):
     skill = CreateSkill(ctx)
-    assert skill.risky and skill.always_offer
+    assert skill.risky and not skill.always_offer and skill.triggers  # offered only when the request is about skills
     desc = skill.describe_call({"name": "greet_by_name", "description": "Greet.", "code": GOOD})
     assert "NEW self-written skill 'greet_by_name'" in desc and "Hello, {who}" in desc
     out = skill.run(name="greet_by_name", description="Greet.", code=GOOD)

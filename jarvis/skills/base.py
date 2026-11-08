@@ -23,6 +23,7 @@ class Skill:
     risky: ClassVar[bool] = False       # requires user confirmation before running
     always_offer: ClassVar[bool] = False  # bypass relevance selection (keep this rare)
     keywords: ClassVar[str] = ""          # extra retrieval terms/synonyms; not shown to the model
+    triggers: ClassVar[str] = ""          # regex (case-insensitive): always offer this skill when the request matches
 
     def __init__(self, ctx: SkillContext):
         self.ctx = ctx

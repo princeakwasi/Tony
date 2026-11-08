@@ -64,9 +64,10 @@ class CreateSkill(Skill):
     name = "create_skill"
     description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet. Provide the "
                    "full Python source of one Skill subclass in `code`. The user is shown the code and must approve it before "
-                   "anything is saved or run. Use when the user asks you to build/add yourself a new skill or ability.")
+                   "anything is saved or run. Use ONLY when the user explicitly asks you to build/add yourself a new skill "
+                   "or ability - never just to answer a question you lack a tool for (say so, or use web_search).")
     keywords = "create add make new skill ability capability extend yourself write code teach yourself tool plugin"
-    always_offer = True
+    triggers = r"\bskills?\b|\babilit|\bcapabilit|\bplugin|\bteach yourself|\bextend yourself|\b(new|own|a) tool\b"
     risky = True
     parameters = {
         "type": "object",
