@@ -241,6 +241,7 @@ def test_state_carries_boot_settings(server):
     srv, app = server
     b = get(srv, "/api/state")["boot"]
     assert b["enabled"] and b["full"] == "daily" and b["music"] and b["clap"] and "tony" in b["wake_words"]
+    assert b["claps"] == 1  # a single clap powers up by default
     app.cfg["dashboard"] = {"boot": {"enabled": False, "wake_words": ["jarvis"]}}
     b = get(srv, "/api/state")["boot"]
     assert not b["enabled"] and b["wake_words"] == ["jarvis"]

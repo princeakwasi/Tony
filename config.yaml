@@ -163,7 +163,8 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
     enabled: true
     full: daily                  # daily = full sequence on the first launch of the day, quick after | always | never
     music: true                  # boot music (Kevin MacLeod, CC BY 4.0; credit shown on screen)
-    clap: true                   # listen for a double clap on the start-up screen
+    clap: true                   # listen for a clap on the start-up screen
+    claps: 1                     # 1 = a single clap powers up | 2 = two claps (fewer accidental wake-ups from bangs)
     wake_words: [tony, hey tony, wake up]   # say one of these to power up (uses the browser's speech recognition)
 
 telegram:                        # `jarvis telegram` or `jarvis --telegram`; token in env TELEGRAM_BOT_TOKEN

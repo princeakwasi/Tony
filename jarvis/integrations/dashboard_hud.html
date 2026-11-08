@@ -127,7 +127,7 @@
 <div id="bt" aria-label="Tony start-up screen">
   <div class="bt-stage" id="bt-s-orb">
     <button id="bt-orb" type="button">INITIALISE</button>
-    <div class="bt-hint">CLICK, CLAP TWICE, OR SAY "TONY" TO POWER UP</div>
+    <div class="bt-hint">CLICK, CLAP, OR SAY "TONY" TO POWER UP</div>
     <div class="bt-listen" id="bt-listen" aria-live="polite"></div>
   </div>
   <div class="bt-stage" id="bt-s-bar" hidden>
@@ -396,7 +396,7 @@ paint();
 if(WAKE)startWake();
 
 /* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
-const BOOTCFG={enabled:true,full:"daily",music:true,clap:true,wake_words:["tony","hey tony","wake up"]};
+const BOOTCFG={enabled:true,full:"daily",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"]};
 let BOOTING=true, POWERED=false, PENDING_SAY=null, BT_STREAM=null, BT_ACTX=null, BT_CLAP=null, BT_REC=null;
 const BT_MUSIC_VOL=0.55, BT_AMBIENT_VOL=0.12, BT_DUCK_VOL=0.08;
 function bootSay(t){if(BOOTING){PENDING_SAY=t;return;}speak(t);}   // the brief waits until Tony is up
@@ -429,14 +429,24 @@ async function btStartListening(){
       if(!BOOTING||POWERED){btStopListening();return;}
       BT_ACTX=new AudioContext();if(BT_ACTX.state==="suspended"){try{await BT_ACTX.resume();}catch(e){}}
       const an=BT_ACTX.createAnalyser();an.fftSize=1024;BT_ACTX.createMediaStreamSource(BT_STREAM).connect(an);
-      const buf=new Float32Array(an.fftSize);let floor=0.01,last=0,first=0;
+      const buf=new Float32Array(an.fftSize);let floor=0.01,last=0,first=0,cand=null,prev=0;
+      const onClap=now=>{   // a confirmed clap
+        if((BOOTCFG.claps||1)<=1){btClapFx(true);powerUp("clap");return;}
+        if(first&&now-first>=180&&now-first<=1000){first=0;btClapFx(true);powerUp("clap");}else{first=now;btClapFx(false);}};
       BT_CLAP=setInterval(()=>{an.getFloatTimeDomainData(buf);let peak=0,sum=0;
         for(let i=0;i<buf.length;i++){const a=Math.abs(buf[i]);if(a>peak)peak=a;sum+=buf[i]*buf[i];}
-        const rms=Math.sqrt(sum/buf.length),now=performance.now();
-        if(!(peak>0.25&&rms>Math.max(0.02,floor*4)&&now-last>150)){floor=floor*0.98+rms*0.02;return;}
-        last=now;   // a sharp, loud transient: a clap. Two within ~1s powers up (one bang won't)
-        if(first&&now-first>=180&&now-first<=1000){first=0;btClapFx(true);powerUp("clap");}else{first=now;btClapFx(false);}},25);
-      if(BT_ACTX.state==="running")parts.push("a double clap");
+        const rms=Math.sqrt(sum/buf.length),now=performance.now(),before=prev;prev=rms;
+        if(cand){   // a clap: loud for an instant, then the room stays quiet. Speech or music comes back loud: ignored
+          const dt=now-cand.t;
+          if(rms<cand.rms*0.4){if(++cand.q>=4){const t=cand.t;cand=null;onClap(t);}}   // ~0.1s of quiet after it
+          else if(dt>60)cand=null;   // still loud after the first instant: not a clap
+          else cand.q=0;
+          if(cand&&dt>320)cand=null;
+          return;}
+        // a candidate must burst out of quiet: sustained sound that gets louder doesn't count
+        if(peak>0.25&&rms>Math.max(0.02,floor*4)&&before<Math.max(0.02,floor*2.5)&&now-last>150){cand={t:now,rms,q:0};last=now;return;}
+        floor=floor*0.98+rms*0.02;},25);
+      if(BT_ACTX.state==="running")parts.push((BOOTCFG.claps||1)<=1?"a clap":"a double clap");
     }catch(e){/* no mic or permission refused: clicking still works */}
   }
   const SRx=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -456,7 +466,7 @@ function btClapFx(second){   // visible feedback, so you know Tony heard the cla
   const r=document.createElement("span");r.className="bt-ripple"+(second?" big":"");orb.appendChild(r);
   setTimeout(()=>r.remove(),1100);
   if(!second){btListen("👏 Clap again");clearTimeout(BT_CLAP_RESET);
-    BT_CLAP_RESET=setTimeout(()=>{if(BOOTING&&!POWERED)btListen("🎙 Listening for a double clap or “Tony”");},1300);}
+    BT_CLAP_RESET=setTimeout(()=>{if(BOOTING&&!POWERED)btListen("🎙 Listening for a double clap");},1300);}
 }
 window.btClapFx=btClapFx;
 function btStopListening(){
@@ -503,6 +513,9 @@ function bootInit(){
   const sp=btEl("bt-spokes");for(let i=0;i<16;i++){const a=i*Math.PI/8;
     sp.insertAdjacentHTML("beforeend",'<line class="bt-spoke" x1="'+Math.cos(a)*68+'" y1="'+Math.sin(a)*68+'" x2="'+Math.cos(a)*94+'" y2="'+Math.sin(a)*94+'"/>');}
   btEl("bt-name").textContent=(document.title||"Tony").toUpperCase().split("").join(".")+".";
+  const hint=document.querySelector("#bt .bt-hint");
+  if(hint)hint.textContent=(BOOTCFG.clap?((BOOTCFG.claps||1)<=1?"CLICK, CLAP, OR ":"CLICK, CLAP TWICE, OR "):"CLICK OR ")+
+    "SAY \""+String((BOOTCFG.wake_words||["tony"])[0]).toUpperCase()+"\" TO POWER UP";
   const h=new Date().getHours();btEl("bt-online").textContent="SYSTEMS ONLINE · "+(h<12?"GOOD MORNING":h<17?"GOOD AFTERNOON":"GOOD EVENING");
   if(!POWERED){btEl("bt-orb").focus();btStartListening();}
 }
