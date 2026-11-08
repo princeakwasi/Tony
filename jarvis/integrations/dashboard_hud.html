@@ -393,7 +393,7 @@ $("send").onclick=sendMsg;
 $("input").addEventListener("keydown",e=>{if(e.key==="Enter")sendMsg();});
 
 paint();
-if(WAKE)startWake();
+// hands-free ("Hey Tony") starts once the start-up screen is done: see btFinish/bootInit
 
 /* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
 const BOOTCFG={enabled:true,full:"daily",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"]};
@@ -506,9 +506,11 @@ function btFinish(){
   const bt=btEl("bt");bt.classList.add("done");setTimeout(()=>{bt.hidden=true;},900);
   if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}
   const inp=document.getElementById("input");if(inp)inp.focus();
+  if(WAKE)startWake();   // only one speech listener at a time: hands-free begins after start-up
 }
 function bootInit(){
-  if(!BOOTCFG.enabled){BOOTING=false;btEl("bt").hidden=true;if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}return;}
+  if(!BOOTCFG.enabled){BOOTING=false;btEl("bt").hidden=true;if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}
+    if(WAKE)startWake();return;}
   const bar=btEl("bt-bar");for(let i=0;i<22;i++)bar.appendChild(document.createElement("i"));
   const sp=btEl("bt-spokes");for(let i=0;i<16;i++){const a=i*Math.PI/8;
     sp.insertAdjacentHTML("beforeend",'<line class="bt-spoke" x1="'+Math.cos(a)*68+'" y1="'+Math.sin(a)*68+'" x2="'+Math.cos(a)*94+'" y2="'+Math.sin(a)*94+'"/>');}
