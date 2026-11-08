@@ -230,7 +230,7 @@ def test_state_carries_voice_preferences(server):
 
 def test_static_sounds_served_and_nothing_else(server):
     srv, _ = server
-    r = httpx.get(srv.url + "/static/sounds/boot-music.mp3", timeout=5)
+    r = httpx.get(srv.url + "/static/sounds/ambient.mp3", timeout=5)
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(r.content) > 100_000
     for bad in ("/static/../web.py", "/static/sounds/../../web.py", "/static/%2e%2e/web.py", "/static/web.py",
                 "/static/sounds/nope.mp3", "/static/sounds/x.exe"):

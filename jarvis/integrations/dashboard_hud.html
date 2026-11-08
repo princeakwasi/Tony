@@ -155,8 +155,7 @@
     </svg>
   </div>
   <div class="bt-skip" id="bt-skip" hidden>CLICK / ESC TO SKIP</div>
-  <div class="bt-credit">Music: Kevin MacLeod (incompetech.com), CC BY 4.0</div>
-  <audio id="bt-music" src="/static/sounds/boot-music.mp3" preload="auto"></audio>
+  <div class="bt-credit">Background music: Kevin MacLeod (incompetech.com), CC BY 4.0</div>
   <audio id="bt-ambient" src="/static/sounds/ambient.mp3" preload="auto" loop></audio>
 </div>
 
@@ -396,21 +395,37 @@ paint();
 // hands-free ("Hey Tony") starts once the start-up screen is done: see btFinish/bootInit
 
 /* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
-const BOOTCFG={enabled:true,full:"always",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"]};
+const BOOTCFG={enabled:true,full:"always",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"],
+  intro:"{greeting}. Allow me to introduce myself. I am {name}, your virtual artificial intelligence. All systems are online."};
+let INTRO_SPEAKING=false;
 let BOOTING=true, POWERED=false, PENDING_SAY=null, BT_STREAM=null, BT_ACTX=null, BT_CLAP=null, BT_REC=null;
-const BT_MUSIC_VOL=0.55, BT_AMBIENT_VOL=0.12, BT_DUCK_VOL=0.08;
-function bootSay(t){if(BOOTING){PENDING_SAY=t;return;}speak(t);}   // the brief waits until Tony is up
+const BT_AMBIENT_VOL=0.18, BT_DUCK_VOL=0.06;
+function bootSay(t){if(BOOTING||INTRO_SPEAKING){PENDING_SAY=t;return;}speak(t);}   // the brief waits until Tony is up
 function btEl(id){return document.getElementById(id);}
 function btListen(msg){const e=btEl("bt-listen");if(e)e.textContent=msg;}
 function btFade(a,ms){if(!a||a.paused)return;const v0=a.volume;let i=0;const t=setInterval(()=>{a.volume=Math.max(0,v0*(1-++i/15));
   if(i>=15){clearInterval(t);a.pause();}},(ms||1500)/15);}
-function btDuck(){const m=btEl("bt-music"),a=btEl("bt-ambient");if(m&&!m.paused)m.volume=Math.min(m.volume,BT_DUCK_VOL);btFade(a,600);}
+function btDuck(){const a=btEl("bt-ambient");if(a&&!a.paused)a.volume=Math.min(a.volume,BT_DUCK_VOL);}
+function btIntro(){   // Tony introduces himself in his own (chosen) voice, then the brief follows
+  const txt=String(BOOTCFG.intro||"").trim();if(!txt||!window.speechSynthesis)return false;
+  const h=new Date().getHours(),g=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
+  const line=txt.replace(/\{greeting\}/g,g).replace(/\{name\}/g,document.title||"Tony");
+  INTRO_SPEAKING=true;
+  const done=()=>{if(!INTRO_SPEAKING)return;INTRO_SPEAKING=false;btFade(btEl("bt-ambient"),1500);
+    if(!BOOTING&&PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}};
+  try{const u=new SpeechSynthesisUtterance(line);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
+    u.pitch=Math.max(0.1,Math.min(2,vPitch()));u.rate=Math.max(0.5,Math.min(2,vRate()));
+    u.onstart=btDuck;u.onend=done;
+    u.onerror=e=>{INTRO_SPEAKING=false;if(e&&e.error==="not-allowed")needTap();else done();};
+    speechSynthesis.cancel();speechSynthesis.speak(u);window.__introLine=line;
+  }catch(e){INTRO_SPEAKING=false;return false;}
+  return true;}
 function needTap(){   // the browser blocked sound (Tony woke by clap/voice, not a click): one tap catches up
   if(btEl("bt-tap"))return;const b=document.createElement("button");b.id="bt-tap";b.textContent="🔊 Tap anywhere for sound";
   document.body.appendChild(b);
   const go=()=>{document.removeEventListener("click",go,true);b.remove();
-    const m=btEl("bt-music");if(BOOTCFG.music&&m&&BOOTING)m.play().catch(()=>{});   // music only while starting up
-    if(PENDING_SAY&&!BOOTING){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}};   // else btFinish speaks it
+    if(BOOTING){const a=btEl("bt-ambient");if(BOOTCFG.music&&a)a.play().catch(()=>{});btIntro();}   // catch up the start-up
+    else if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}};
   document.addEventListener("click",go,true);}
 function btPlay(a,v){if(!a)return Promise.resolve(false);a.volume=v;a.currentTime=0;a.muted=false;
   return a.play().then(()=>true).catch(()=>{needTap();return false;});}
@@ -483,9 +498,9 @@ function powerUp(how){
   const today=new Date().toISOString().slice(0,10);let last="";try{last=localStorage.getItem("tony_boot_day")||"";}catch(e){}
   const full=BOOTCFG.full==="always"||(BOOTCFG.full==="daily"&&last!==today);
   try{localStorage.setItem("tony_boot_day",today);}catch(e){}
-  if(BOOTCFG.music&&BOOTCFG.full!=="never"){const m=btEl("bt-music"),a=btEl("bt-ambient");
-    btPlay(m,BT_MUSIC_VOL);btPlay(a,BT_AMBIENT_VOL);
-    m.addEventListener("ended",()=>btFade(a),{once:true});setTimeout(()=>btFade(a),7000);}
+  if(BOOTCFG.full!=="never"){
+    if(BOOTCFG.music){const a=btEl("bt-ambient");btPlay(a,BT_AMBIENT_VOL);setTimeout(()=>{if(!INTRO_SPEAKING)btFade(a);},12000);}
+    btIntro();}
   const LOG=["LOADING MEMORY .... <b>OK</b>","AI ENGINES .... <b>OK</b>","SKILLS "+(window.__skills||"")+" .... <b>OK</b>",
              "SCHEDULE &amp; REMINDERS .... <b>OK</b>","PREPARING YOUR BRIEF ...."];
   const bar=btEl("bt-bar"),log=btEl("bt-log");
@@ -504,7 +519,7 @@ function powerUp(how){
 function btFinish(){
   if(!BOOTING)return;BOOTING=false;if(window.__btTick)clearInterval(window.__btTick);
   const bt=btEl("bt");bt.classList.add("done");setTimeout(()=>{bt.hidden=true;},900);
-  if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}
+  if(PENDING_SAY&&!INTRO_SPEAKING){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}   // else after the intro
   const inp=document.getElementById("input");if(inp)inp.focus();
   if(WAKE)startWake();   // only one speech listener at a time: hands-free begins after start-up
 }
