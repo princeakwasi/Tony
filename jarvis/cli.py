@@ -232,6 +232,25 @@ def _doctor(config_path: str | None = None) -> int:
                         console.print(f"           models your {name} key CAN use:")
                         for mid in ids[:30]:
                             console.print(f"             - {mid}")
+                        # probe candidates to find a model string that actually answers a chat
+                        good = ("flash", "pro", "gpt", "llama", "qwen", "gemma", "mixtral", "instruct", "chat")
+                        bad = ("image", "tts", "audio", "embed", "guard", "whisper", "vision",
+                               "safeguard", "live", "aqa", "research", "computer-use", "antigravity")
+                        cand = [m for m in ids
+                                if any(k in m.lower() for k in good) and not any(b in m.lower() for b in bad)]
+                        worked = None
+                        for mid in cand[:8]:
+                            try:
+                                c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20)
+                                c2.chat([{"role": "user", "content": "ping"}], temperature=0)
+                                worked = mid
+                                break
+                            except Exception:
+                                continue
+                        if worked:
+                            console.print(f"           [green]>>> WORKS:[/green] set {name}'s model to  [bold]{worked}[/bold]")
+                        else:
+                            console.print("           (none of those answered a chat — the key may be the wrong type)")
                 except Exception as e2:
                     console.print(f"           (couldn't list models: {str(e2).splitlines()[0][:80]})")
 
