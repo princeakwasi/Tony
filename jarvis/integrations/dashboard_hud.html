@@ -396,7 +396,7 @@ paint();
 // hands-free ("Hey Tony") starts once the start-up screen is done: see btFinish/bootInit
 
 /* ---- start-up screen: INITIALISE by click/Enter, a double clap, or saying "Tony" ---- */
-const BOOTCFG={enabled:true,full:"daily",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"]};
+const BOOTCFG={enabled:true,full:"always",music:true,clap:true,claps:1,wake_words:["tony","hey tony","wake up"]};
 let BOOTING=true, POWERED=false, PENDING_SAY=null, BT_STREAM=null, BT_ACTX=null, BT_CLAP=null, BT_REC=null;
 const BT_MUSIC_VOL=0.55, BT_AMBIENT_VOL=0.12, BT_DUCK_VOL=0.08;
 function bootSay(t){if(BOOTING){PENDING_SAY=t;return;}speak(t);}   // the brief waits until Tony is up

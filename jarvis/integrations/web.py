@@ -175,7 +175,7 @@ class Dashboard:
 
     def _boot(self) -> dict:
         b = (self.app.cfg.get("dashboard", {}) or {}).get("boot", {}) or {}
-        return {"enabled": bool(b.get("enabled", True)), "full": str(b.get("full", "daily")),
+        return {"enabled": bool(b.get("enabled", True)), "full": str(b.get("full", "always")),
                 "music": bool(b.get("music", True)), "clap": bool(b.get("clap", True)),
                 "claps": 2 if int(b.get("claps", 1) or 1) >= 2 else 1,
                 "wake_words": list(b.get("wake_words") or ["tony", "hey tony", "wake up"])}

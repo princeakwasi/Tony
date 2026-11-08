@@ -161,7 +161,7 @@ dashboard:                       # `jarvis dashboard` or `jarvis --dashboard`: a
   theme: hud                     # clean | hud (sci-fi heads-up display); or open /?theme=hud to try it
   boot:                          # the HUD's start-up screen (INITIALISE): click, double-clap or say "Tony" to power up
     enabled: true
-    full: daily                  # daily = full sequence on the first launch of the day, quick after | always | never
+    full: always                 # always = all four stages every launch | daily = full on the first launch of the day, quick after | never
     music: true                  # boot music (Kevin MacLeod, CC BY 4.0; credit shown on screen)
     clap: true                   # listen for a clap on the start-up screen
     claps: 1                     # 1 = a single clap powers up | 2 = two claps (fewer accidental wake-ups from bangs)
