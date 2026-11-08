@@ -110,6 +110,14 @@
   .bt-sub{font-size:8px;letter-spacing:.35em;fill:#5f8a93}
   .bt-spoke{stroke:#35d6e8;stroke-width:3;opacity:.9}
   .bt-core{fill:#bff6ff;filter:drop-shadow(0 0 18px #35d6e8) drop-shadow(0 0 40px #35d6e8)}
+  /* each heard clap: the orb flashes and a ripple spreads; the second one bursts */
+  #bt-orb{position:relative}
+  #bt-orb.bt-hit{animation:none;box-shadow:0 0 90px rgba(191,246,255,.9),inset 0 0 60px rgba(191,246,255,.6);color:#e8fbff}
+  .bt-ripple{position:absolute;inset:-2px;border-radius:50%;border:2px solid #bff6ff;pointer-events:none;animation:bt-ripple .7s ease-out forwards}
+  .bt-ripple.big{border-width:3px;animation-duration:1s}
+  @keyframes bt-ripple{from{transform:scale(1);opacity:1}to{transform:scale(2.4);opacity:0}}
+  .bt-ripple.big{animation-name:bt-burst}
+  @keyframes bt-burst{from{transform:scale(1);opacity:1}to{transform:scale(4);opacity:0}}
   #bt-tap{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:101;background:#061018;border:1px solid #35d6e8;
           color:#e8fbff;padding:9px 16px;font-size:12px;letter-spacing:.1em;cursor:pointer;font-family:inherit}
   @media (max-width:600px){#bt-orb{width:150px;height:150px}.bt-hint{bottom:18%}}
@@ -427,7 +435,7 @@ async function btStartListening(){
         const rms=Math.sqrt(sum/buf.length),now=performance.now();
         if(!(peak>0.25&&rms>Math.max(0.02,floor*4)&&now-last>150)){floor=floor*0.98+rms*0.02;return;}
         last=now;   // a sharp, loud transient: a clap. Two within ~1s powers up (one bang won't)
-        if(first&&now-first>=180&&now-first<=1000){first=0;powerUp("clap");}else first=now;},25);
+        if(first&&now-first>=180&&now-first<=1000){first=0;btClapFx(true);powerUp("clap");}else{first=now;btClapFx(false);}},25);
       if(BT_ACTX.state==="running")parts.push("a double clap");
     }catch(e){/* no mic or permission refused: clicking still works */}
   }
@@ -441,6 +449,16 @@ async function btStartListening(){
   }
   if(BOOTING&&!POWERED)btListen(parts.length?"🎙 Listening for "+parts.join(" or "):"");
 }
+let BT_CLAPS_SEEN=0, BT_CLAP_RESET=null;
+function btClapFx(second){   // visible feedback, so you know Tony heard the clap
+  BT_CLAPS_SEEN++;const orb=btEl("bt-orb");if(!orb)return;
+  orb.classList.add("bt-hit");setTimeout(()=>orb.classList.remove("bt-hit"),180);
+  const r=document.createElement("span");r.className="bt-ripple"+(second?" big":"");orb.appendChild(r);
+  setTimeout(()=>r.remove(),1100);
+  if(!second){btListen("👏 Clap again");clearTimeout(BT_CLAP_RESET);
+    BT_CLAP_RESET=setTimeout(()=>{if(BOOTING&&!POWERED)btListen("🎙 Listening for a double clap or “Tony”");},1300);}
+}
+window.btClapFx=btClapFx;
 function btStopListening(){
   if(BT_CLAP){clearInterval(BT_CLAP);BT_CLAP=null;}
   if(BT_STREAM){BT_STREAM.getTracks().forEach(t=>t.stop());BT_STREAM=null;}
@@ -462,9 +480,9 @@ function powerUp(how){
              "SCHEDULE &amp; REMINDERS .... <b>OK</b>","PREPARING YOUR BRIEF ...."];
   const bar=btEl("bt-bar"),log=btEl("bt-log");
   const T=BOOTCFG.full==="never"?{bar:0,rings:0,end:0}:full?{bar:1800,rings:3400,end:4800}:{bar:0,rings:0,end:1100};
-  const t0=Date.now();
+  const t0=Date.now()+(how==="clap"?400:0);   // after a clap, let the burst show before the sequence starts
   setTimeout(()=>{btEl("bt").addEventListener("click",btFinish);btEl("bt-skip").hidden=false;},350);
-  const tick=setInterval(()=>{const t=Date.now()-t0;
+  const tick=setInterval(()=>{const t=Date.now()-t0;if(t<0)return;
     if(t<T.bar){btShow("bt-s-bar");const n=Math.round(22*Math.min(1,t/(T.bar-200)));
       [...bar.children].forEach((c,i)=>c.classList.toggle("on",i<n));
       log.innerHTML=LOG.slice(0,Math.min(LOG.length,1+Math.floor(t/(T.bar/LOG.length)))).join("<br>");}
