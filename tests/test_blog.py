@@ -579,3 +579,35 @@ def test_drafting_uses_writer_role_when_configured(ctx, monkeypatch):
     ctx.router = Router({"chat": [chat], "writer": [writer]})
     assert blog.BlogDraftPost(ctx).run(topic="Cedi").startswith("Draft #")
     assert writer.calls and not chat.calls  # Groq's daily tokens are left for conversation
+
+
+def test_blogger_saves_are_paced_and_capped(ctx):
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=2, blogger_save_spacing_seconds=120)
+    t = [1_000_000.0]
+    slept = []
+    now = lambda: t[0]
+    blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)  # first save: no wait
+    blog.record_blogger_save(ctx, now=now)
+    t[0] += 30
+    blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)  # 30s after the last one: waits the other 90s
+    assert slept == [90.0]
+    blog.record_blogger_save(ctx, now=now)
+    with pytest.raises(SkillError, match="daily Blogger limit reached \\(2 drafts per 24 hours"):
+        blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)
+    t[0] += 86400  # a day later the limit has reset
+    blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)
+
+
+def test_sync_sends_local_drafts_to_blogger(ctx, signed_in, monkeypatch):
+    pd = personal(ctx.memory)
+    a = pd.add_blog_draft(topic="a", title="Older", html="<p>a</p>", social="", warnings="")
+    b = pd.add_blog_draft(topic="b", title="Newer", html="<p>b</p>", social="", warnings="")
+    pd.update_blog_post(b, remote_id="already")  # already in Blogger: skipped
+    c = pd.add_blog_draft(topic="c", title="Newest", html="<p>c</p>", social="", warnings="")
+    monkeypatch.setattr(blog, "pace_blogger_saves", lambda ctx: None)
+    sent = []
+    monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
+    out = blog.BlogSyncDrafts(ctx).run()
+    assert sent == ["Older", "Newest"] and "Sent 2 draft(s)" in out
+    assert pd.get_blog_post(a)["remote_id"] == "id-Older" and pd.get_blog_post(c)["remote_id"] == "id-Newest"
+    assert "already in Blogger" in blog.BlogSyncDrafts(ctx).run()

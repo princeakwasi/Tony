@@ -126,6 +126,8 @@ blog:
   daily_draft_time: ""           # e.g. "07:30" -> drafts are prepared daily and you're notified to approve
   drafts_per_day: 1
   save_to_blogger: true           # also save each draft privately in Blogger, so you can review/edit it there
+  blogger_saves_per_day: 5       # max drafts sent into Blogger per 24h (a burst got the new blog flagged by Google)
+  blogger_save_spacing_seconds: 120   # pause between drafts sent into Blogger
   save_method: auto              # auto = Blogger API, falling back to email if Google refuses | api | email
   post_by_email: ""              # Blogger > Settings > Email > 'Post using email' address (secret; set with jarvis set)
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording

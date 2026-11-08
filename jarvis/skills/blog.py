@@ -561,6 +561,35 @@ class BlogDraftBatch(Skill):
         return "\n".join(lines) + "\nAsk the user to review each draft; publish with blog_publish only after they approve."
 
 
+class BlogSyncDrafts(Skill):
+    name = "blog_sync_drafts"
+    description = ("Send drafts that are only saved on this computer into Blogger as private drafts (e.g. ones kept "
+                   "locally while Blogger was refusing, or over the daily limit), respecting the pacing limits.")
+    keywords = "send save sync upload push drafts to blogger local drafts not saved"
+    parameters = {"type": "object", "properties": {"max": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5}}}
+
+    def run(self, max: int = 5) -> str:
+        pd = personal(self.ctx.memory)
+        local = [p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")][::-1][:max]  # oldest first
+        if not local:
+            return "Every draft is already in Blogger (or there are no drafts)."
+        done, notes = [], []
+        for p in local:
+            try:
+                saved = save_blogger_draft(self.ctx, p["title"], p["html"], json.loads(p["labels"] or "[]"))
+            except SkillError as e:
+                notes.append(f"Stopped at draft #{p['id']}: {e}")
+                break
+            if saved["id"]:
+                pd.update_blog_post(p["id"], remote_id=saved["id"])
+                done.append(f"- #{p['id']} {p['title']}: {blogger_edit_url(self.ctx, saved['id'])}")
+            else:
+                done.append(f"- #{p['id']} {p['title']}: sent by email, appears in Blogger drafts shortly")
+        left = len([p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")])
+        return "\n".join(([f"Sent {len(done)} draft(s) to Blogger:"] + done if done else ["No drafts sent."]) + notes
+                         + ([f"{left} draft(s) still only on this computer."] if left else []))
+
+
 # ------------------------------------------------------------------- publishing
 
 def blogger_request(ctx, method: str, path: str, **kw) -> dict:
@@ -642,17 +671,50 @@ def find_blogger_draft(ctx, title: str, wait: float = 40.0, sleep=time.sleep) ->
         sleep(5)
 
 
+def _save_log(ctx) -> list[float]:
+    try:
+        return [float(t) for t in json.loads(ctx.memory.kv_get("blog:blogger_saves", "[]") or "[]")]
+    except (ValueError, TypeError):
+        return []
+
+
+def pace_blogger_saves(ctx, now=time.time, sleep=time.sleep) -> None:
+    """Google flags a new blog that gets many posts quickly ("Verify your info", then 403 for every app). Keep to
+    blog.blogger_saves_per_day per 24h and blog.blogger_save_spacing_seconds between saves."""
+    if not getattr(ctx, "memory", None):
+        return
+    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 5))
+    gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
+    log_ = [t for t in _save_log(ctx) if t > now() - 86400]
+    if cap and len(log_) >= cap:
+        wait_h = (min(log_) + 86400 - now()) / 3600
+        raise SkillError(f"daily Blogger limit reached ({cap} drafts per 24 hours, to avoid Google's anti-spam block). "
+                         f"Kept on this computer; in about {wait_h:.0f}h ask me to send my drafts to Blogger")
+    if log_ and now() - max(log_) < gap:
+        sleep(gap - (now() - max(log_)))
+
+
+def record_blogger_save(ctx, now=time.time) -> None:
+    if getattr(ctx, "memory", None):
+        log_ = [t for t in _save_log(ctx) if t > now() - 86400] + [now()]
+        ctx.memory.kv_set("blog:blogger_saves", json.dumps(log_))
+
+
 def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
     """Save a private draft in Blogger. Tries the Blogger API; if Google refuses (403), falls back to the blog's
     post-by-email address when configured. Returns {"id": post id or "", "via": "api" | "email"}."""
     method = str(blog_cfg(ctx).get("save_method", "auto")).lower()
+    pace_blogger_saves(ctx)
     if method != "email":
         try:
-            return {"id": _api_save_draft(ctx, title, html, labels), "via": "api"}
+            rid = _api_save_draft(ctx, title, html, labels)
+            record_blogger_save(ctx)
+            return {"id": rid, "via": "api"}
         except SkillError as e:
             if method == "api" or not _api_refused(e) or not blog_cfg(ctx).get("post_by_email"):
                 raise
     email_blogger_draft(ctx, title, html)
+    record_blogger_save(ctx)
     return {"id": find_blogger_draft(ctx, title), "via": "email"}
 
 
