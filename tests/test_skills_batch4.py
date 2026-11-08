@@ -310,8 +310,8 @@ def test_daily_briefing_skips_unconfigured(ctx, monkeypatch):
     tasks.AddTask(ctx).run(title="Submit form", due="today")
     monkeypatch.setattr(briefing.News, "run", lambda self, **kw: "- Headline A")
     out = briefing.DailyBriefing(ctx).run()
-    assert out.startswith("Date:") and "Submit form" in out and "Headline A" in out
-    assert "Weather" not in out and "email" not in out.lower().split("headlines")[0]
+    assert "Here's your brief for" in out.splitlines()[0] and "Due today: Submit form" in out and "Headline A" in out
+    assert "Weather" not in out and "email" not in out.lower().split("headlines")[0]  # unconfigured sections skipped
 
 
 # ---------- sticky skill selection ----------

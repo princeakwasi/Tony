@@ -155,18 +155,28 @@ function speakText(t){
   sayNow(clean.slice(0,600));updateSpeakBtn();
 }
 function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?("🔊 Voice on"+(voiceLabel()?" · "+voiceLabel():"")):"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}
-function addMsg(text, cls){
+function addMsg(text, cls, quiet){
   const d = document.createElement("div");
   d.className = "msg " + cls; d.textContent = text;
   $("thread").appendChild(d); $("thread").scrollTop = $("thread").scrollHeight;
-  if(cls==="tony") speakText(text);
+  if(cls==="tony" && !quiet) speakText(text);
   return d;
 }
+/* ---- messages Tony starts himself (morning brief, reminders, warnings): show each once, speak the newest ---- */
+function showInbox(ib, say){if(!ib||!ib.messages)return;
+  let seen={boot:"",id:0};try{seen=JSON.parse(localStorage.getItem("tony_inbox")||'{"boot":"","id":0}');}catch(e){}
+  if(seen.boot!==ib.boot)seen={boot:ib.boot,id:0};
+  const fresh=ib.messages.filter(m=>m.id>seen.id);if(!fresh.length)return;
+  for(const m of fresh)addMsg(m.text,"tony",true);
+  say(fresh[fresh.length-1].speech);
+  seen.id=fresh[fresh.length-1].id;try{localStorage.setItem("tony_inbox",JSON.stringify(seen));}catch(e){}}
+
 
 async function loadState(){
   try {
     const s = await (await fetch("/api/state")).json();
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;updateSpeakBtn();}
+    showInbox(s.inbox, speakText);
     $("title").textContent = s.name; $("logo").textContent = (s.name||"T")[0];
     document.title = s.name;
     $("m-model").textContent = (s.offline ? "offline · " : "") + s.model;

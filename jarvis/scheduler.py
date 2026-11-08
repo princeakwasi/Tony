@@ -47,11 +47,13 @@ class ReminderWatcher:
 class DailyJob:
     """Runs fn once per day at HH:MM local time (or on start if today's run was missed). Last run date is persisted."""
 
-    def __init__(self, at: str, fn: Callable[[], None], state_path, interval: float = 30):
+    def __init__(self, at: str, fn: Callable[[], None], state_path, interval: float = 30, until: str | None = None):
         import datetime as _dt
         from pathlib import Path
 
         self.at = _dt.datetime.strptime(at, "%H:%M").time()
+        # no catch-up after this time (a "morning" brief shouldn't arrive at 9pm when Tony starts late)
+        self.until = _dt.datetime.strptime(until, "%H:%M").time() if until else None
         self.fn = fn
         self.state = Path(state_path).expanduser()
         self.interval = interval
@@ -62,6 +64,8 @@ class DailyJob:
 
         now = now or _dt.datetime.now()
         last = self.state.read_text().strip() if self.state.is_file() else ""
+        if self.until and now.time() >= self.until:
+            return False
         return now.time() >= self.at and last != now.date().isoformat()
 
     def mark(self, now=None) -> None:

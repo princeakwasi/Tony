@@ -139,6 +139,14 @@ blog:
   adsense_currency: USD
   # feeds: {ghana: [...], world: [...]}   # override the default news feeds
 
+briefing:                        # morning brief: arrives by itself each morning (dashboard, Telegram, terminal, voice)
+  enabled: true
+  time: "07:00"                  # when it's delivered (if Tony starts later, it arrives when he starts...)
+  until: "13:00"                 # ...unless that's after this time: then today's brief is skipped
+  sections: [weather, schedule, deadlines, tasks, reminders, birthdays, email, blog, money, news]
+  news_count: 4                  # headlines to include (0 = none)
+  focus_line: true               # one AI-written "focus on this first" line (skipped if no AI answers quickly)
+
 planning:                        # daily planning ritual
   enabled: true
   morning_time: "07:30"          # Jarvis asks for your plan (or at first launch after this, before 13:00)

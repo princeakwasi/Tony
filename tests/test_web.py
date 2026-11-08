@@ -190,13 +190,15 @@ class FakeBot:
 
 
 def test_dashboard_starts_telegram_when_token_set(monkeypatch, memory, embedder, capsys):
+    import jarvis.integrations.web as web
     app = make_app(memory, embedder, ["hi"])
     bot = FakeBot()
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
     monkeypatch.setattr("jarvis.integrations.telegram.from_env", lambda a: bot)
     assert _run_dashboard_once(monkeypatch, app) == 0
     assert bot.started and bot.stopped
-    assert app._runtime_cls.last.outputs == [bot]  # reminders and alerts also go to the phone
+    outs = app._runtime_cls.last.outputs
+    assert bot in outs and any(isinstance(o, web.WebOutput) for o in outs)  # alerts go to the phone and the browser
     assert "/pair 123456" in capsys.readouterr().out
 
 

@@ -199,9 +199,18 @@ try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("t
    x.beginPath();x.arc(s.x,s.y,s.r,0,6.28);x.fill();}x.globalAlpha=1;}
  addEventListener("resize",()=>{size();draw();});size();draw();})();
 
-function addMsg(t,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=t;
+function addMsg(t,cls,quiet){const d=document.createElement("div");d.className="msg "+cls;d.textContent=t;
   $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;
-  if(cls==="tony")speak(t);return d;}
+  if(cls==="tony"&&!quiet)speak(t);return d;}
+/* ---- messages Tony starts himself (morning brief, reminders, warnings): show each once, speak the newest ---- */
+function showInbox(ib, say){if(!ib||!ib.messages)return;
+  let seen={boot:"",id:0};try{seen=JSON.parse(localStorage.getItem("tony_inbox")||'{"boot":"","id":0}');}catch(e){}
+  if(seen.boot!==ib.boot)seen={boot:ib.boot,id:0};
+  const fresh=ib.messages.filter(m=>m.id>seen.id);if(!fresh.length)return;
+  for(const m of fresh)addMsg(m.text,"tony",true);
+  say(fresh[fresh.length-1].speech);
+  seen.id=fresh[fresh.length-1].id;try{localStorage.setItem("tony_inbox",JSON.stringify(seen));}catch(e){}}
+
 
 /* ---- text to speech (Voice mode) ---- */
 function speak(t){if(!VOICE||!window.speechSynthesis)return;
@@ -213,6 +222,7 @@ async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
+    showInbox(s.inbox, speak);
     const nm=(s.name||"Tony").toUpperCase();
     $("brand").textContent=nm.split("").join(".")+".";
     $("wakebrand").textContent='"HEY '+nm+'"'; $("prompt").dataset.name=nm;
@@ -304,7 +314,7 @@ $("input").addEventListener("keydown",e=>{if(e.key==="Enter")sendMsg();});
 
 paint();
 if(WAKE)startWake();
-load().then(()=>addMsg("Systems online. Awaiting your command.","tony"));
+load().then(()=>addMsg("Systems online. Awaiting your command.","tony",true));  // shown, not spoken: it would cut off the morning brief
 setInterval(load,6000);
 </script>
 </body>

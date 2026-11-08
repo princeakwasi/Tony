@@ -55,9 +55,37 @@ class WebChannel:
         return self._await({"kind": "ask", "text": question, "options": options})
 
 
+class WebOutput:
+    """Messages Tony starts himself (morning brief, reminders, deadline warnings, blog drafts), kept for the browser
+    to pick up. The page shows each new one and reads `speech` (a shorter version, if given) aloud."""
+    accepts_speech = True
+
+    def __init__(self):
+        from collections import deque
+        self.boot = uuid.uuid4().hex[:8]  # lets the page tell a fresh Tony (ids restart) from one it already read
+        self.messages: deque = deque(maxlen=40)
+        self._n = 0
+        self._lock = threading.Lock()
+
+    def notify(self, text: str, alert: bool, speech: str | None = None) -> None:
+        import datetime as dt
+        with self._lock:
+            self._n += 1
+            self.messages.append({"id": self._n, "text": text, "speech": speech or text, "alert": bool(alert),
+                                  "ts": dt.datetime.now().strftime("%H:%M")})
+
+    def blog_draft(self, draft_id: int) -> None:
+        self.notify(f"📰 Blog draft #{draft_id} is ready. Review it, then say 'publish draft {draft_id}'.", False)
+
+    def recent(self) -> dict:
+        with self._lock:
+            return {"boot": self.boot, "messages": list(self.messages)}
+
+
 class Dashboard:
     def __init__(self, app):
         self.app = app
+        self.inbox = WebOutput()
         self.turns: dict[str, Turn] = {}
         self._lock = threading.Lock()
         from collections import deque
@@ -139,6 +167,7 @@ class Dashboard:
             "system": self.system(), "log": list(self.log),
             "providers": self._providers(), "capabilities": self._capabilities(),
             "voice": self._voice(),
+            "inbox": self.inbox.recent(),
         }
 
     def _voice(self) -> dict:
@@ -294,6 +323,17 @@ class DashboardServer:
 ALREADY_RUNNING = 3  # exit code the launchers use to close quietly instead of saying "Tony has stopped"
 
 
+def _show_todays_brief(app, inbox: "WebOutput") -> None:
+    """If today's morning brief was already delivered before this start, show it again in the dashboard."""
+    import datetime as dt
+    try:
+        b = json.loads(app.memory.kv_get("brief:today", "") or "{}")
+    except ValueError:
+        return
+    if b.get("date") == dt.date.today().isoformat() and b.get("text"):
+        inbox.notify(b["text"], False, speech=b.get("speech"))
+
+
 def already_running(host: str, port: int) -> bool:
     """Is a Tony dashboard already answering on this port? (e.g. an earlier window left open)"""
     import urllib.request
@@ -324,7 +364,8 @@ def run_service(app, open_browser: bool = True) -> int:
         print(f"Port {port} is in use by another program. Close it, or run:  jarvis set dashboard.port 8766")
         return 1
     from jarvis.runtime import Runtime
-    outputs = []
+    outputs = [srv.dashboard.inbox]  # proactive messages (brief, reminders, warnings) show in the browser too
+    _show_todays_brief(app, srv.dashboard.inbox)
     bot = None
     if os.environ.get("TELEGRAM_BOT_TOKEN"):  # one launch covers the browser and your phone
         try:

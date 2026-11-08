@@ -23,13 +23,17 @@ class Runtime:
         self.outputs = outputs
         self._stoppers = []
 
-    def say(self, text: str, alert: bool = False, remember: bool = True) -> None:
-        """Proactive message: recorded once in the conversation, delivered to every output."""
+    def say(self, text: str, alert: bool = False, remember: bool = True, speech: str | None = None) -> None:
+        """Proactive message: recorded once in the conversation, delivered to every output. `speech` is an optional
+        shorter version for outputs that read messages aloud (the dashboard)."""
         if remember:
             self.app.agent.inject_assistant(text)
         for o in self.outputs:
             try:
-                o.notify(text, alert)
+                if speech and getattr(o, "accepts_speech", False):
+                    o.notify(text, alert, speech=speech)
+                else:
+                    o.notify(text, alert)
             except Exception:
                 log.exception("output failed")
 
@@ -40,11 +44,29 @@ class Runtime:
         loop = ProactiveLoop(self.app.agent.proactive, lambda m, alert: self.say(m, alert))
         loop.start()
         self._stoppers.append(loop.stop)
+        b = self.app.cfg.get("briefing", {}) or {}
+        if b.get("enabled", True) and b.get("time"):
+            job = DailyJob(b["time"], self.brief_now, "~/.jarvis/brief_last", until=b.get("until") or None)
+            job.start()
+            self._stoppers.append(job.stop)
         blog_at = self.app.cfg.get("blog", {}).get("daily_draft_time")
         if blog_at:
             job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")
             job.start()
             self._stoppers.append(job.stop)
+
+    def brief_now(self) -> None:
+        """Build and deliver the morning brief to every output (and keep today's copy for the dashboard)."""
+        import datetime as dt
+        import json
+
+        from jarvis.morning_brief import build_brief
+        from jarvis.skills.base import SkillContext
+
+        b = build_brief(SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router), ask_plan=True)
+        self.app.memory.kv_set("brief:today", json.dumps({"date": dt.date.today().isoformat(), "text": b["text"],
+                                                         "speech": b["speech"]}))
+        self.say(b["text"], alert=True, speech=b["speech"])
 
     def _blog_job(self) -> None:
         from jarvis.blog_daily import run_daily
