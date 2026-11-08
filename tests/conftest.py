@@ -63,3 +63,9 @@ def memory(embedder):
 def _no_personal_settings(tmp_path, monkeypatch):
     """Tests must not pick up a real ~/.jarvis/config.yaml."""
     monkeypatch.setenv("JARVIS_USER_CONFIG", str(tmp_path / "personal-config.yaml"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_desktop(tmp_path, monkeypatch):
+    """Tests must not write draft text files to a real Desktop."""
+    monkeypatch.setattr("jarvis.skills.blog.desktop_dir", lambda: tmp_path / "Desktop")

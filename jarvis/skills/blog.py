@@ -406,6 +406,101 @@ def _news_sources(topic: str, n: int) -> list[dict]:
 HEAVY = {"max_wait": 120, "skip_local": True}
 
 
+def desktop_dir() -> "Path":
+    """The real Desktop folder (on Windows it is often inside OneDrive, not ~/Desktop)."""
+    from pathlib import Path
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0 and buf.value:  # CSIDL_DESKTOPDIRECTORY
+                return Path(buf.value)
+        except Exception:
+            pass
+    return Path("~/Desktop").expanduser()
+
+
+def export_dir(ctx) -> "Path | None":
+    name = str(blog_cfg(ctx).get("export_folder", "Blogger") or "").strip()
+    if not name:
+        return None
+    from pathlib import Path
+    p = Path(name).expanduser()
+    return p if p.is_absolute() else desktop_dir() / name
+
+
+def html_to_text(html: str) -> str:
+    soup = BeautifulSoup(html, "html.parser")
+    for a in soup.find_all("a"):
+        if a.get("href") and a.get_text(strip=True):
+            a.replace_with(f"{a.get_text(strip=True)} ({a['href']})")
+    lines = []
+    for el in soup.find_all(["h2", "h3", "p", "li", "blockquote"]):
+        if el.find_parent(["li", "blockquote"]) and el.name == "p":
+            continue
+        t = " ".join(el.get_text(" ").split())
+        if not t:
+            continue
+        if el.name in ("h2", "h3"):
+            lines += ["", t.upper(), ""]
+        elif el.name == "li":
+            lines.append(f"- {t}")
+        elif el.name == "blockquote":
+            lines += [f'"{t}"', ""]
+        else:
+            lines += [t, ""]
+    return "\n".join(lines).strip() + "\n"
+
+
+def export_draft(ctx, post: dict) -> "Path | None":
+    """Write a draft as a Notepad-friendly .txt file in the Desktop export folder."""
+    folder = export_dir(ctx)
+    if folder is None:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", post["title"]).strip().rstrip(".")[:80] or "draft"
+    path = folder / f"{int(post['id']):03d} - {safe}.txt"
+    try:
+        labels = ", ".join(json.loads(post.get("labels") or "[]"))
+    except ValueError:
+        labels = ""
+    try:
+        sources = json.loads(post.get("sources") or "[]")
+    except ValueError:
+        sources = []
+    parts = [f"TITLE: {post['title']}", f"LABELS: {labels}", f"TEASER (for Facebook/X): {post.get('social') or ''}"]
+    if post.get("originality") is not None:
+        parts.append(f"ORIGINALITY: {post['originality']}%")
+    if post.get("warnings"):
+        parts.append(f"WARNING: {post['warnings']}")
+    if sources:
+        parts += ["SOURCES:"] + [f"- {u}" for u in sources]
+    parts += ["", "=" * 60, "POST TEXT (read and review this)", "=" * 60, "", html_to_text(post["html"]),
+              "=" * 60, "HTML (in Blogger: switch the post editor to 'HTML view' and paste this to keep headings and links)",
+              "=" * 60, "", post["html"], ""]
+    # Windows line endings for Notepad; newline="" stops Python translating them a second time on Windows
+    path.write_text("\r\n".join("\n".join(parts).split("\n")), encoding="utf-8-sig", newline="")
+    return path
+
+
+class BlogExportDrafts(Skill):
+    name = "blog_export_drafts"
+    description = ("Save the blog drafts as text files (one .txt per draft, readable in Notepad) in the 'Blogger' "
+                   "folder on the user's Desktop, so they can review and post them by hand.")
+    keywords = "export save drafts desktop folder notepad text files blogger review copy"
+    parameters = {"type": "object", "properties": {
+        "include_published": {"type": "boolean", "default": False}}}
+
+    def run(self, include_published: bool = False) -> str:
+        posts = personal(self.ctx.memory).blog_posts("" if include_published else "draft", limit=200)
+        if not posts:
+            return "There are no drafts to export."
+        paths = [export_draft(self.ctx, p) for p in posts]
+        if not paths or paths[0] is None:
+            raise SkillError("exporting is turned off (blog.export_folder is empty)")
+        return f"Saved {len(paths)} draft(s) as text files in {paths[0].parent}:\n" + "\n".join(f"- {p.name}" for p in paths)
+
+
 class BlogDraftPost(Skill):
     name = "blog_draft_post"
     description = ("Research a news topic from several outlets and write an original, sourced blog post draft (title, body, labels, "
@@ -481,6 +576,13 @@ class BlogDraftPost(Skill):
                                 summary=draft["meta"], social=draft["social"], warnings=warnings, originality=score,
                                 sources=json.dumps([s["url"] for s, _ in usable]))
         preview = self.write_preview(pid, draft)
+        exported = ""
+        try:
+            path = export_draft(self.ctx, pd.get_blog_post(pid))
+            if path:
+                exported = f"Text file for review: {path}\n"
+        except OSError as e:
+            exported = f"(couldn't write the Desktop text file: {e})\n"
         remote = ""
         if blog_cfg(self.ctx).get("save_to_blogger", True) and blog_cfg(self.ctx).get("blogger_blog_id"):
             try:
@@ -496,7 +598,7 @@ class BlogDraftPost(Skill):
                 remote = f"Not saved to Blogger ({e}); it's kept locally.\n"
         words = len(BeautifulSoup(draft["html"], "html.parser").get_text(" ").split())
         return (f"Draft #{pid} ready: \"{draft['title']}\" ({words} words, {len(usable)} sources, labels: {', '.join(draft['labels'])})\n"
-                f"Teaser: {draft['social']}\nPreview: {preview}\n" + remote
+                f"Teaser: {draft['social']}\nPreview: {preview}\n" + exported + remote
                 + (f"WARNING: {warnings}: {copied[:3]}\n" if warnings else f"Copy-check: passed, {score}% original"
                    + (f" after {attempts} rewrite(s)" if attempts else "") + ".\n")
                 + "Ask the user to review it; publish with blog_publish only after they approve.")

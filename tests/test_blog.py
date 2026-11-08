@@ -611,3 +611,29 @@ def test_sync_sends_local_drafts_to_blogger(ctx, signed_in, monkeypatch):
     assert sent == ["Older", "Newest"] and "Sent 2 draft(s)" in out
     assert pd.get_blog_post(a)["remote_id"] == "id-Older" and pd.get_blog_post(c)["remote_id"] == "id-Newest"
     assert "already in Blogger" in blog.BlogSyncDrafts(ctx).run()
+
+
+def test_each_draft_is_also_saved_as_a_text_file_on_the_desktop(ctx, monkeypatch, tmp_path):
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
+    out = blog.BlogDraftPost(ctx).run(topic="Cedi")
+    files = list((tmp_path / "Desktop" / "Blogger").glob("*.txt"))
+    assert len(files) == 1 and files[0].name.startswith("001 - Why the cedi is gaining")
+    assert f"Text file for review: {files[0]}" in out
+    text = files[0].read_text(encoding="utf-8-sig")
+    assert "TITLE: Why the cedi is gaining on the dollar this week" in text and "TEASER (for Facebook/X):" in text
+    assert "WHAT HAPPENED" in text and "according to Citi Newsroom (https://citi/x)" in text  # readable, links kept
+    assert "<h2>What happened</h2>" in text  # HTML section for Blogger's HTML view
+    raw = files[0].read_bytes()
+    assert b"\r\n" in raw and b"\r\r\n" not in raw  # Notepad line endings, not doubled
+
+
+def test_export_existing_drafts(ctx, tmp_path):
+    pd = personal(ctx.memory)
+    pd.add_blog_draft(topic="a", title='Sarkodie: "New album"?', html="<p>One</p>", social="", warnings="")
+    pd.add_blog_draft(topic="b", title="Second", html="<p>Two</p>", social="", warnings="")
+    out = blog.BlogExportDrafts(ctx).run()
+    names = sorted(p.name for p in (tmp_path / "Desktop" / "Blogger").glob("*.txt"))
+    assert names == ["001 - Sarkodie New album.txt", "002 - Second.txt"]  # unsafe filename characters removed
+    assert "Saved 2 draft(s)" in out
