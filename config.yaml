@@ -35,7 +35,7 @@ money:
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
 roles:
   chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
-    - {provider: groq, model: llama-3.3-70b-versatile}
+    - {provider: groq, model: openai/gpt-oss-120b}
     - {provider: gemini, model: gemini-2.0-flash}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
     - {provider: ollama, model: "qwen2.5:7b-instruct"}
@@ -43,7 +43,7 @@ roles:
     - {provider: gemini, model: gemini-2.0-flash}
     - {provider: ollama, model: "qwen2.5vl:3b"}
   utility:                       # background jobs: fact extraction, summarisation
-    - {provider: groq, model: llama-3.1-8b-instant}
+    - {provider: groq, model: openai/gpt-oss-20b}
     - {provider: gemini, model: gemini-2.0-flash}
     - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct}
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
