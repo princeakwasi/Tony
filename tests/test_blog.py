@@ -535,3 +535,37 @@ def test_blocked_publish_tells_user_to_click_publish(ctx, signed_in, monkeypatch
     with pytest.raises(SkillError, match=r"open https://www.blogger.com/blog/post/edit/123/e1 and click Publish"):
         blog.BlogPublish(ctx).run(draft_id=pid)
     assert personal(ctx.memory).get_blog_post(pid)["remote_id"] == "e1"
+
+
+def test_clean_topic_normalises_odd_spaces():
+    assert blog.clean_topic("Ambassador Xie　Feng’s  remarks at the USCBC　2026 ") == "Ambassador Xie Feng’s remarks at the USCBC 2026"
+
+
+def test_draft_uses_links_remembered_from_topic_search(ctx, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(blog, "get_text", lambda url, timeout=12: TRENDS if "trends" in url else GN_RSS.format(now=rfc(now), old=rfc(now)))
+    blog.BlogFindTopics(ctx).run(region="ghana")
+    title = blog.BlogFindTopics(ctx).topics("ghana", 1)[0]["title"]
+    links = blog.recall_topic_links(ctx, title)
+    assert links  # remembered from the feed
+
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [])  # search finds nothing (rate-limited, niche story)
+    read = []
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: read.append(url) or SOURCE)
+    ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
+    out = blog.BlogDraftPost(ctx).run(topic=title.replace(" ", "　", 1))  # odd spacing still matches
+    assert out.startswith("Draft #") and read and read[0] in links
+
+
+def test_unreadable_sources_error_says_why(ctx, monkeypatch):
+    class Boom:
+        def news(self, q, max_results=6):
+            raise RuntimeError("202 Ratelimit")
+
+        def text(self, q, max_results=6):
+            raise RuntimeError("202 Ratelimit")
+    import types
+    monkeypatch.setitem(__import__("sys").modules, "ddgs", types.SimpleNamespace(DDGS=Boom))
+    ctx.router = Router({"chat": [ScriptedLLM([])]})
+    with pytest.raises(SkillError, match="searching found no articles: news search: RuntimeError: 202 Ratelimit"):
+        blog.BlogDraftPost(ctx).run(topic="Veterinary officer appeals for support to curb rabies in Bongo")

@@ -23,6 +23,8 @@ def run_daily(ctx, notify=desktop_notify) -> list[str]:
     results = []
     try:
         topics = BlogFindTopics(ctx).topics(region, count=n + 3)  # spares in case a topic has no readable sources
+        from jarvis.skills.blog import remember_topics
+        remember_topics(ctx, topics)
     except SkillError as e:
         results.append(f"Couldn't find topics: {e}")
         notify(f"{name} blog", results[-1])

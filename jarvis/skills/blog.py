@@ -197,6 +197,7 @@ class BlogFindTopics(Skill):
 
     def run(self, region: str = "both", count: int = 8, focus: str = "") -> str:
         ts = self.topics(region, count, focus)
+        remember_topics(self.ctx, ts)
         if not ts:
             return "No new trending topics found (everything hot was already posted)."
         return "\n".join(
@@ -339,13 +340,65 @@ def copied_passages(post_html: str, sources: list[str], n: int = COPY_NGRAM) -> 
     return copy_check(post_html, sources, n)[0]
 
 
+def clean_topic(t: str) -> str:
+    """Normalise odd characters (e.g. ideographic spaces in 'Xie　Feng') that throw searches off."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", t or "")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _topic_key(t: str) -> str:
+    return clean_topic(t).lower()
+
+
+def remember_topics(ctx, topics: list[dict]) -> None:
+    """Keep the article links found for each listed topic, so drafting can read them directly."""
+    if not getattr(ctx, "memory", None):
+        return
+    try:
+        saved = json.loads(ctx.memory.kv_get("blog:topic_links", "{}") or "{}")
+    except ValueError:
+        saved = {}
+    for t in topics:
+        if t.get("links"):
+            saved[_topic_key(t["title"])] = [l for l in t["links"] if l][:5]
+    ctx.memory.kv_set("blog:topic_links", json.dumps(dict(list(saved.items())[-100:])))
+
+
+def recall_topic_links(ctx, topic: str) -> list[str]:
+    if not getattr(ctx, "memory", None):
+        return []
+    try:
+        return json.loads(ctx.memory.kv_get("blog:topic_links", "{}") or "{}").get(_topic_key(topic), [])
+    except ValueError:
+        return []
+
+
+_SEARCH_PROBLEMS: list[str] = []
+
+
 def _news_sources(topic: str, n: int) -> list[dict]:
+    """Articles about a topic: news search, then a shorter query, then general web search."""
+    _SEARCH_PROBLEMS.clear()
     try:
         from ddgs import DDGS
-        return [{"title": r.get("title", ""), "url": r.get("url", ""), "source": r.get("source", "")}
-                for r in DDGS().news(topic, max_results=n) if r.get("url")]
-    except Exception:
+    except ImportError:
+        _SEARCH_PROBLEMS.append("the ddgs search package isn't installed")
         return []
+    words = clean_topic(topic).split()
+    queries = [" ".join(words)] + ([" ".join(words[:8])] if len(words) > 8 else [])
+    for q in queries:
+        for kind in ("news", "text"):
+            try:
+                rows = getattr(DDGS(), kind)(q, max_results=n)
+            except Exception as e:
+                _SEARCH_PROBLEMS.append(f"{kind} search: {type(e).__name__}: {str(e)[:80]}")
+                continue
+            found = [{"title": r.get("title", ""), "url": r.get("url") or r.get("href", ""), "source": r.get("source", "")}
+                     for r in rows or [] if (r.get("url") or r.get("href"))]
+            if found:
+                return found
+    return []
 
 
 # writing a post is a big request: wait out per-minute rate limits instead of giving up, and don't hand it to the
@@ -371,7 +424,9 @@ class BlogDraftPost(Skill):
 
     def run(self, topic: str, source_urls: list[str] | None = None, focus: str = "") -> str:
         router = _need_router(self.ctx)
-        found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in (source_urls or [])]
+        topic = clean_topic(topic)
+        urls = list(source_urls or []) + [u for u in recall_topic_links(self.ctx, topic) if u not in (source_urls or [])]
+        found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in urls]
         found += _news_sources(topic, 6)
         seen, picked = set(), []
         for s in found:
@@ -392,7 +447,14 @@ class BlogDraftPost(Skill):
             texts = list(pool.map(read, picked))
         usable = [(s, t) for s, t in zip(picked, texts) if len(t) > 300]
         if not usable:
-            raise SkillError(f"couldn't read any source articles about '{topic}'; give source_urls or pick another topic")
+            why = ""
+            if not picked:
+                why = (" (searching found no articles" + (f": {'; '.join(_SEARCH_PROBLEMS[:2])}" if _SEARCH_PROBLEMS else "")
+                       + ")")
+            else:
+                why = f" (found {len(picked)} article(s) but none could be read: sites blocked the download or need JavaScript)"
+            raise SkillError(f"couldn't read any source articles about '{topic}'{why}; pick another topic, "
+                             "or give source_urls (links to articles about it)")
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
         prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)])
         src_texts = [t for _, t in usable]
@@ -475,7 +537,9 @@ class BlogDraftBatch(Skill):
         auto = not wanted
         if auto:  # spares, in case a story has no readable sources
             region = blog_cfg(self.ctx).get("region", "both")
-            wanted = [t["title"] for t in BlogFindTopics(self.ctx).topics(region, count + 3, focus)]
+            found_topics = BlogFindTopics(self.ctx).topics(region, count + 3, focus)
+            remember_topics(self.ctx, found_topics)
+            wanted = [t["title"] for t in found_topics]
             if not wanted:
                 return "No new trending stories to draft (everything hot was already posted)."
         drafter = BlogDraftPost(self.ctx)
