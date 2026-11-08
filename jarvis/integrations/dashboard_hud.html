@@ -188,7 +188,7 @@
 
     <div class="chatwrap">
       <div class="thread" id="thread"></div>
-      <div class="promptline" id="prompt">Say something, or type below.</div>
+      <div class="promptline" id="prompt">Hold Space to talk, or type below.</div>
       <div class="bar">
         <button class="mic" id="mic" title="Tap to talk">🎙</button>
         <input id="input" placeholder="Type a message…" autocomplete="off" autofocus>
@@ -347,7 +347,7 @@ function tapTalk(){
   recog.onend=()=>{$("mic").classList.remove("live");recog=null;resetPrompt();};
   recog.start();
 }
-function resetPrompt(){$("prompt").textContent="Say something, or type below.";}
+function resetPrompt(){if(!PTT)$("prompt").textContent="Hold Space to talk, or type below.";}
 function startWake(){
   if(!SR){$("prompt").textContent="Hands-free needs Chrome or Edge.";WAKE=false;paint();return;}
   if(wakeRecog)return;
@@ -361,7 +361,50 @@ function startWake(){
 }
 function stopWake(){if(wakeRecog){const r=wakeRecog;wakeRecog=null;try{r.stop();}catch(e){}}}
 $("mic").onclick=tapTalk;
-addEventListener("keydown",e=>{if(e.code==="Space"&&document.activeElement!==$("input")){e.preventDefault();tapTalk();}});
+/* ---- push to talk: hold Space, speak, let go to send ---- */
+let PTT=null;   // {rec, final, interim, t0, released}
+function pttAllowed(){const a=document.activeElement;
+  if(BOOTING||document.querySelector(".dlg-wrap,.vp-wrap"))return false;   // start-up screen / a dialog owns the keys
+  if(a===$("input"))return !$("input").value;   // empty box: Space talks; once you've typed, Space is a space
+  return !(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable));}
+function pttStart(){
+  if(!SR){$("prompt").textContent="Voice input needs Chrome or Edge — type instead.";return;}
+  if(PTT||recog)return;
+  if(window.speechSynthesis)speechSynthesis.cancel();   // talking over Tony interrupts him
+  if(typeof btDuck==="function")btDuck();
+  const hadWake=!!wakeRecog;stopWake();   // only one listener at a time
+  const r=new SR();r.lang="en-US";r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
+  PTT={rec:r,final:"",interim:"",t0:Date.now(),released:false,hadWake,err:""};const me=PTT;
+  $("mic").classList.add("live");$("prompt").textContent="Listening… let go of Space to send.";
+  r.onresult=e=>{let fin="",tmp="";for(let i=0;i<e.results.length;i++){const x=e.results[i];
+      if(x.isFinal)fin+=x[0].transcript+" ";else tmp+=x[0].transcript+" ";}
+    me.final=fin.trim();me.interim=tmp.trim();
+    const t=(me.final+" "+me.interim).trim();if(t)$("prompt").textContent="🎙 "+t;};
+  r.onerror=e=>{me.err=(e&&e.error)||"error";};
+  r.onend=()=>{   // the browser may stop on its own while you're still holding: keep listening
+    if(!me.released&&PTT===me&&!me.err){try{r.start();return;}catch(x){}}
+    pttDone(me);};
+  try{r.start();}catch(x){me.err="busy";pttDone(me);}
+}
+function pttStop(){const me=PTT;if(!me||me.released)return;me.released=true;
+  setTimeout(()=>{try{me.rec.stop();}catch(x){pttDone(me);}},350);}   // a moment more for your last word
+function pttDone(me){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
+  const t=(me.final+" "+me.interim).trim();
+  if(t){$("input").value=t;sendMsg();}
+  else if(me.err==="not-allowed"||me.err==="service-not-allowed")
+    $("prompt").textContent="Microphone blocked — click the 🔒 in the address bar and allow the microphone.";
+  else if(me.err==="network")$("prompt").textContent="Voice needs the internet (the browser's speech service). Type instead.";
+  else if(Date.now()-me.t0<600)$("prompt").textContent="Hold Space down while you talk, then let go.";
+  else $("prompt").textContent="Didn't catch that — hold Space and try again.";
+  if(!t)setTimeout(resetPrompt,3500);
+  if(me.hadWake&&WAKE)setTimeout(startWake,500);}
+window.__ptt=()=>PTT;
+addEventListener("keydown",e=>{if(e.code!=="Space"||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(PTT){e.preventDefault();return;}   // key repeat while holding
+  if(e.repeat||!pttAllowed())return;
+  e.preventDefault();pttStart();});
+addEventListener("keyup",e=>{if(e.code==="Space"&&PTT){e.preventDefault();pttStop();}});
+addEventListener("blur",()=>{if(PTT)pttStop();});   // switched window while holding = let go
 
 /* ---- approval dialog ---- */
 function showDialog(p,turnId){
