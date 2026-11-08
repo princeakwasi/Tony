@@ -67,3 +67,12 @@ def test_refused_exchange_saves_nothing(monkeypatch, tmp_path):
     http = FakeHTTP({EXCHANGE: (400, {"error": {"message": "Invalid OAuth access token."}})})
     code, out = _run(http, ["123"], ["secret", "SHORT"], monkeypatch, tmp_path)
     assert code == 1 and "Invalid OAuth access token" in out and not (tmp_path / "env").exists()
+
+
+def test_secret_command_saves_hidden_value(monkeypatch, tmp_path, capsys):
+    from jarvis.cli import main
+    monkeypatch.setattr("jarvis.config.env_file_path", lambda: tmp_path / "env")
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "abcd efgh ijkl mnop")
+    assert main(["secret", "JARVIS_EMAIL_PASSWORD"]) == 0
+    assert "JARVIS_EMAIL_PASSWORD=abcd efgh ijkl mnop" in (tmp_path / "env").read_text()
+    assert "abcd" not in capsys.readouterr().out  # never echoed

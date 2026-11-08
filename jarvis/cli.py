@@ -366,6 +366,24 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["secret"]:
+        import getpass
+
+        from jarvis.config import set_env_value
+        if len(argv) != 2:
+            console.print("Usage:  jarvis secret NAME     e.g.  jarvis secret JARVIS_EMAIL_PASSWORD  (you'll paste it hidden)")
+            return 1
+        value = getpass.getpass(f"Paste {argv[1]} (hidden), then Enter: ").strip()
+        if not value:
+            console.print("Nothing entered; nothing saved.")
+            return 1
+        try:
+            path = set_env_value(argv[1], value)
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            return 1
+        console.print(f"[green]Saved[/green] {argv[1]} in {path}. Restart Tony to use it.")
+        return 0
     if argv[:1] == ["facebook-setup"]:
         import getpass
 
