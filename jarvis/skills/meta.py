@@ -36,6 +36,30 @@ def _valid_name(name: str) -> bool:
     return bool(name) and name.isidentifier() and not name.startswith("_")
 
 
+def _missing_imports(code: str) -> list[str]:
+    """Top-level modules the code imports that aren't installed (so the skill would fail to load)."""
+    import ast
+    import importlib.util
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []  # the validator reports syntax errors
+    mods: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            mods.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            mods.add(node.module.split(".")[0])
+    missing = []
+    for m in sorted(mods - {"__future__"}):
+        try:
+            if importlib.util.find_spec(m) is None:
+                missing.append(m)
+        except (ImportError, ValueError):
+            missing.append(m)
+    return missing
+
+
 class CreateSkill(Skill):
     name = "create_skill"
     description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet. Provide the "
@@ -48,10 +72,17 @@ class CreateSkill(Skill):
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "snake_case skill name"},
-            "description": {"type": "string", "description": "what the skill does (the model reads this to decide when to use it)"},
-            "code": {"type": "string", "description": "complete Python module defining exactly one Skill subclass named appropriately"},
+            "description": {"type": "string", "description": "optional one-line summary (defaults to the class's description)"},
+            "code": {"type": "string", "description": (
+                "complete Python module with exactly one Skill subclass, shaped like:\n"
+                "from jarvis.skills.base import Skill, SkillError\nimport httpx\n"
+                "class CediToUsd(Skill):\n    name = \"cedi_to_usd\"\n    description = \"Convert Ghana cedis to US dollars.\"\n"
+                "    parameters = {\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"number\"}}, \"required\": [\"amount\"]}\n"
+                "    def run(self, amount: float) -> str:\n        ...\n        return \"...\"\n"
+                "Rules: `name` equals the skill name; `parameters` is a literal JSON-Schema dict; run() returns a str; "
+                "raise SkillError(msg) for problems; for HTTP use httpx (installed) - requests is NOT installed.")},
         },
-        "required": ["name", "description", "code"],
+        "required": ["name", "code"],
     }
 
     def _check(self, name: str, code: str) -> dict:
@@ -60,6 +91,10 @@ class CreateSkill(Skill):
         if self.ctx.registry and name in self.ctx.registry.skills:
             raise SkillError(f"a skill called '{name}' already exists; pick another name or remove it first")
         report = validate_skill_source(code)
+        missing = _missing_imports(code)
+        if missing:
+            raise SkillError(f"these modules aren't installed: {', '.join(missing)}. "
+                             "Rewrite without them (for HTTP use httpx; for JSON use json) and call create_skill again.")
         if not report["ok"]:
             raise SkillError("the skill code isn't valid: " + "; ".join(report["errors"]) + ". Fix it and call create_skill again.")
         if report["name"] and report["name"] != name:
@@ -81,7 +116,7 @@ class CreateSkill(Skill):
         return (f"install a NEW self-written skill '{name}' that runs with your privileges.{warn}\n"
                 f"  Review the code:\n{body}{more}\n")
 
-    def run(self, name: str, description: str, code: str) -> str:
+    def run(self, name: str, code: str, description: str = "") -> str:
         if not self.ctx.config.get("self_extend", {}).get("enabled", True):
             raise SkillError("self-extension is turned off (self_extend.enabled: false in config)")
         self._check(name, code)

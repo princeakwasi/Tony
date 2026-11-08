@@ -90,11 +90,25 @@ def test_create_skill_respects_disable_flag(memory, embedder, tmp_path):
 
 
 def test_broken_runtime_code_is_removed(ctx, tmp_path):
-    bad_import = GOOD.replace("from jarvis.skills.base import Skill\n",
-                              "from jarvis.skills.base import Skill\nimport a_module_that_does_not_exist_xyz\n")
+    crashes = GOOD.replace("from jarvis.skills.base import Skill\n",
+                           "from jarvis.skills.base import Skill\nraise RuntimeError('boom at import')\n")
     with pytest.raises(SkillError, match="failed to load"):
-        CreateSkill(ctx).run(name="greet_by_name", description="d", code=bad_import)
+        CreateSkill(ctx).run(name="greet_by_name", description="d", code=crashes)
     assert not (tmp_path / "skills" / "greet_by_name.py").exists()  # cleaned up, not left half-installed
+
+
+def test_uninstalled_import_is_rejected_before_saving(ctx, tmp_path):
+    uses_requests = GOOD.replace("from jarvis.skills.base import Skill\n",
+                                 "from jarvis.skills.base import Skill\nimport a_module_that_does_not_exist_xyz\n")
+    with pytest.raises(SkillError, match="aren't installed: a_module_that_does_not_exist_xyz"):
+        CreateSkill(ctx).run(name="greet_by_name", code=uses_requests)
+    assert not (tmp_path / "skills").exists() or not (tmp_path / "skills" / "greet_by_name.py").exists()
+    # the approval prompt also warns up front, so the user isn't asked to approve code that can't load
+    assert "validation will fail" in CreateSkill(ctx).describe_call({"name": "greet_by_name", "code": uses_requests})
+
+
+def test_description_argument_is_optional(ctx):
+    assert "Installed" in CreateSkill(ctx).run(name="greet_by_name", code=GOOD)
 
 
 # ---------- list / remove / reload ----------

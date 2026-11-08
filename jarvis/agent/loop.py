@@ -157,7 +157,9 @@ class Agent:
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
 
         if answer is None:  # out of steps: force a final answer without tools
-            messages.append({"role": "user", "content": "Stop using tools. Answer now with what you have."})
+            messages.append({"role": "user", "content": (
+                "Stop using tools. Answer now with what you have. If a tool kept returning an ERROR, tell me plainly "
+                "what you were trying to do and quote the error, instead of saying you lack the tool.")})
             gate = StreamGate(stream) if stream else None
             t0 = time.monotonic()
             msg = self.router.chat("chat", messages, stream_cb=gate)
