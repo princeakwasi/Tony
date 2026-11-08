@@ -26,7 +26,7 @@ from jarvis.memory.personal import personal
 
 from ._http import get_text
 from .base import Skill, SkillError
-from .research import _need_router
+from .research import _need_router, writer_role
 from .web import FetchPage
 
 DEFAULT_FEEDS = {
@@ -458,7 +458,7 @@ class BlogDraftPost(Skill):
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
         prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)])
         src_texts = [t for _, t in usable]
-        draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5, **HEAVY).content)
+        draft = parse_draft(router.chat(writer_role(router), [{"role": "user", "content": prompt}], temperature=0.5, **HEAVY).content)
         copied, score = copy_check(draft["html"], src_texts)
         attempts = 0
         max_rewrites = int(blog_cfg(self.ctx).get("max_rewrites", 2))
@@ -468,7 +468,7 @@ class BlogDraftPost(Skill):
                    "WHOLE post so none of these passages (or close variants) appear; restructure the sentences, don't "
                    "just swap words:\n- " + "\n- ".join(copied[:10]))
             try:
-                candidate = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6 + 0.1 * attempts, **HEAVY).content)
+                candidate = parse_draft(router.chat(writer_role(router), [{"role": "user", "content": fix}], temperature=0.6 + 0.1 * attempts, **HEAVY).content)
             except SkillError:
                 continue
             c_copied, c_score = copy_check(candidate["html"], src_texts)

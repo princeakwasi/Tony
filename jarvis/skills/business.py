@@ -13,7 +13,7 @@ from jarvis.config import expand
 from ._http import get_json
 from .base import Skill, SkillError
 from .download import unique
-from .research import _need_router, _search
+from .research import _need_router, _search, writer_role
 from .web import FetchPage, html_to_text
 
 # --------------------------------------------------------------------------- jobs
@@ -231,7 +231,7 @@ class FindPainPoints(Skill):
         links = "\n".join(f"[{i+1}] {e['url']}" for i, e in enumerate(evidence[:30]))
         router = self.ctx.router
         if router is not None and router.chains.get("chat"):
-            analysis = router.chat("chat", [{"role": "user", "content": PAIN_PROMPT.format(niche=niche, posts=posts)}],
+            analysis = router.chat(writer_role(router), [{"role": "user", "content": PAIN_PROMPT.format(niche=niche, posts=posts)}],
                                    temperature=0.3).content.strip()
             return f"{analysis}\n\nEvidence:\n{links}"
         return f"Raw evidence (no model available to analyse):\n{posts}\n\n{links}"
@@ -287,7 +287,7 @@ class ValidateIdea(Skill):
             market = fc.result() + fpr.result()
         pains = "\n".join(f"- ({e['source']}) {e['title']}: {e['text'][:200]}" for e in evidence[:15]) or "(none found: itself a signal)"
         mkt = "\n".join(f"- {r.get('title','')}: {r.get('body','')[:200]} ({r.get('href','')})" for r in market) or "(search unavailable)"
-        return router.chat("chat", [{"role": "user", "content": VALIDATE_PROMPT.format(
+        return router.chat(writer_role(router), [{"role": "user", "content": VALIDATE_PROMPT.format(
             idea=idea, profile=_profile(self.ctx, idea), pains=pains, market=mkt)}], temperature=0.3).content.strip()
 
 
@@ -328,7 +328,7 @@ class WriteProposal(Skill):
         post = job_post
         if post.strip().startswith(("http://", "https://")):
             post = FetchPage(self.ctx).run(url=post.strip(), max_chars=6000)
-        draft = router.chat("chat", [{"role": "user", "content": PROPOSAL_PROMPT.format(
+        draft = router.chat(writer_role(router), [{"role": "user", "content": PROPOSAL_PROMPT.format(
             kind=kind, length=f"Max {max_words} words.", profile=_profile(self.ctx, post[:300]), post=post[:6000])}],
             temperature=0.5).content.strip()
         missing = "" if "[ADD" not in draft else "\n\n(Fill in the [ADD: ...] placeholders with your real examples before sending.)"
@@ -361,7 +361,7 @@ class CreateLandingPage(Skill):
 
     def run(self, product: str, audience: str, offer: str = "free early access waitlist", cta: str = "Join the waitlist (email form)") -> str:
         router = _need_router(self.ctx)
-        html = router.chat("chat", [{"role": "user", "content": LANDING_PROMPT.format(
+        html = router.chat(writer_role(router), [{"role": "user", "content": LANDING_PROMPT.format(
             product=product, audience=audience, offer=offer, cta=cta)}], temperature=0.4).content
         m = re.search(r"<!doctype html.*</html>", html, re.I | re.S) or re.search(r"<html.*</html>", html, re.I | re.S)
         if not m:
@@ -401,5 +401,5 @@ class ContentPlan(Skill):
 
     def run(self, niche: str, platform: str = "TikTok", weeks: int = 2, per_week: int = 4, goal: str = "getting paying clients") -> str:
         router = _need_router(self.ctx)
-        return router.chat("chat", [{"role": "user", "content": CONTENT_PROMPT.format(
+        return router.chat(writer_role(router), [{"role": "user", "content": CONTENT_PROMPT.format(
             niche=niche, platform=platform, weeks=weeks, per_week=per_week, goal=goal)}], temperature=0.6).content.strip()

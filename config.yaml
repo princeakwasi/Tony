@@ -45,6 +45,11 @@ roles:
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: gemini, model: gemini-3.1-flash-lite}
     - {provider: ollama, model: "qwen2.5vl:3b"}
+  writer:                        # long-form writing (blog drafts, proposals): token-heavy, so it starts with Gemini
+    - {provider: gemini, model: gemini-3.5-flash}         # and leaves Groq's daily token budget for chatting
+    - {provider: gemini, model: gemini-3.1-flash-lite}
+    - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
+    - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}
   utility:                       # background jobs: fact extraction, summarisation
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
     - {provider: gemini, model: gemini-3.1-flash-lite}   # background jobs use the lite model, saving 3.5-flash for chat

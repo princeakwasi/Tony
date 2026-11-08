@@ -33,6 +33,12 @@ REDUCE_PROMPT = """Combine these section summaries of "{name}" into one coherent
 {parts}"""
 
 
+def writer_role(router) -> str:
+    """Long-form writing uses the `writer` model line-up when configured (keeps big jobs off the chat model's
+    daily token budget); otherwise the normal chat line-up."""
+    return "writer" if getattr(router, "chains", {}).get("writer") else "chat"
+
+
 def _need_router(ctx):
     if ctx.router is None or not ctx.router.chains.get("chat"):
         raise SkillError("no chat model available")

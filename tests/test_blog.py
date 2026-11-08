@@ -569,3 +569,13 @@ def test_unreadable_sources_error_says_why(ctx, monkeypatch):
     ctx.router = Router({"chat": [ScriptedLLM([])]})
     with pytest.raises(SkillError, match="searching found no articles: news search: RuntimeError: 202 Ratelimit"):
         blog.BlogDraftPost(ctx).run(topic="Veterinary officer appeals for support to curb rabies in Bongo")
+
+
+def test_drafting_uses_writer_role_when_configured(ctx, monkeypatch):
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    chat = ScriptedLLM([], label="groq/chat")
+    writer = ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")], label="gemini/writer")
+    ctx.router = Router({"chat": [chat], "writer": [writer]})
+    assert blog.BlogDraftPost(ctx).run(topic="Cedi").startswith("Draft #")
+    assert writer.calls and not chat.calls  # Groq's daily tokens are left for conversation
