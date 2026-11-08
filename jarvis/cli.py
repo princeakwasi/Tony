@@ -201,6 +201,14 @@ def _doctor(config_path: str | None = None) -> int:
             if b.get("provider", "") not in model_for:
                 model_for[b.get("provider", "")] = b.get("model", "")
                 params_for[b.get("provider", "")] = b.get("params") or {}
+    # test every model in the main chat line-up (e.g. both Gemini models: each has its own daily allowance)
+    models_for: dict[str, list[tuple[str, dict]]] = {}
+    for b in (cfg.get("roles", {}) or {}).get("chat", []) or []:
+        pair = (b.get("model", ""), b.get("params") or {})
+        if pair[0] not in [m for m, _ in models_for.setdefault(b.get("provider", ""), [])]:
+            models_for[b.get("provider", "")].append(pair)
+    for prov, model in model_for.items():
+        models_for.setdefault(prov, [(model, params_for.get(prov, {}))])
 
     console.print("\n[bold]Providers[/bold]")
     any_ok = False
@@ -214,65 +222,66 @@ def _doctor(config_path: str | None = None) -> int:
         if not model_for.get(name):
             console.print(f"  [yellow]--[/yellow]    {name:11} key present{shown}, but not used by any role")
             continue
-        try:
-            client = LLMClient(name, pcfg["base_url"], model_for[name], key, timeout=20, params=params_for.get(name))
-            t0 = __import__("time").monotonic()
-            msg = client.chat([{"role": "user", "content": "ping"}], temperature=0)
-            secs = __import__("time").monotonic() - t0
-            reply = (msg.content or "").strip().replace("\n", " ")[:40]
-            console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"  ({secs:.1f}s)")
-            any_ok = True
-        except Exception as e:
-            from jarvis.llm.client import error_detail
-            detail = error_detail(e).splitlines()[0][:220]
-            hint = ""
-            if "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
-                hint = "  [this key is wrong/expired — create a fresh one]"
-            elif "Connection" in detail or "connect" in detail.lower():
-                hint = "  [can't reach it — offline, or the service isn't running]"
-            console.print(f"  [red]FAIL[/red]  {name:11} {model_for[name]}{shown}\n           {detail}{hint}")
-            if "404" in detail or "does not exist" in detail or "not found" in detail.lower():
-                try:
-                    from openai import OpenAI
-                    oc = OpenAI(base_url=pcfg["base_url"], api_key=key or "x", timeout=20, max_retries=0)
-                    ids = sorted(m.id for m in oc.models.list().data)
-                    if ids:
-                        console.print(f"           models your {name} key CAN use:")
-                        for mid in ids[:30]:
-                            console.print(f"             - {mid}")
-                        # probe candidates to find a model string that actually answers a chat
-                        good = ("flash", "pro", "gpt", "llama", "qwen", "gemma", "mixtral", "instruct", "chat")
-                        bad = ("image", "tts", "audio", "embed", "guard", "whisper", "vision",
-                               "safeguard", "live", "aqa", "research", "computer-use", "antigravity")
-                        cand = [m for m in ids
-                                if any(k in m.lower() for k in good) and not any(b in m.lower() for b in bad)]
-                        # newest first (preview builds last), and try the name with and without "models/"
-                        cand.sort(key=lambda m: ("preview" in m, [-int(x) if x.isdigit() else 0
-                                                                  for x in __import__("re").findall(r"\d+", m)]))
-                        tries: list[str] = []
-                        for m in cand:
-                            for form in (m.split("/", 1)[1] if m.startswith("models/") else m, m):
-                                if form not in tries:
-                                    tries.append(form)
-                        worked = None
-                        for mid in tries[:12]:
-                            try:
-                                c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20)
-                                c2.chat([{"role": "user", "content": "ping"}], temperature=0)
-                                worked = mid
-                                break
-                            except Exception as e3:
-                                console.print(f"             tried {mid}: {error_detail(e3).splitlines()[0][:90]}")
-                        if worked:
-                            console.print(f"           [green]>>> WORKS:[/green] set {name}'s model to  [bold]{worked}[/bold]")
-                        elif not cand:
-                            hint2 = (f"run: ollama pull {model_for[name]}" if name == "ollama"
-                                     else "the key may be the wrong type")
-                            console.print(f"           (no chat model available — {hint2})")
-                        else:
-                            console.print("           (none of those answered a chat — the key may be the wrong type)")
-                except Exception as e2:
-                    console.print(f"           (couldn't list models: {str(e2).splitlines()[0][:80]})")
+        for model_for[name], params_for[name] in models_for.get(name, []):
+            try:
+                client = LLMClient(name, pcfg["base_url"], model_for[name], key, timeout=20, params=params_for.get(name))
+                t0 = __import__("time").monotonic()
+                msg = client.chat([{"role": "user", "content": "ping"}], temperature=0)
+                secs = __import__("time").monotonic() - t0
+                reply = (msg.content or "").strip().replace("\n", " ")[:40]
+                console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"  ({secs:.1f}s)")
+                any_ok = True
+            except Exception as e:
+                from jarvis.llm.client import error_detail
+                detail = error_detail(e).splitlines()[0][:220]
+                hint = ""
+                if "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
+                    hint = "  \\[this key is wrong/expired: create a fresh one]"
+                elif "Connection" in detail or "connect" in detail.lower():
+                    hint = "  \\[can't reach it: offline, or the service isn't running]"
+                console.print(f"  [red]FAIL[/red]  {name:11} {model_for[name]}{shown}\n           {detail}{hint}")
+                if "404" in detail or "does not exist" in detail or "not found" in detail.lower():
+                    try:
+                        from openai import OpenAI
+                        oc = OpenAI(base_url=pcfg["base_url"], api_key=key or "x", timeout=20, max_retries=0)
+                        ids = sorted(m.id for m in oc.models.list().data)
+                        if ids:
+                            console.print(f"           models your {name} key CAN use:")
+                            for mid in ids[:30]:
+                                console.print(f"             - {mid}")
+                            # probe candidates to find a model string that actually answers a chat
+                            good = ("flash", "pro", "gpt", "llama", "qwen", "gemma", "mixtral", "instruct", "chat")
+                            bad = ("image", "tts", "audio", "embed", "guard", "whisper", "vision",
+                                   "safeguard", "live", "aqa", "research", "computer-use", "antigravity")
+                            cand = [m for m in ids
+                                    if any(k in m.lower() for k in good) and not any(b in m.lower() for b in bad)]
+                            # newest first (preview builds last), and try the name with and without "models/"
+                            cand.sort(key=lambda m: ("preview" in m, [-int(x) if x.isdigit() else 0
+                                                                      for x in __import__("re").findall(r"\d+", m)]))
+                            tries: list[str] = []
+                            for m in cand:
+                                for form in (m.split("/", 1)[1] if m.startswith("models/") else m, m):
+                                    if form not in tries:
+                                        tries.append(form)
+                            worked = None
+                            for mid in tries[:12]:
+                                try:
+                                    c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20)
+                                    c2.chat([{"role": "user", "content": "ping"}], temperature=0)
+                                    worked = mid
+                                    break
+                                except Exception as e3:
+                                    console.print(f"             tried {mid}: {error_detail(e3).splitlines()[0][:90]}")
+                            if worked:
+                                console.print(f"           [green]>>> WORKS:[/green] set {name}'s model to  [bold]{worked}[/bold]")
+                            elif not cand:
+                                hint2 = (f"run: ollama pull {model_for[name]}" if name == "ollama"
+                                         else "the key may be the wrong type")
+                                console.print(f"           (no chat model available — {hint2})")
+                            else:
+                                console.print("           (none of those answered a chat — the key may be the wrong type)")
+                    except Exception as e2:
+                        console.print(f"           (couldn't list models: {str(e2).splitlines()[0][:80]})")
 
     _doctor_earning(cfg)
     console.print("")

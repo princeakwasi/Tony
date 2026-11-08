@@ -38,14 +38,16 @@ roles:
   chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
     - {provider: gemini, model: gemini-3.5-flash}
+    - {provider: gemini, model: gemini-3.1-flash-lite}   # separate (larger) free daily allowance: used when 3.5-flash runs out
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct}
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-3.5-flash}
+    - {provider: gemini, model: gemini-3.1-flash-lite}
     - {provider: ollama, model: "qwen2.5vl:3b"}
   utility:                       # background jobs: fact extraction, summarisation
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
-    - {provider: gemini, model: gemini-3.5-flash}
+    - {provider: gemini, model: gemini-3.1-flash-lite}   # background jobs use the lite model, saving 3.5-flash for chat
     - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct}
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
 
