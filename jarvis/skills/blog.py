@@ -46,6 +46,10 @@ GN = "hl=en-GH&gl=GH&ceid=GH:en"
 FOCUS_FEEDS = {  # blog.focus: entertainment
     "entertainment": {
         "ghana": [
+            # publisher feeds link straight to readable articles (a feed that doesn't load is skipped)
+            "https://www.myjoyonline.com/entertainment/feed/",
+            "https://citinewsroom.com/category/entertainment/feed/",
+            "https://www.adomonline.com/category/entertainment/feed/",
             f"https://news.google.com/rss/search?q=Ghana+entertainment&{GN}",
             f"https://news.google.com/rss/search?q=Ghana+music+OR+Ghanaian+celebrity+OR+Kumawood&{GN}",
             f"https://news.google.com/rss/search?q=Ghanaian+movie+OR+Ghana+showbiz+OR+Afrobeats&{GN}",
@@ -90,6 +94,17 @@ def _clean_title(t: str) -> str:
     return re.sub(r"\s+[-|–]\s+[^-|–]{2,40}$", "", (t or "").strip())  # drop " - Publisher" suffix
 
 
+def _domain(url: str) -> str:
+    """'https://www.pulse.com.gh/x' -> 'pulse.com.gh'"""
+    host = url.split("//", 1)[-1].split("/", 1)[0].split(":")[0].lower() if url else ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def is_redirect_link(url: str) -> bool:
+    """Google News article links are redirect pages that can't be read directly."""
+    return "news.google." in (url or "")
+
+
 def fetch_headlines(url: str) -> list[dict]:
     root = ET.fromstring(get_text(url, timeout=12))
     out = []
@@ -99,8 +114,11 @@ def fetch_headlines(url: str) -> list[dict]:
             when = parsedate_to_datetime(it.findtext("pubDate", "")).astimezone()
         except (TypeError, ValueError):
             when = None
-        out.append({"title": _clean_title(it.findtext("title", "")), "link": it.findtext("link", ""),
-                    "source": src.text if src is not None and src.text else url.split("/")[2], "when": when})
+        link = it.findtext("link", "")
+        site = (src.get("url") if src is not None else "") or ("" if "news.google." in link else link)
+        out.append({"title": _clean_title(it.findtext("title", "")), "link": link,
+                    "source": src.text if src is not None and src.text else url.split("/")[2], "when": when,
+                    "domain": _domain(site)})
     return out
 
 
@@ -149,7 +167,8 @@ def cluster_topics(headlines: list[dict], trends: list[dict], posted: list[str],
         score = 2 * len(sources) + (3 if trend else 0) + min(trend / 50000, 3) + max(0, 3 - age_h / 8)
         ranked.append({"title": c["items"][0]["title"], "sources": sorted(sources), "count": len(c["items"]),
                        "region": c["region"], "age_hours": round(age_h, 1), "trend_traffic": trend, "score": round(score, 2),
-                       "links": [i["link"] for i in c["items"][:3]]})
+                       "links": [i["link"] for i in c["items"][:3]],
+                       "domains": list(dict.fromkeys(i["domain"] for i in c["items"] if i.get("domain")))[:4]})
     ranked.sort(key=lambda r: r["score"], reverse=True)
     return ranked
 
@@ -360,25 +379,36 @@ def remember_topics(ctx, topics: list[dict]) -> None:
     except ValueError:
         saved = {}
     for t in topics:
-        if t.get("links"):
-            saved[_topic_key(t["title"])] = [l for l in t["links"] if l][:5]
+        if t.get("links") or t.get("domains"):
+            saved[_topic_key(t["title"])] = {"links": [l for l in t.get("links", []) if l][:5],
+                                             "domains": list(t.get("domains", []))[:4]}
     ctx.memory.kv_set("blog:topic_links", json.dumps(dict(list(saved.items())[-100:])))
 
 
-def recall_topic_links(ctx, topic: str) -> list[str]:
+def _recall(ctx, topic: str) -> dict:
     if not getattr(ctx, "memory", None):
-        return []
+        return {}
     try:
-        return json.loads(ctx.memory.kv_get("blog:topic_links", "{}") or "{}").get(_topic_key(topic), [])
+        v = json.loads(ctx.memory.kv_get("blog:topic_links", "{}") or "{}").get(_topic_key(topic), {})
     except ValueError:
-        return []
+        return {}
+    return {"links": v, "domains": []} if isinstance(v, list) else v
+
+
+def recall_topic_links(ctx, topic: str) -> list[str]:
+    return list(_recall(ctx, topic).get("links", []))
+
+
+def recall_topic_domains(ctx, topic: str) -> list[str]:
+    return list(_recall(ctx, topic).get("domains", []))
 
 
 _SEARCH_PROBLEMS: list[str] = []
 
 
-def _news_sources(topic: str, n: int) -> list[dict]:
-    """Articles about a topic: news search, then a shorter query, then general web search."""
+def _news_sources(topic: str, n: int, domains: list[str] | tuple = ()) -> list[dict]:
+    """Articles about a topic: the publishers that carried it (site: search) first, then news search, a shorter
+    query, and general web search."""
     _SEARCH_PROBLEMS.clear()
     try:
         from ddgs import DDGS
@@ -386,7 +416,18 @@ def _news_sources(topic: str, n: int) -> list[dict]:
         _SEARCH_PROBLEMS.append("the ddgs search package isn't installed")
         return []
     words = clean_topic(topic).split()
+    found_all: list[dict] = []
+    for d in list(domains)[:3]:  # the exact article on the site that published it
+        try:
+            rows = DDGS().text(f"{' '.join(words[:12])} site:{d}", max_results=2)
+        except Exception as e:
+            _SEARCH_PROBLEMS.append(f"site search ({d}): {type(e).__name__}: {str(e)[:60]}")
+            continue
+        found_all += [{"title": r.get("title", ""), "url": r.get("href") or r.get("url", ""), "source": d}
+                      for r in rows or [] if (r.get("href") or r.get("url"))]
     queries = [" ".join(words)] + ([" ".join(words[:8])] if len(words) > 8 else [])
+    if len(found_all) >= 2:
+        return found_all
     for q in queries:
         for kind in ("news", "text"):
             try:
@@ -397,8 +438,8 @@ def _news_sources(topic: str, n: int) -> list[dict]:
             found = [{"title": r.get("title", ""), "url": r.get("url") or r.get("href", ""), "source": r.get("source", "")}
                      for r in rows or [] if (r.get("url") or r.get("href"))]
             if found:
-                return found
-    return []
+                return found_all + found
+    return found_all
 
 
 # writing a post is a big request: wait out per-minute rate limits instead of giving up, and don't hand it to the
@@ -521,8 +562,9 @@ class BlogDraftPost(Skill):
         router = _need_router(self.ctx)
         topic = clean_topic(topic)
         urls = list(source_urls or []) + [u for u in recall_topic_links(self.ctx, topic) if u not in (source_urls or [])]
+        urls = [u for u in urls if not is_redirect_link(u)]  # Google News redirect pages can't be read
         found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in urls]
-        found += _news_sources(topic, 6)
+        found += _news_sources(topic, 6, recall_topic_domains(self.ctx, topic))
         seen, picked = set(), []
         for s in found:
             dom = s["url"].split("/")[2] if "//" in s["url"] else s["url"]

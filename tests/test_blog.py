@@ -95,7 +95,7 @@ def test_copy_check_ignores_quotes_and_catches_lifted_text():
 
 
 def test_draft_post_retries_when_copied(ctx, monkeypatch):
-    monkeypatch.setattr(blog, "_news_sources", lambda topic, n: [{"url": "https://citi/x", "title": "", "source": "Citi"},
+    monkeypatch.setattr(blog, "_news_sources", lambda topic, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"},
                                                                {"url": "https://citi/y", "title": "", "source": "Citi"},
                                                                {"url": "https://joy/z", "title": "", "source": "Joy"}])
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
@@ -113,7 +113,7 @@ def test_draft_post_retries_when_copied(ctx, monkeypatch):
 
 
 def test_draft_needs_readable_sources(ctx, monkeypatch):
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [])
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [])
     ctx.router = Router({"chat": [ScriptedLLM([])]})
     with pytest.raises(SkillError, match="couldn't read any source"):
         blog.BlogDraftPost(ctx).run(topic="x")
@@ -293,7 +293,7 @@ def test_copy_check_ignores_sources_section():
 
 
 def test_two_rewrites_keep_best_and_warn(ctx, monkeypatch):
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
     bad = DRAFT.format(extra="It said it would sell more dollars to commercial banks to ease pressure on the local currency.")
     less_bad = DRAFT.format(extra="Reports say it would sell more dollars to commercial banks soon.")
@@ -377,7 +377,7 @@ def _fake_blogger(monkeypatch, status="DRAFT"):
 
 def test_draft_is_saved_privately_in_blogger(ctx, signed_in, monkeypatch):
     calls = _fake_blogger(monkeypatch)
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
     ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
     out = blog.BlogDraftPost(ctx).run(topic="Cedi")
@@ -546,16 +546,48 @@ def test_draft_uses_links_remembered_from_topic_search(ctx, monkeypatch):
     monkeypatch.setattr(blog, "get_text", lambda url, timeout=12: TRENDS if "trends" in url else GN_RSS.format(now=rfc(now), old=rfc(now)))
     blog.BlogFindTopics(ctx).run(region="ghana")
     title = blog.BlogFindTopics(ctx).topics("ghana", 1)[0]["title"]
-    links = blog.recall_topic_links(ctx, title)
-    assert links  # remembered from the feed
+    assert blog.recall_topic_domains(ctx, title) == ["citinewsroom.com", "myjoyonline.com"]  # publishers remembered
 
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [])  # search finds nothing (rate-limited, niche story)
+    asked = {}
+
+    def search(t, n, domains=()):
+        asked["domains"] = list(domains)
+        return [{"url": "https://citinewsroom.com/2026/cedi-gains", "title": "", "source": "Citi"}]
+    monkeypatch.setattr(blog, "_news_sources", search)
     read = []
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: read.append(url) or SOURCE)
     ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
-    out = blog.BlogDraftPost(ctx).run(topic=title.replace(" ", "　", 1))  # odd spacing still matches
-    assert out.startswith("Draft #") and read and read[0] in links
+    out = blog.BlogDraftPost(ctx).run(topic=title.replace(" ", "\u3000", 1))  # odd spacing still matches
+    assert out.startswith("Draft #") and asked["domains"] == ["citinewsroom.com", "myjoyonline.com"]
+    assert read == ["https://citinewsroom.com/2026/cedi-gains"]  # Google News redirect links were never opened
 
+
+def test_site_search_runs_before_general_search(monkeypatch):
+    import sys
+    import types
+    queries = []
+
+    class FakeDDGS:
+        def text(self, q, max_results=6):
+            queries.append(q)
+            return [{"title": "x", "href": f"https://{q.split('site:')[1]}/story"}] if "site:" in q else []
+
+        def news(self, q, max_results=6):
+            queries.append("news:" + q)
+            return []
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=FakeDDGS))
+    out = blog._news_sources("Sarkodie drops new album", 6, ["pulse.com.gh", "ghanaweb.com"])
+    assert queries[:2] == ["Sarkodie drops new album site:pulse.com.gh", "Sarkodie drops new album site:ghanaweb.com"]
+    assert [r["url"] for r in out] == ["https://pulse.com.gh/story", "https://ghanaweb.com/story"]
+
+
+def test_headlines_keep_the_publishers_site(monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(blog, "get_text", lambda url, timeout=12: GN_RSS.format(now=rfc(now), old=rfc(now)))
+    hs = blog.fetch_headlines("https://gn/gh")
+    assert [h["domain"] for h in hs] == ["citinewsroom.com", "myjoyonline.com", "ghanaweb.com"]
+    assert blog.is_redirect_link(hs[0]["link"]) is True  # Google News links: skipped when reading sources
+    assert blog.is_redirect_link("https://citinewsroom.com/2026/x") is False
 
 def test_unreadable_sources_error_says_why(ctx, monkeypatch):
     class Boom:
@@ -572,7 +604,7 @@ def test_unreadable_sources_error_says_why(ctx, monkeypatch):
 
 
 def test_drafting_uses_writer_role_when_configured(ctx, monkeypatch):
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
     chat = ScriptedLLM([], label="groq/chat")
     writer = ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")], label="gemini/writer")
@@ -614,7 +646,7 @@ def test_sync_sends_local_drafts_to_blogger(ctx, signed_in, monkeypatch):
 
 
 def test_each_draft_is_also_saved_as_a_text_file_on_the_desktop(ctx, monkeypatch, tmp_path):
-    monkeypatch.setattr(blog, "_news_sources", lambda t, n: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
     ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(extra="Analysts expect the effect to fade by January.")])]})
     out = blog.BlogDraftPost(ctx).run(topic="Cedi")
