@@ -437,7 +437,7 @@ function needTap(){   // the browser blocked sound (Tony woke by clap/voice, not
   if(btEl("bt-tap"))return;const b=document.createElement("button");b.id="bt-tap";b.textContent="🔊 Tap anywhere for sound";
   document.body.appendChild(b);
   const go=()=>{document.removeEventListener("click",go,true);b.remove();
-    if(BOOTING&&btOriginal()){const m=btEl("bt-music");if(m)m.play().catch(()=>{});}   // catch up the start-up
+    if(BOOTING&&btOriginal()){for(const id of ["bt-music","bt-ambient"]){const m=btEl(id);if(m)m.play().catch(()=>{});}}   // catch up the start-up
     else if(BOOTING){const a=btEl("bt-ambient");if(BOOTCFG.music&&a)a.play().catch(()=>{});btIntro();}
     else if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;btDuck();speak(t);}};
   document.addEventListener("click",go,true);}
@@ -520,7 +520,8 @@ function powerUp(how){
   // Full start-up with an intro: the stages follow Tony's sentences (systems bar -> rings -> reactor) and the
   // dashboard opens as he finishes, so picture, voice and music end together. No voice -> the timed sequence.
   const S={clip:null,waiting:false,voice:false,k:0,n:1,parts:[],at:0,end:0,rate:Math.max(0.5,vRate())};
-  if(BOOTCFG.full!=="never"&&full&&btOriginal()){S.clip=btEl("bt-music");btPlay(S.clip,0.9);}   // its own words + music
+  if(BOOTCFG.full!=="never"&&full&&btOriginal()){S.clip=btEl("bt-music");btPlay(S.clip,0.9);   // its own words + music
+    btPlay(btEl("bt-ambient"),BT_AMBIENT_VOL);}   // with the ambient bed underneath, from the first second
   else if(BOOTCFG.full!=="never"){
     const a=btEl("bt-ambient");
     if(BOOTCFG.music)btPlay(a,BT_AMBIENT_VOL).then(ok=>{if(ok)setTimeout(()=>{if(!INTRO_SPEAKING&&!S.voice)btFade(a);},12000);});
@@ -537,8 +538,9 @@ function powerUp(how){
   setTimeout(()=>{btEl("bt").addEventListener("click",btFinish);btEl("bt-skip").hidden=false;},350);
   const tick=setInterval(()=>{const now=Date.now();
     if(S.clip){const m=S.clip,ct=m.currentTime||0;   // stages follow the clip: greeting -> introduction -> "online"
-      if(m.ended||(ct>0&&ct>=(m.duration||99)-0.05)){clearInterval(tick);btFinish();return;}
-      if(m.paused&&ct===0){if(now-t0<3500){fillBar(0.2*Math.max(0,now-t0)/3500);return;}S.clip=null;t0=now;}   // no sound: timed
+      if(m.ended||(ct>0&&ct>=(m.duration||99)-0.05)){clearInterval(tick);btFade(btEl("bt-ambient"),1800);btFinish();return;}
+      if(m.paused&&ct===0){if(now-t0<3500){fillBar(0.2*Math.max(0,now-t0)/3500);return;}S.clip=null;t0=now;   // no sound: timed
+        setTimeout(()=>btFade(btEl("bt-ambient"),1500),5000);}
       else{if(ct<6.5)fillBar(ct/6.3);else if(ct<10.5)btShow("bt-s-rings");else reactor((ct-10.5)*1000);
         if(now-t0>25000){clearInterval(tick);btFinish();}return;}}
     if(S.waiting){   // the voice is warming up; if it never starts, fall back to the timed sequence
