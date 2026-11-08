@@ -392,7 +392,8 @@ class BlogDraftPost(Skill):
 def blogger_request(ctx, method: str, path: str, **kw) -> dict:
     blog_id = blog_cfg(ctx).get("blogger_blog_id")
     if not blog_id:
-        raise SkillError("set blog.blogger_blog_id in config.yaml (the number in your Blogger dashboard URL)")
+        raise SkillError("no blog chosen yet: run `jarvis doctor` to see your blogs' ids, then "
+                         "`jarvis set blog.blogger_blog_id <id>` and restart Tony")
     try:
         headers = google_auth(ctx.config).headers()
     except GoogleAuthError as e:

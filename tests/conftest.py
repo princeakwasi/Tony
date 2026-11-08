@@ -57,3 +57,9 @@ def memory(embedder):
     m = MemoryStore(":memory:", embedder)
     yield m
     m.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_personal_settings(tmp_path, monkeypatch):
+    """Tests must not pick up a real ~/.jarvis/config.yaml."""
+    monkeypatch.setenv("JARVIS_USER_CONFIG", str(tmp_path / "personal-config.yaml"))

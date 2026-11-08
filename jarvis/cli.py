@@ -274,6 +274,7 @@ def _doctor(config_path: str | None = None) -> int:
                 except Exception as e2:
                     console.print(f"           (couldn't list models: {str(e2).splitlines()[0][:80]})")
 
+    _doctor_earning(cfg)
     console.print("")
     if any_ok:
         console.print("[green]At least one model works.[/green] Tony should answer. Start it with:  jarvis dashboard")
@@ -281,6 +282,40 @@ def _doctor(config_path: str | None = None) -> int:
     console.print("[red]No working AI model.[/red] Fix a key above (Groq is the quickest: https://console.groq.com/keys),")
     console.print("put it in ~/.jarvis/env as  GROQ_API_KEY=...  then run  jarvis doctor  again.")
     return 1
+
+
+def _doctor_earning(cfg: dict) -> None:
+    from jarvis.integrations.earn_check import earning_checks
+
+    console.print("\n[bold]Earning pipeline[/bold] (blog, sharing, AdSense)")
+    style = {"OK": "green", "FAIL": "red", "TODO": "yellow", "INFO": "dim"}
+    try:
+        checks = earning_checks(cfg)
+    except Exception as e:  # a network hiccup here must not hide the AI results above
+        console.print(f"  [red]FAIL[/red]  couldn't run the checks: {type(e).__name__}: {str(e)[:120]}")
+        return
+    for status, label, detail in checks:
+        tag = "" if status == "INFO" else status
+        console.print(f"  [{style[status]}]{tag:5}[/{style[status]}] {label:9} {detail}")
+
+
+def _set_command(args: list[str]) -> int:
+    from jarvis.config import set_user_setting, user_config_path
+
+    path = user_config_path()
+    if len(args) < 2:
+        console.print("Usage:  jarvis set <setting> <value>     e.g.  jarvis set blog.blogger_blog_id 1234567890")
+        console.print(f"Your personal settings live in {path}")
+        if path.is_file():
+            console.print(path.read_text(encoding="utf-8"))
+        return 0 if not args else 1
+    try:
+        value = set_user_setting(args[0], " ".join(args[1:]))
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        return 1
+    console.print(f"[green]Saved[/green] {args[0]} = {value!r}  (in {path}). Restart Tony to use it.")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -299,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["set"]:
+        return _set_command(argv[1:])
     if argv[:1] == ["doctor"]:
         return _doctor(argv[1] if len(argv) > 1 else None)
     if argv[:1] == ["voice"]:

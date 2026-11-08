@@ -62,10 +62,58 @@ def load_env_file(path: str | Path | None = None) -> list[str]:
     return set_names
 
 
+def user_config_path() -> Path:
+    """Personal settings, kept out of the code folder so `git pull` never conflicts with them."""
+    return Path(os.environ.get("JARVIS_USER_CONFIG", "~/.jarvis/config.yaml")).expanduser()
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
+    """The default config.yaml, with ~/.jarvis/config.yaml layered on top (unless an explicit path is given)."""
     p = Path(path).expanduser() if path else DEFAULT_CONFIG
     with open(p, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f) or {}
+    if not path:
+        up = user_config_path()
+        if up.is_file():
+            cfg = _merge(cfg, yaml.safe_load(up.read_text(encoding="utf-8")) or {})
+    return cfg
+
+
+def _parse_value(key: str, raw: str) -> Any:
+    """'true' -> True, '20' -> 20, but IDs (blog/page ids are long numbers) stay strings."""
+    try:
+        v = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        return raw
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and "id" in key.rsplit(".", 1)[-1]:
+        return raw
+    return raw if v is None else v
+
+
+def set_user_setting(dotted_key: str, raw_value: str) -> Any:
+    """Write e.g. blog.blogger_blog_id=123 into ~/.jarvis/config.yaml. Returns the stored value."""
+    parts = [p for p in dotted_key.split(".") if p]
+    if not parts or not all(p.replace("_", "").isalnum() for p in parts):
+        raise ValueError(f"'{dotted_key}' isn't a setting name (use letters, digits, _ and dots, e.g. blog.blogger_blog_id)")
+    up = user_config_path()
+    data = (yaml.safe_load(up.read_text(encoding="utf-8")) or {}) if up.is_file() else {}
+    node = data
+    for part in parts[:-1]:
+        if not isinstance(node.get(part), dict):
+            node[part] = {}
+        node = node[part]
+    value = _parse_value(dotted_key, raw_value)
+    node[parts[-1]] = value
+    up.parent.mkdir(parents=True, exist_ok=True)
+    up.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return value
 
 
 def expand(path: str) -> Path:

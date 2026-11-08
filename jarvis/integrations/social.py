@@ -50,7 +50,7 @@ def fit_tweet(text: str, link: str = "") -> str:
 def post_to_x(text: str, link: str = "") -> str:
     creds = [os.environ.get(k) for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET")]
     if not all(creds):
-        raise SocialError("X not set up: export X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET (see README)")
+        raise SocialError("X not set up: add X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET to ~/.jarvis/env")
     ck, cs, tk, ts = creds
     body = {"text": fit_tweet(text, link)}
     r = httpx.post(X_TWEET_URL, json=body, timeout=20,
@@ -64,7 +64,8 @@ def post_to_x(text: str, link: str = "") -> str:
 def post_to_facebook_page(message: str, link: str, page_id: str, api_version: str = "v21.0") -> str:
     token = os.environ.get("FACEBOOK_PAGE_TOKEN")
     if not token or not page_id:
-        raise SocialError("Facebook not set up: set blog.facebook_page_id in config and export FACEBOOK_PAGE_TOKEN (see README)")
+        raise SocialError("Facebook not set up: add FACEBOOK_PAGE_TOKEN to ~/.jarvis/env, then `jarvis doctor` shows the "
+                          "`jarvis set blog.facebook_page_id ...` command to run")
     r = httpx.post(f"https://graph.facebook.com/{api_version}/{page_id}/feed",
                    data={"message": message, "link": link, "access_token": token}, timeout=20)
     if r.status_code != 200:
