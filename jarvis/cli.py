@@ -258,6 +258,10 @@ def _doctor(config_path: str | None = None) -> int:
                                 console.print(f"             tried {mid}: {error_detail(e3).splitlines()[0][:90]}")
                         if worked:
                             console.print(f"           [green]>>> WORKS:[/green] set {name}'s model to  [bold]{worked}[/bold]")
+                        elif not cand:
+                            hint2 = (f"run: ollama pull {model_for[name]}" if name == "ollama"
+                                     else "the key may be the wrong type")
+                            console.print(f"           (no chat model available — {hint2})")
                         else:
                             console.print("           (none of those answered a chat — the key may be the wrong type)")
                 except Exception as e2:
