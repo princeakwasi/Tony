@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 from rich.console import Console
@@ -164,6 +165,74 @@ def command(line: str, app, ui: UI) -> bool:
     return True
 
 
+def _doctor(config_path: str | None = None) -> int:
+    """Diagnose why Tony can/can't reach an AI model. Checks the key file, which
+    provider keys are set, and makes a tiny live call to each cloud provider."""
+    from jarvis.config import load_config, load_env_file
+    from jarvis.llm.client import LLMClient
+
+    console.print("\n[bold]Tony doctor[/bold] — checking your AI setup\n")
+
+    base = __import__("pathlib").Path("~/.jarvis").expanduser()
+    env_candidates = [base / "env", base / "env.txt", base / ".env"]
+    found = next((p for p in env_candidates if p.is_file()), None)
+    if found:
+        names = load_env_file(found)
+        console.print(f"[green]OK[/green]   key file: {found}")
+        if names:
+            console.print(f"     loaded: {', '.join(names)}")
+    else:
+        console.print(f"[yellow]--[/yellow]   no key file at {base}\\env  (keys may still come from the system environment)")
+
+    try:
+        cfg = load_config(config_path)
+    except Exception as e:
+        console.print(f"[red]FAIL[/red] could not read config.yaml: {e}")
+        return 1
+
+    providers_cfg = cfg.get("providers", {})
+    # pick a representative model per provider from the role chains
+    model_for: dict[str, str] = {}
+    for chain in (cfg.get("roles", {}) or {}).values():
+        for b in chain:
+            model_for.setdefault(b.get("provider", ""), b.get("model", ""))
+
+    console.print("\n[bold]Providers[/bold]")
+    any_ok = False
+    for name, pcfg in providers_cfg.items():
+        env = pcfg.get("api_key_env")
+        key = os.environ.get(env) if env else None
+        if env and not key:
+            console.print(f"  [yellow]skip[/yellow]  {name:11} no {env} set")
+            continue
+        shown = f" (key {key[:6]}…{key[-4:]})" if key else " (no key needed)"
+        if not model_for.get(name):
+            console.print(f"  [yellow]--[/yellow]    {name:11} key present{shown}, but not used by any role")
+            continue
+        try:
+            client = LLMClient(name, pcfg["base_url"], model_for[name], key, timeout=20)
+            msg = client.chat([{"role": "user", "content": "ping"}], temperature=0)
+            reply = (msg.content or "").strip().replace("\n", " ")[:40]
+            console.print(f"  [green]OK[/green]    {name:11} {model_for[name]}{shown} → \"{reply}\"")
+            any_ok = True
+        except Exception as e:
+            detail = str(e).splitlines()[0][:120]
+            hint = ""
+            if "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
+                hint = "  [this key is wrong/expired — create a fresh one]"
+            elif "Connection" in detail or "connect" in detail.lower():
+                hint = "  [can't reach it — offline, or the service isn't running]"
+            console.print(f"  [red]FAIL[/red]  {name:11} {model_for[name]}{shown}\n           {detail}{hint}")
+
+    console.print("")
+    if any_ok:
+        console.print("[green]At least one model works.[/green] Tony should answer. Start it with:  jarvis dashboard")
+        return 0
+    console.print("[red]No working AI model.[/red] Fix a key above (Groq is the quickest: https://console.groq.com/keys),")
+    console.print("put it in ~/.jarvis/env as  GROQ_API_KEY=...  then run  jarvis doctor  again.")
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     from jarvis.config import load_env_file
@@ -180,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["doctor"]:
+        return _doctor(argv[1] if len(argv) > 1 else None)
     if argv[:1] == ["voice"]:
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
         from jarvis.voice import run_service as voice_service, VoiceError
