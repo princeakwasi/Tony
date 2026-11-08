@@ -607,8 +607,9 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
             raise SkillError("Google wants you to verify your account before apps can create posts (an anti-spam "
                              "check). Fix: open blogger.com, click New Post on your blog and complete the verification "
                              "(usually a code to your phone), then try again. Check with `jarvis blog-test`.")
-        hint = (" (Tony's Google sign-in isn't allowed to change this blog: run `jarvis doctor` to see why)"
-                if r.status_code == 403 else "")
+        hint = (" (Google is refusing apps permission to create posts on this blog. If `jarvis doctor` shows your "
+                "sign-in and role are OK, it's Google's anti-spam block on new blogs: it lifts with time, or use the "
+                "email route, blog.post_by_email)" if r.status_code == 403 else "")
         raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:1500]}")
     return r.json() if r.content else {}
 
