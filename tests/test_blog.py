@@ -444,3 +444,13 @@ def test_batch_by_count_uses_trending_with_spares(ctx, monkeypatch):
                         lambda self, region, count, focus="": [{"title": t} for t in ["A", "B", "C", "D", "E"]][:count])
     out = blog.BlogDraftBatch(ctx).run(count=2)
     assert made == ["B", "C"] and "Made 2 separate draft(s)" in out
+
+
+def test_account_verification_refusal_is_explained(ctx, signed_in, monkeypatch):
+    body = {"error": {"code": 403, "message": "The caller does not have permission", "status": "PERMISSION_DENIED",
+                      "details": [{"@type": "type.googleapis.com/google.rpc.Help",
+                                   "links": [{"description": "Verify your info to continue", "url": "https://accounts.google.com/x"}]}]}}
+    monkeypatch.setattr(blog.httpx, "request",
+                        lambda method, url, **kw: httpx.Response(403, json=body, request=httpx.Request(method, url)))
+    with pytest.raises(SkillError, match="verify your account.*blogger.com.*New Post"):
+        blog.save_blogger_draft(ctx, "t", "<p>x</p>", [])

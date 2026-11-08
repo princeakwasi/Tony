@@ -502,6 +502,10 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
         raise SkillError(str(e)) from e
     r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers, timeout=30, **kw)
     if r.status_code >= 300:
+        if r.status_code == 403 and "Verify your info" in r.text:
+            raise SkillError("Google wants you to verify your account before apps can create posts (an anti-spam "
+                             "check). Fix: open blogger.com, click New Post on your blog and complete the verification "
+                             "(usually a code to your phone), then try again. Check with `jarvis blog-test`.")
         hint = (" (Tony's Google sign-in isn't allowed to change this blog: run `jarvis doctor` to see why)"
                 if r.status_code == 403 else "")
         raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:1500]}")
