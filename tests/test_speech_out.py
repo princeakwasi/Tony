@@ -138,3 +138,19 @@ def test_voice_note_file_uses_the_same_voice():
     from jarvis.speech_out import build_tts_file_command
     script = build_tts_file_command("hi", r"C:\t\a.wav", "Windows", "auto", DEEP)[-1]
     assert "SetOutputToWaveFile" in script and "VoiceGender]::Male" in script and "pitch='low'" in script
+
+
+def test_voice_says_the_assistants_name_not_jarvis():
+    from jarvis.speech_out import spoken_name
+    t = "Run `jarvis doctor`, then JARVIS will check. Jarvis-like names stay readable."
+    out = clean_for_speech(t, name="Tony")
+    assert "jarvis" not in out.lower() and out.startswith("Run Tony doctor, then Tony will check.")
+    assert spoken_name("hi jarvis", None) == "hi jarvis" and spoken_name("hi jarvis", "Jarvis") == "hi jarvis"
+    assert spoken_name("ajarvisx", "Tony") == "ajarvisx"  # whole words only
+
+
+def test_speaker_uses_configured_name():
+    ran = []
+    s = Speaker({"assistant": {"name": "Tony"}, "voice": {"speak": True}}, run=lambda cmd, **kw: ran.append(cmd), system="Darwin")
+    s.say_blocking("Try jarvis set voice.pitch 0.7")
+    assert "Tony" in ran[0][-1] and "jarvis" not in ran[0][-1].lower()

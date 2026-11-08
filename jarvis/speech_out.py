@@ -22,9 +22,17 @@ _URL = re.compile(r"https?://\S+")
 _MD = re.compile(r"[*_#>|]")
 
 
-def clean_for_speech(text: str, max_chars: int = 600) -> str:
+def spoken_name(text: str, name: str | None) -> str:
+    """The program is still called `jarvis` internally (commands like `jarvis set`); when speaking, say the assistant's
+    own name instead so the voice never says "Jarvis" for Tony."""
+    if not name or name.lower() == "jarvis":
+        return text
+    return re.sub(r"\bjarvis\b", name, text, flags=re.I)
+
+
+def clean_for_speech(text: str, max_chars: int = 600, name: str | None = None) -> str:
     """Make a reply speakable: drop code blocks, turn links into 'a link', strip markdown, cap the length."""
-    t = _CODE.sub(" (code) ", text or "")
+    t = _CODE.sub(" (code) ", spoken_name(text or "", name))
     t = _INLINE.sub(lambda m: m.group(0).strip("`"), t)
     t = _URL.sub("a link", t)
     t = _MD.sub("", t)
@@ -125,7 +133,7 @@ def build_tts_file_command(text: str, out_path: str, system: str, engine: str = 
 
 
 def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str = "auto",
-                 max_chars: int = 600, run=subprocess.run, voice: dict | None = None) -> bool:
+                 max_chars: int = 600, run=subprocess.run, voice: dict | None = None, name: str | None = None) -> bool:
     """Synthesize speech to an OGG/Opus file Telegram can play. Needs ffmpeg and an OS voice; returns False if either
     is missing (the caller then just sends text)."""
     import os
@@ -134,7 +142,7 @@ def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str
     if not shutil.which("ffmpeg"):
         return False
     system = system or platform.system()
-    spoken = clean_for_speech(text, max_chars)
+    spoken = clean_for_speech(text, max_chars, name)
     if not spoken:
         return False
     ext = ".aiff" if system == "Darwin" else ".wav"
@@ -172,6 +180,10 @@ class Speaker:
     def _v(self) -> dict:
         return self.cfg.get("voice", {}) or {}
 
+    def _name(self) -> str:
+        from jarvis.config import assistant_name
+        return assistant_name(self.cfg)
+
     @property
     def enabled(self) -> bool:
         return bool(self._v().get("speak")) and self._v().get("engine", "auto") != "off"
@@ -179,7 +191,7 @@ class Speaker:
     def speak(self, text: str) -> None:
         if not self.enabled:
             return
-        spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)))
+        spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)), self._name())
         if spoken:
             self._ensure()
             self._q.put(spoken)
@@ -208,7 +220,7 @@ class Speaker:
     def say_blocking(self, text: str) -> None:
         """Speak now and wait for it to finish — used by the voice loop so Tony doesn't talk over its own mic.
         Ignores the speak toggle (voice mode always speaks)."""
-        spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)))
+        spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)), self._name())
         if not spoken:
             return
         cmd = build_command(spoken, self._system, self._v().get("engine", "auto"), self._v())

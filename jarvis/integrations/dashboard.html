@@ -151,7 +151,7 @@ let SPEAK=false;
 try{SPEAK=localStorage.getItem("tony_speak")==="1";}catch(e){}
 function speakText(t){
   if(!SPEAK||!window.speechSynthesis)return;
-  const clean=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
+  const clean=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"").replace(/\bjarvis\b/gi,(document.title||"Tony"));
   sayNow(clean.slice(0,600));updateSpeakBtn();
 }
 function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?("🔊 Voice on"+(voiceLabel()?" · "+voiceLabel():"")):"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}

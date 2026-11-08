@@ -293,7 +293,7 @@ function showInbox(ib, say){if(!ib||!ib.messages)return;
 
 /* ---- text to speech (Voice mode) ---- */
 function speak(t){if(!VOICE||!window.speechSynthesis)return;
-  const c=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"");
+  const c=(t||"").replace(/```[\s\S]*?```/g," code ").replace(/https?:\/\/\S+/g,"a link").replace(/[*_#`>|]/g,"").replace(/\bjarvis\b/gi,(document.title||"Tony"));
   sayNow(c.slice(0,600));paint();}
 
 /* ---- state ---- */

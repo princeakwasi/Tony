@@ -369,7 +369,7 @@ class TelegramBot:
         engine = self.app.cfg.get("voice", {}).get("engine", "auto")
         path = tempfile.NamedTemporaryFile(suffix=".ogg", delete=False).name
         try:
-            if to_voice_ogg(text, path, engine=engine, voice=self.app.cfg.get("voice", {})):
+            if to_voice_ogg(text, path, engine=engine, voice=self.app.cfg.get("voice", {}), name=self.name):
                 self.api.send_voice(chat_id, path)
         except Exception:
             log.warning("voice reply failed", exc_info=True)
