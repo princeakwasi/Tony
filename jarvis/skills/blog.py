@@ -497,7 +497,9 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
         raise SkillError(str(e)) from e
     r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers, timeout=30, **kw)
     if r.status_code >= 300:
-        raise SkillError(f"Blogger API error {r.status_code}: {r.text[:300]}")
+        hint = (" (Tony's Google sign-in isn't allowed to change this blog: run `jarvis doctor` to see why)"
+                if r.status_code == 403 else "")
+        raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:800]}")
     return r.json()
 
 

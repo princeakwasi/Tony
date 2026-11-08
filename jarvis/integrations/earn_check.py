@@ -19,7 +19,7 @@ X_ME_URL = "https://api.x.com/2/users/me"
 
 
 def _short(r: httpx.Response) -> str:
-    return f"{r.status_code}: {r.text[:160]}"
+    return f"{r.status_code}: {' '.join(r.text.split())[:400]}"
 
 
 def google_checks(cfg: dict[str, Any], http=httpx) -> tuple[list[Check], dict[str, str] | None]:
@@ -41,6 +41,20 @@ def google_checks(cfg: dict[str, Any], http=httpx) -> tuple[list[Check], dict[st
         out.append(("FAIL", "google", f"sign-in no longer valid ({str(e)[:140]}); run  jarvis google-auth  again"))
         return out, None
     out.append(("OK", "google", "signed in"))
+    # which permissions the sign-in actually granted (Google lets people untick boxes on the consent screen)
+    try:
+        tok = headers["Authorization"].split(" ", 1)[1]
+        r = http.get("https://oauth2.googleapis.com/tokeninfo", params={"access_token": tok}, timeout=20)
+        if r.status_code == 200:
+            granted = set((r.json().get("scope") or "").split())
+            if "https://www.googleapis.com/auth/blogger" in granted:
+                out.append(("OK", "google", "Blogger permission granted (read and write)"))
+            else:
+                have = ", ".join(sorted(g.rsplit("/", 1)[-1] for g in granted)) or "none"
+                out.append(("FAIL", "google", f"sign-in lacks Blogger write permission (granted: {have}). Fix: delete "
+                            f"{token} and run  jarvis google-auth  again, ticking every box"))
+    except Exception:
+        pass
     return out, headers
 
 
@@ -63,8 +77,30 @@ def blogger_checks(cfg: dict[str, Any], headers: dict[str, str], http=httpx) -> 
     elif want in ids:
         name = next(b.get("name") for b in blogs if str(b.get("id")) == want)
         out.append(("OK", "blogger", f"Tony will post to '{name}'"))
+        out += blogger_access_checks(want, headers, http)
     else:
         out.append(("FAIL", "blogger", f"blog id {want} isn't one of your blogs; set one of the ids above"))
+    return out
+
+
+def blogger_access_checks(blog_id: str, headers: dict[str, str], http=httpx) -> list[Check]:
+    """Your role on the blog, and whether you can see its drafts (needs author access). Read-only."""
+    out: list[Check] = []
+    base = "https://www.googleapis.com/blogger/v3"
+    r = http.get(f"{base}/users/self/blogs/{blog_id}", headers=headers, timeout=20)
+    if r.status_code == 200:
+        info = r.json().get("blog_user_info", {}) or {}
+        role = info.get("role") or ("ADMIN" if info.get("hasAdminAccess") else "unknown")
+        good = role in ("ADMIN", "AUTHOR") or info.get("hasAdminAccess")
+        out.append(("OK" if good else "FAIL", "blogger",
+                    f"your role on this blog: {role}" + ("" if good else
+                    " - needs Admin or Author: in Blogger, Settings > Permissions, invite this Google account as Admin")))
+    r = http.get(f"{base}/blogs/{blog_id}/posts", params={"status": "draft", "view": "ADMIN", "maxResults": 1},
+                 headers=headers, timeout=20)
+    if r.status_code == 200:
+        out.append(("OK", "blogger", "can manage drafts"))
+    else:
+        out.append(("FAIL", "blogger", f"can't manage drafts {_short(r)}"))
     return out
 
 

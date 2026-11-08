@@ -96,14 +96,43 @@ def test_signed_in_lists_blogs_and_suggests_set_command(tmp_path, monkeypatch):
     assert ("TODO", "adsense") in _statuses(checks)
 
 
+BLOGGER = "https://www.googleapis.com/blogger/v3"
+FULL_SCOPE = {"scope": "https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/adsense.readonly"}
+
+
+def _blog_routes(role="ADMIN", drafts=(200, {"items": []}), scope=FULL_SCOPE):
+    return {  # most specific first: FakeHTTP matches by prefix
+        "https://oauth2.googleapis.com/tokeninfo": (200, scope),
+        f"{BLOGGER}/users/self/blogs/777": (200, {"blog_user_info": {"role": role, "hasAdminAccess": role == "ADMIN"}}),
+        f"{BLOGGER}/users/self/blogs": (200, {"items": [{"id": "777", "name": "Akwasi News"}]}),
+        f"{BLOGGER}/blogs/777/posts": drafts,
+        "https://adsense.googleapis.com/v2/accounts": (200, {"accounts": [{"name": "accounts/pub-1", "state": "READY"}]}),
+    }
+
+
 def test_configured_blog_is_confirmed(tmp_path):
     cfg = _google_files(tmp_path) | {"blog": {"blogger_blog_id": "777"}}
-    http = FakeHTTP({
-        "https://www.googleapis.com/blogger/v3/users/self/blogs": (200, {"items": [{"id": "777", "name": "Akwasi News"}]}),
-        "https://adsense.googleapis.com/v2/accounts": (200, {"accounts": [{"name": "accounts/pub-1", "state": "READY"}]}),
-    })
-    checks = earn_check.earning_checks(cfg, http)
-    assert ("OK", "blogger") in _statuses(checks) and ("OK", "adsense") in _statuses(checks)
+    checks = earn_check.earning_checks(cfg, FakeHTTP(_blog_routes()))
+    text = "\n".join(f"{s} {d}" for s, _, d in checks)
+    assert "OK Blogger permission granted" in text and "OK your role on this blog: ADMIN" in text
+    assert "OK can manage drafts" in text and ("OK", "adsense") in _statuses(checks)
+    assert not any(s == "FAIL" for s, _, _ in checks)
+
+
+def test_sign_in_without_blogger_write_permission(tmp_path):
+    cfg = _google_files(tmp_path) | {"blog": {"blogger_blog_id": "777"}}
+    readonly = {"scope": "https://www.googleapis.com/auth/adsense.readonly"}
+    checks = earn_check.earning_checks(cfg, FakeHTTP(_blog_routes(scope=readonly)))
+    assert any(s == "FAIL" and "lacks Blogger write permission" in d and "google-auth" in d for s, _, d in checks)
+
+
+def test_reader_role_and_forbidden_drafts_are_explained(tmp_path):
+    cfg = _google_files(tmp_path) | {"blog": {"blogger_blog_id": "777"}}
+    denied = (403, {"error": {"message": "The caller does not have permission", "status": "PERMISSION_DENIED"}})
+    checks = earn_check.earning_checks(cfg, FakeHTTP(_blog_routes(role="READER", drafts=denied)))
+    text = "\n".join(f"{s} {d}" for s, _, d in checks)
+    assert "FAIL your role on this blog: READER" in text and "Settings > Permissions" in text
+    assert "FAIL can't manage drafts 403" in text and "The caller does not have permission" in text
 
 
 def test_blogger_api_disabled_explains_fix(tmp_path):
