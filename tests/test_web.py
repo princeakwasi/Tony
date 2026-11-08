@@ -142,3 +142,68 @@ def test_state_has_system_and_log(server):
     assert "system" in s and "log" in s
     # system is a dict when psutil is present, or None if not — both acceptable
     assert s["system"] is None or {"cpu", "mem_pct", "disk_pct"} <= set(s["system"])
+
+
+def _run_dashboard_once(monkeypatch, app):
+    """Run web.run_service until its first idle sleep, then stop it like Ctrl-C."""
+    import jarvis.integrations.web as web
+
+    def stop_on_sleep(_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(time, "sleep", stop_on_sleep)
+
+    class FakeRuntime:
+        last = None
+
+        def __init__(self, app, outputs):
+            self.outputs = outputs
+            FakeRuntime.last = self
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+    monkeypatch.setattr("jarvis.runtime.Runtime", FakeRuntime)
+    app._runtime_cls = FakeRuntime
+    app.cfg["dashboard"] = {"host": "127.0.0.1", "port": 0}
+    return web.run_service(app, open_browser=False)
+
+
+class FakeBot:
+    def __init__(self, paired=()):
+        self.started = self.stopped = False
+        self.pair_code = "123456"
+        self._paired = list(paired)
+
+    def chats(self):
+        return self._paired
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def say(self, *a, **k):
+        pass
+
+
+def test_dashboard_starts_telegram_when_token_set(monkeypatch, memory, embedder, capsys):
+    app = make_app(memory, embedder, ["hi"])
+    bot = FakeBot()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    monkeypatch.setattr("jarvis.integrations.telegram.from_env", lambda a: bot)
+    assert _run_dashboard_once(monkeypatch, app) == 0
+    assert bot.started and bot.stopped
+    assert app._runtime_cls.last.outputs == [bot]  # reminders and alerts also go to the phone
+    assert "/pair 123456" in capsys.readouterr().out
+
+
+def test_dashboard_without_token_skips_telegram(monkeypatch, memory, embedder, capsys):
+    app = make_app(memory, embedder, ["hi"])
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    called = []
+    monkeypatch.setattr("jarvis.integrations.telegram.from_env", lambda a: called.append(1))
+    assert _run_dashboard_once(monkeypatch, app) == 0
+    assert not called and "Telegram" not in capsys.readouterr().out

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -290,11 +291,27 @@ def run_service(app, open_browser: bool = True) -> int:
     cfg = app.cfg.get("dashboard", {})
     srv = DashboardServer(app, cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765)))
     from jarvis.runtime import Runtime
-    rt = Runtime(app, [])
+    outputs = []
+    bot = None
+    if os.environ.get("TELEGRAM_BOT_TOKEN"):  # one launch covers the browser and your phone
+        try:
+            from jarvis.integrations.telegram import from_env
+            bot = from_env(app)
+            outputs.append(bot)
+        except Exception as e:  # never let Telegram trouble stop the dashboard
+            print(f"Telegram not started: {e}")
+            bot = None
+    rt = Runtime(app, outputs)
     from jarvis.app import warm_up
     warm_up(app)
     rt.start()
     srv.start()
+    if bot:
+        bot.start()
+        if bot.chats():
+            print(f"Telegram is on (paired with {len(bot.chats())} account(s)).")
+        else:
+            print(f"Telegram is on. To pair your phone, send this to your bot:  /pair {bot.pair_code}")
     print(f"Tony's dashboard is running at {srv.url}  (Ctrl-C to stop)")
     if open_browser:
         try:
@@ -309,6 +326,8 @@ def run_service(app, open_browser: bool = True) -> int:
         pass
     finally:
         srv.stop()
+        if bot:
+            bot.stop()
         rt.stop()
         from jarvis.app import close_browser
         close_browser(app)
