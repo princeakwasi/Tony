@@ -299,6 +299,30 @@ def _doctor_earning(cfg: dict) -> None:
         console.print(f"  [{style[status]}]{tag:5}[/{style[status]}] {label:9} {detail}")
 
 
+def _blog_test() -> int:
+    """Try saving one private test draft to Blogger; print Blogger's full answer; delete the test draft."""
+    from types import SimpleNamespace
+
+    from jarvis.config import load_config
+    from jarvis.skills.base import SkillError
+    from jarvis.skills.blog import blogger_edit_url, blogger_request, save_blogger_draft
+
+    ctx = SimpleNamespace(config=load_config())
+    try:
+        rid = save_blogger_draft(ctx, "Tony test draft (safe to delete)", "<p>Test from Tony. Safe to delete.</p>", [])
+    except SkillError as e:
+        console.print("[red]Blogger refused the test draft.[/red] Its full answer:\n")
+        print(str(e))
+        return 1
+    console.print(f"[green]OK[/green] Blogger accepted a private test draft: {blogger_edit_url(ctx, rid)}")
+    try:
+        blogger_request(ctx, "DELETE", f"/posts/{rid}")
+        console.print("Deleted the test draft again. Saving drafts works.")
+    except SkillError as e:
+        console.print(f"(couldn't delete it, remove 'Tony test draft' in Blogger yourself: {str(e)[:120]})")
+    return 0
+
+
 def _set_command(args: list[str]) -> int:
     from jarvis.config import set_user_setting, user_config_path
 
@@ -334,6 +358,8 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["audit-password"]:
         from jarvis.security import run_cli
         return run_cli()
+    if argv[:1] == ["blog-test"]:
+        return _blog_test()
     if argv[:1] == ["set"]:
         return _set_command(argv[1:])
     if argv[:1] == ["doctor"]:

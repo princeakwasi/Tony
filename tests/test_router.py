@@ -157,3 +157,33 @@ def test_role_spec_timeout_overrides_provider_timeout(monkeypatch):
     r = build_router(cfg)
     assert r._modes["online"]["chat"][0]._client.timeout == 60
     assert r._modes["offline"]["chat"][0]._client.timeout == 300
+
+
+class RateLimited(Exception):
+    def __init__(self, retry_after):
+        super().__init__("rate limit")
+        self.status_code = 429
+        self.response = type("R", (), {"headers": {"retry-after": str(retry_after)}})()
+
+
+def test_heavy_job_waits_longer_for_rate_limits():
+    groq = ScriptedLLM([RateLimited(60), "written after waiting"], label="groq/m")
+    r, clock = router({"chat": [groq]}, max_wait=20)
+    with pytest.raises(AllProvidersFailed):  # normal chat gives up after 20s
+        r.chat("chat", [{"role": "user", "content": "hi"}])
+    groq2 = ScriptedLLM([RateLimited(60), "written after waiting"], label="groq/m")
+    r2, clock2 = router({"chat": [groq2]}, max_wait=20)
+    assert r2.chat("chat", [{"role": "user", "content": "x"}], max_wait=120).content == "written after waiting"
+    assert sum(clock2.slept) >= 60
+
+
+def test_skip_local_never_uses_ollama_unless_it_is_all_there_is():
+    groq = ScriptedLLM([RateLimited(600)], label="groq/m")
+    local = ScriptedLLM(["weak local post"], label="ollama/m")
+    r, _ = router({"chat": [groq, local]})
+    with pytest.raises(AllProvidersFailed):
+        r.chat("chat", [{"role": "user", "content": "x"}], skip_local=True)
+    assert local.calls == []
+    only_local = ScriptedLLM(["offline answer"], label="ollama/m")
+    r2, _ = router({"chat": [only_local]})
+    assert r2.chat("chat", [{"role": "user", "content": "x"}], skip_local=True).content == "offline answer"

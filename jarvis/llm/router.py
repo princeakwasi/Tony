@@ -138,6 +138,12 @@ class Router:
         chain = self.chains.get(role) or []
         if not chain:
             raise AllProvidersFailed(f"no providers configured for role '{role}' (missing API keys?)")
+        # heavy jobs (e.g. writing a blog post) may wait longer for rate limits, and skip the small local model
+        max_wait = kwargs.pop("max_wait", None)
+        max_wait = self.max_wait if max_wait is None else float(max_wait)
+        if kwargs.pop("skip_local", False):
+            remote = [b for b in chain if self._provider(b) != "ollama"]
+            chain = remote or chain  # offline mode: local is all there is
         user_cb = kwargs.get("stream_cb")
         emitted = [False]
         if user_cb is not None:
@@ -195,7 +201,7 @@ class Router:
             if not waits:
                 break
             pause = min(waits)
-            if waited + pause > self.max_wait:
+            if waited + pause > max_wait:
                 break
             log.info("all providers for %s busy; waiting %.1fs", role, pause)
             self.sleep(pause + 0.05)

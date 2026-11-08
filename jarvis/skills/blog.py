@@ -344,6 +344,11 @@ def _news_sources(topic: str, n: int) -> list[dict]:
         return []
 
 
+# writing a post is a big request: wait out per-minute rate limits instead of giving up, and don't hand it to the
+# small local model (it can't write a sourced 800-word post, and on a CPU it times out)
+HEAVY = {"max_wait": 120, "skip_local": True}
+
+
 class BlogDraftPost(Skill):
     name = "blog_draft_post"
     description = ("Research a news topic from several outlets and write an original, sourced blog post draft (title, body, labels, "
@@ -387,7 +392,7 @@ class BlogDraftPost(Skill):
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
         prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)])
         src_texts = [t for _, t in usable]
-        draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5).content)
+        draft = parse_draft(router.chat("chat", [{"role": "user", "content": prompt}], temperature=0.5, **HEAVY).content)
         copied, score = copy_check(draft["html"], src_texts)
         attempts = 0
         max_rewrites = int(blog_cfg(self.ctx).get("max_rewrites", 2))
@@ -397,7 +402,7 @@ class BlogDraftPost(Skill):
                    "WHOLE post so none of these passages (or close variants) appear; restructure the sentences, don't "
                    "just swap words:\n- " + "\n- ".join(copied[:10]))
             try:
-                candidate = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6 + 0.1 * attempts).content)
+                candidate = parse_draft(router.chat("chat", [{"role": "user", "content": fix}], temperature=0.6 + 0.1 * attempts, **HEAVY).content)
             except SkillError:
                 continue
             c_copied, c_score = copy_check(candidate["html"], src_texts)
@@ -499,8 +504,8 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
     if r.status_code >= 300:
         hint = (" (Tony's Google sign-in isn't allowed to change this blog: run `jarvis doctor` to see why)"
                 if r.status_code == 403 else "")
-        raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:800]}")
-    return r.json()
+        raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:1500]}")
+    return r.json() if r.content else {}
 
 
 def blogger_edit_url(ctx, remote_id: str) -> str:

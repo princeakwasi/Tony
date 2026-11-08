@@ -157,3 +157,35 @@ def test_x_keys_checked_read_only(monkeypatch):
     assert earn_check.x_checks(http) == [("OK", "x", "will post as @akwasi")]
     monkeypatch.delenv("X_ACCESS_SECRET")
     assert earn_check.x_checks(http)[0][0] == "FAIL"
+
+
+def test_blog_test_command_reports_refusal_and_cleans_up_on_success(monkeypatch, tmp_path, capsys):
+    import httpx
+    from jarvis.cli import main
+    from jarvis.skills import blog
+
+    set_user_setting("blog.blogger_blog_id", "777")
+    set_user_setting("google.client_secret", str(tmp_path / "s.json"))
+    set_user_setting("google.token", str(tmp_path / "t.json"))
+    _google_files(tmp_path)
+    (tmp_path / "s.json").write_text((tmp_path / "secret.json").read_text())
+    (tmp_path / "t.json").write_text((tmp_path / "token.json").read_text())
+
+    def refuse(method, url, **kw):
+        return httpx.Response(403, json={"error": {"message": "The caller does not have permission",
+                                                   "details": [{"reason": "SOME_REASON"}]}}, request=httpx.Request(method, url))
+    monkeypatch.setattr(blog.httpx, "request", refuse)
+    assert main(["blog-test"]) == 1
+    out = capsys.readouterr().out
+    assert "Blogger refused" in out and "SOME_REASON" in out  # the full answer, details included
+
+    calls = []
+
+    def accept(method, url, **kw):
+        calls.append(method)
+        if method == "DELETE":
+            return httpx.Response(204, request=httpx.Request(method, url))
+        return httpx.Response(200, json={"id": "r9"}, request=httpx.Request(method, url))
+    monkeypatch.setattr(blog.httpx, "request", accept)
+    assert main(["blog-test"]) == 0
+    assert calls == ["POST", "DELETE"] and "Saving drafts works" in capsys.readouterr().out
