@@ -32,6 +32,8 @@ class Proactive:
         self.review_days = int((config or {}).get("memory", {}).get("review_days", 7))
         self.gap = dt.timedelta(minutes=followup_gap_minutes)
         self._last_followup: dt.datetime | None = None
+        from jarvis.companion import Companion
+        self.companion = Companion(memory, config)
 
     # ---- context for every prompt --------------------------------------------------
     def prompt_context(self, now: dt.datetime | None = None) -> str:
@@ -122,7 +124,24 @@ class Proactive:
             q = self._take_followup(now)
             if q:
                 out.append((q, False))
+            elif not out:   # nothing else to say: maybe a human check-in or a getting-to-know-you question
+                try:
+                    c = self.companion.next_message(now, plan_reviewed_today=self._plan_asked_evening(now))
+                except Exception:
+                    log.exception("companion check failed")
+                    c = None
+                if c:
+                    out.append((c, False))
         return out
+
+    def _plan_asked_evening(self, now: dt.datetime) -> bool:
+        if not self.planning.get("enabled", False):
+            return False
+        try:
+            from jarvis.memory.planning import plans
+            return bool((plans(self.memory).get(now.date()) or {}).get("asked_evening"))
+        except Exception:
+            return False
 
     # ---- daily planning ritual -----------------------------------------------------
     def _planning_question(self, now: dt.datetime, greeting: bool = False) -> str | None:

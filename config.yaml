@@ -147,6 +147,16 @@ briefing:                        # morning brief: arrives by itself each morning
   news_count: 4                  # headlines to include (0 = none)
   focus_line: true               # one AI-written "focus on this first" line (skipped if no AI answers quickly)
 
+companion:                       # Tony as a companion: check-ins and getting-to-know-you questions (never nagging)
+  enabled: true
+  max_per_day: 3                 # at most this many of these a day (reminders and alerts don't count)
+  quiet_start: "21:30"           # no check-ins between these times
+  quiet_end: "08:00"
+  midday_checkin: true           # "How's your day going?" (only on days you've talked to Tony)
+  evening_checkin: true          # "How was your day?" at planning.evening_time
+  getting_to_know: true          # one question a day about you (work, goals, people, routine...), each asked once
+  missed_you_days: 3             # say hello after this many quiet days (0 = never)
+
 planning:                        # daily planning ritual
   enabled: true
   morning_time: "07:30"          # Jarvis asks for your plan (or at first launch after this, before 13:00)

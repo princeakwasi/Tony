@@ -124,6 +124,15 @@ class MemoryStore:
         hits.sort(key=lambda x: x[0], reverse=True)
         return [s for _, s in hits[:limit]]
 
+    def last_user_message_time(self) -> dt.datetime | None:
+        """When the user last said anything to Tony (any session), or None if never."""
+        with self.lock:
+            r = self.db.execute("SELECT max(ts) AS ts FROM messages WHERE role='user'").fetchone()
+        try:
+            return dt.datetime.fromisoformat(r["ts"]) if r and r["ts"] else None
+        except ValueError:
+            return None
+
     # ---- key/value (small durable settings: last review date, etc.) -----------
     def kv_get(self, key: str, default: str = "") -> str:
         with self.lock:
