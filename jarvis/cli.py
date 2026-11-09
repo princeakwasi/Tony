@@ -412,6 +412,11 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["x-setup"]:
+        import getpass
+
+        from jarvis.integrations.x_setup import run as x_setup
+        return x_setup(ask_secret=getpass.getpass, say=print)
     if argv[:1] == ["blog-test"]:
         return _blog_test()
     if argv[:1] == ["set"]:

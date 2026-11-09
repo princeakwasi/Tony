@@ -123,7 +123,7 @@ def facebook_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:
     page_id = str(b.get("facebook_page_id") or "").strip()
     ver = b.get("facebook_api_version", "v21.0")
     if not token:
-        return [("TODO", "facebook", "no FACEBOOK_PAGE_TOKEN in ~/.jarvis/env (optional: only for sharing to a Page)")]
+        return [("TODO", "facebook", "not linked yet: run  jarvis facebook-setup  (optional: only for sharing to a Page)")]
     r = http.get(f"https://graph.facebook.com/{ver}/{page_id or 'me'}", params={"fields": "id,name", "access_token": token},
                  timeout=20)
     if r.status_code != 200:
@@ -138,14 +138,18 @@ def x_checks(http=httpx) -> list[Check]:
     keys = ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET")
     creds = [os.environ.get(k) for k in keys]
     if not any(creds):
-        return [("TODO", "x", "no X keys in ~/.jarvis/env (optional: only for posting to X)")]
+        return [("TODO", "x", "not linked yet: run  jarvis x-setup  (optional: only for posting to X)")]
     if not all(creds):
         missing = [k for k, v in zip(keys, creds) if not v]
         return [("FAIL", "x", f"missing {', '.join(missing)} in ~/.jarvis/env")]
     ck, cs, tk, ts = creds
     r = http.get(X_ME_URL, headers={"Authorization": oauth1_header("GET", X_ME_URL, ck, cs, tk, ts)}, timeout=20)
     if r.status_code != 200:
-        return [("FAIL", "x", f"X rejected the keys {_short(r)}")]
+        return [("FAIL", "x", f"X rejected the keys {_short(r)}: run  jarvis x-setup  again")]
+    level = str((getattr(r, "headers", None) or {}).get("x-access-level") or "").lower()
+    if level and "write" not in level:
+        return [("FAIL", "x", "keys are read-only: set the app to 'Read and write', regenerate the Access Token "
+                               "and Secret, then  jarvis x-setup")]
     return [("OK", "x", f"will post as @{r.json().get('data', {}).get('username', '?')}")]
 
 
