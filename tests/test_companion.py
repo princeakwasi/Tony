@@ -64,3 +64,18 @@ def test_disabled(memory):
     c = Companion(memory, {"companion": {"enabled": False}})
     said(memory, at(9, 0))
     assert c.next_message(at(20, 40)) is None
+
+
+def test_address_as_goes_into_prompt_and_no_invented_names():
+    from jarvis.agent.prompts import SYSTEM_PROMPT, address_line
+    sir = address_line("Sir")
+    assert '"Sir"' in sir and "Never call them by any other name" in sir
+    assert "never guess or invent" in address_line("")
+    text = SYSTEM_PROMPT.format(name="Tony", now="now", address=sir, memory_block="", schedule_block="")
+    assert '"Sir"' in text and "Use their name" not in text
+
+
+def test_name_question_skipped_when_address_set(memory):
+    c = Companion(memory, {"user": {"address_as": "Sir"}})
+    said(memory, at(10, 0))
+    assert c.next_message(at(10, 30)) == TOPICS[1][1]

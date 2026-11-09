@@ -184,7 +184,8 @@ def build_brief(ctx, now: dt.datetime | None = None, ask_plan: bool = False) -> 
     pool.shutdown(wait=False)
 
     part = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
-    head = f"{part}! Here's your brief for {now:%A %d %B}."
+    who = str((cfg.get("user") or {}).get("address_as") or "").strip()
+    head = f"{part}{', ' + who if who else ''}! Here's your brief for {now:%A %d %B}."
     focus = ""
     if bcfg.get("focus_line", True):
         focus = _focus_line(getattr(ctx, "router", None),
@@ -201,7 +202,7 @@ def build_brief(ctx, now: dt.datetime | None = None, ask_plan: bool = False) -> 
         body.append(plan_q)
 
     # short spoken version: greeting, weather headline, counts, the first deadline, the focus line
-    spoken = [f"{part}."]
+    spoken = [f"{part}{", " + who if who else ""}."]
     if "weather" in results:
         spoken.append(results["weather"].splitlines()[0].rstrip(".") + ".")
     n_today = 0 if results.get("schedule", "Nothing scheduled.") == "Nothing scheduled." else results["schedule"].count("\n- ") + 1

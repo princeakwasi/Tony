@@ -51,6 +51,7 @@ class Companion:
         cfg = config or {}
         self.c = {**DEFAULTS, **(cfg.get("companion") or {})}
         self.evening = _t((cfg.get("planning") or {}).get("evening_time", "20:30"))
+        self.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
 
     # ---- bookkeeping -------------------------------------------------------------
     def _k(self, name: str, day: dt.date) -> str:
@@ -127,6 +128,8 @@ class Companion:
         if (self.c.get("getting_to_know") and since_user is not None and since_user < dt.timedelta(hours=3)
                 and dt.time(10, 0) <= now.time() < self.evening and not self._done("know", day)):
             for topic, question, words in TOPICS:
+                if topic == "call_me" and self.address_as:
+                    continue   # already set: user.address_as
                 if self.memory.kv_get(f"companion:asked:{topic}") or self._known(words):
                     continue
                 self.memory.kv_set(f"companion:asked:{topic}", day.isoformat())

@@ -15,7 +15,7 @@ from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.system import now_string
 
 from .parsing import StreamGate, parse_arguments, parse_text_tool_calls
-from .prompts import SYSTEM_PROMPT, memory_block
+from .prompts import SYSTEM_PROMPT, address_line, memory_block
 
 log = logging.getLogger(__name__)
 activity = logging.getLogger("jarvis.activity")
@@ -73,6 +73,7 @@ class Agent:
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
         agent.name = assistant_name(cfg)
+        agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
         agent.approval = ApprovalPolicy.from_config(cfg)
         agent.offline_overrides = dict(cfg.get("offline_agent") or {})
         return agent
@@ -125,6 +126,7 @@ class Agent:
             except Exception:
                 log.exception("context provider failed")
         system = SYSTEM_PROMPT.format(name=getattr(self, "name", "Jarvis"), now=now_string(),
+                                      address=address_line(getattr(self, "address_as", "")),
                                       memory_block=memory_block(facts, self.summary), schedule_block=extra)
         history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]

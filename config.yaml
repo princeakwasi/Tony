@@ -27,6 +27,7 @@ user:
   region: ""                     # e.g. "Africa", "EMEA"
   date_order: DMY                # how to read 03/04: DMY (3 April) or MDY (March 4)
   profile: ""                    # your real skills/experience, used for proposals and idea validation
+  address_as: "Sir"              # how Tony addresses you (e.g. "Sir", "Akwasi", "Boss"); "" = only a name you told him
 
 money:
   currency: USD                  # default currency for log_expense / log_income / pricing
