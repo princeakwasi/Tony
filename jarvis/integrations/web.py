@@ -370,12 +370,16 @@ ALREADY_RUNNING = 3  # exit code the launchers use to close quietly instead of s
 def _show_todays_brief(app, inbox: "WebOutput") -> None:
     """If today's morning brief was already delivered before this start, show it again in the dashboard."""
     import datetime as dt
+    import re as _re
     try:
         b = json.loads(app.memory.kv_get("brief:today", "") or "{}")
     except ValueError:
         return
     if b.get("date") == dt.date.today().isoformat() and b.get("text"):
-        inbox.notify(b["text"], False, speech=b.get("speech"))
+        h = dt.datetime.now().hour   # the brief was written this morning: greet for the time it is NOW
+        part = "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
+        fix = lambda t: _re.sub(r"^\s*Good (morning|afternoon|evening)", part, t, count=1) if t else t
+        inbox.notify(fix(b["text"]), False, speech=fix(b.get("speech")))
 
 
 def already_running(host: str, port: int) -> bool:

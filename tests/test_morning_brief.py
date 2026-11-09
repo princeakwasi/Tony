@@ -139,5 +139,26 @@ def test_dashboard_shows_todays_brief_and_new_messages(memory, embedder, monkeyp
         inbox = httpx.get(srv.url + "/api/state", timeout=5).json()["inbox"]
     finally:
         srv.stop()
-    assert [m["text"] for m in inbox["messages"]] == ["Good morning! brief", "⏰ Reminder: call the bank"]
-    assert inbox["messages"][0]["speech"] == "Good morning." and inbox["boot"]
+    h = dt.datetime.now().hour
+    part = "Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"
+    assert [m["text"] for m in inbox["messages"]] == [f"{part}! brief", "⏰ Reminder: call the bank"]
+    assert inbox["messages"][0]["speech"] == f"{part}." and inbox["boot"]
+
+
+def test_replayed_brief_greets_for_the_current_time(memory, embedder, monkeypatch):
+    from test_web import make_app
+    from jarvis.integrations import web
+
+    class Evening(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime(2026, 11, 9, 19, 30)
+
+    monkeypatch.setattr(dt, "datetime", Evening)
+    app = make_app(memory, embedder, ["hi"])
+    memory.kv_set("brief:today", json.dumps({"date": dt.date.today().isoformat(),
+                                             "text": "Good morning! Here's your brief.", "speech": "Good morning. Two tasks."}))
+    inbox = web.WebOutput()
+    web._show_todays_brief(app, inbox)
+    m = inbox.recent()["messages"][0]
+    assert m["text"] == "Good evening! Here's your brief." and m["speech"] == "Good evening. Two tasks."
