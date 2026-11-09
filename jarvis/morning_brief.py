@@ -202,7 +202,7 @@ def build_brief(ctx, now: dt.datetime | None = None, ask_plan: bool = False) -> 
         body.append(plan_q)
 
     # short spoken version: greeting, weather headline, counts, the first deadline, the focus line
-    spoken = [f"{part}{", " + who if who else ""}."]
+    spoken = [f"{part}{', ' + who if who else ''}."]
     if "weather" in results:
         spoken.append(results["weather"].splitlines()[0].rstrip(".") + ".")
     n_today = 0 if results.get("schedule", "Nothing scheduled.") == "Nothing scheduled." else results["schedule"].count("\n- ") + 1
