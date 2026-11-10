@@ -10,6 +10,9 @@ providers:
     base_url: http://localhost:11434/v1
     api_key_env: null            # local, no key
     timeout: 300                 # seconds; a CPU model reading a long prompt can take minutes
+  cerebras:                      # free tier ~1M tokens/day (cloud.cerebras.ai); key:  jarvis secret CEREBRAS_API_KEY
+    base_url: https://api.cerebras.ai/v1
+    api_key_env: CEREBRAS_API_KEY
   groq:
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
@@ -37,6 +40,9 @@ money:
 # 12GB RAM, CPU-only: 3B is the comfortable local size; 7B works but is slow (~3-6 tok/s).
 roles:
   chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
+    - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: low}}   # biggest free allowance: first choice
+                                 # (skipped until CEREBRAS_API_KEY is saved; if the model name changes, `jarvis doctor`
+                                 #  lists the ones your key can use)
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
     - {provider: gemini, model: gemini-3.1-flash-lite}   # big free daily allowance (~500 requests): the main backup
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # smaller Groq model: its own daily allowance
@@ -51,10 +57,12 @@ roles:
   writer:                        # long-form writing (blog drafts, proposals): token-heavy, so it starts with Gemini
     - {provider: gemini, model: gemini-3.5-flash}         # and leaves Groq's daily token budget for chatting
     - {provider: gemini, model: gemini-3.1-flash-lite}
+    - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: low}}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 4000}}
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}
   utility:                       # background jobs: fact extraction, summarisation
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
+    - {provider: cerebras, model: llama3.1-8b}
     - {provider: gemini, model: gemini-3.1-flash-lite}   # background jobs use the lite model, saving 3.5-flash for chat
     - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct, params: {max_tokens: 1000}}
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
@@ -76,6 +84,7 @@ offline_agent:
 # Client-side request budgets per provider, so free tiers are spread out instead of hitting 429s.
 # These are conservative guesses: check your provider console for your actual free-tier limits.
 limits:
+  cerebras: {rpm: 25}
   groq: {rpm: 25, rpd: 900}
   gemini: {rpm: 10, rpd: 1200}
   openrouter: {rpm: 15, rpd: 180}

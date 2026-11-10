@@ -86,7 +86,7 @@ def guess_key_name(value: str) -> str | None:
     if _re.fullmatch(r"(?:bot)?\d{6,12}:[A-Za-z0-9_-]{30,}", v):
         return "TELEGRAM_BOT_TOKEN"
     for prefix, name in (("gsk_", "GROQ_API_KEY"), ("sk-or-", "OPENROUTER_API_KEY"), ("AIza", "GEMINI_API_KEY"),
-                         ("AQ.", "GEMINI_API_KEY"), ("hf_", "HF_TOKEN")):
+                         ("AQ.", "GEMINI_API_KEY"), ("hf_", "HF_TOKEN"), ("csk-", "CEREBRAS_API_KEY")):
         if v.startswith(prefix) and len(v) >= 20:
             return name
     return None
@@ -102,7 +102,7 @@ def not_a_key(value: str) -> str | None:
         return "that looks like a file path or web address, not a key"
     if len(v.split()) >= 4:
         return "that looks like a sentence, not a key"
-    if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN"):
+    if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN", "CEREBRAS_API_KEY"):
         return "that's the name of the setting, not the key"
     return None
 

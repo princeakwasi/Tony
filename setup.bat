@@ -89,7 +89,7 @@ if not exist "%ENVFILE%" (
 )
 
 REM 6. no AI key yet: offer to save a free Groq key (Tony reads %USERPROFILE%\.jarvis\env himself)
-"%VPY%" -c "import os,sys; from jarvis.config import load_env_file; load_env_file(); sys.exit(0 if any(os.environ.get(k) for k in ('GROQ_API_KEY','GEMINI_API_KEY','OPENROUTER_API_KEY')) else 1)" >nul 2>&1
+"%VPY%" -c "import os,sys; from jarvis.config import load_env_file; load_env_file(); sys.exit(0 if any(os.environ.get(k) for k in ('GROQ_API_KEY','GEMINI_API_KEY','OPENROUTER_API_KEY','CEREBRAS_API_KEY')) else 1)" >nul 2>&1
 if errorlevel 1 (
   echo Tony has no AI model key yet.
   echo The quickest is a free Groq key: https://console.groq.com/keys
