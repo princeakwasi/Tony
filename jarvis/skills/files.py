@@ -39,7 +39,9 @@ class _FileSkill(Skill):
         roots = self.roots()
         if not roots:
             raise SkillError("no allowed directories configured (files.allowed_dirs)")
-        p = Path(path).expanduser()
+        if not path or not str(path).strip():
+            raise SkillError("no file or folder was given: pass its path or name")
+        p = Path(str(path).strip()).expanduser()
         if not p.is_absolute():
             p = roots[0] / p
         p = p.resolve()

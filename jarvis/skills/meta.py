@@ -162,6 +162,7 @@ class ListSkills(Skill):
                    "by area. Use for 'how many skills do you have', 'what can you do', 'list your abilities'. "
                    "Pass `area` (e.g. 'money', 'schedule') to see what each skill in that area does.")
     keywords = "skills how many abilities capabilities what can you do features tools list all help functions"
+    triggers = r"\bwhat (can|could) you do\b|\b(your|list) (skills|abilities|capabilities|features)\b|\bhow many skills\b"
     parameters = {"type": "object", "properties": {
         "area": {"type": "string", "description": "optional area name to show details for"}}}
 
