@@ -469,6 +469,8 @@ def run_service(app, open_browser: bool | None = None) -> int:
             print(f"Telegram is on (paired with {len(bot.chats())} account(s)).")
         else:
             print(f"Telegram is on. To pair your phone, send this to your bot:  /pair {bot.pair_code}")
+            srv.dashboard.inbox.notify(f"📱 Telegram is on. To link your phone, send this message to your bot: /pair {bot.pair_code}",
+                                       False, speech="Telegram is on. Your pairing code is on the screen.")
     print(f"Tony's dashboard is running at {srv.url}  (Ctrl-C to stop)")
     if open_browser:
         try:
