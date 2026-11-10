@@ -513,7 +513,9 @@ async function pollTurn(id){let shown=null;
   while(true){const t=await (await fetch("/api/turn?id="+id)).json();
     if(t.pending&&!shown)shown=showDialog(t.pending,id);
     if(!t.pending&&shown){shown.remove();shown=null;}
-    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");load();return;}
+    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");
+      if(t.took!=null)addMsg("⏱ "+t.took+" s"+(t.model?" · "+t.model.split("/").slice(-1)[0]:""),"trace");   // how long, and which model answered
+      load();return;}
     await new Promise(r=>setTimeout(r,500));}}
 async function sendMsg(){
   const msg=$("input").value.trim();if(!msg)return;

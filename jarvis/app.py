@@ -27,7 +27,10 @@ class App:
 def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event=None, db_path=None, learn=True, ask=None) -> App:
     cfg = load_config(config_path)
     router = build_router(cfg, offline=offline)
-    embedder = Embedder(build_embedder(cfg))
+    from pathlib import Path
+    mem_path = str(db_path or cfg["memory"]["db_path"])
+    cache = None if mem_path == ":memory:" else str(Path(mem_path).expanduser().with_name("embed_cache.db"))
+    embedder = Embedder(build_embedder(cfg), cache_path=cache)
     memory = MemoryStore(db_path or cfg["memory"]["db_path"], embedder)
     ctx = SkillContext(config=cfg, memory=memory, router=router, ask=ask)
     registry = SkillRegistry.discover(ctx, embedder)

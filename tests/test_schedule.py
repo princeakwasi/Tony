@@ -218,12 +218,13 @@ def test_agent_auto_captures_deadline_and_uses_injected_messages(memory, embedde
     assert sent[-2] == {"role": "assistant", "content": "How did the dentist go?"} and sent[-1]["content"] == "It went fine"
 
 
-def test_system_prompt_encourages_questions(memory, embedder):
+def test_system_prompt_says_act_now_and_ask_only_when_stuck(memory, embedder):
     llm = ScriptedLLM(["ok"])
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
     Agent(Router({"chat": [llm], "utility": [ScriptedLLM(['{}'])]}), reg, memory, lambda d: True, learn=False).run("hi")
     system = llm.calls[0]["messages"][0]["content"]
-    assert "ask ONE short" in system and "ask_user" in [t["function"]["name"] for t in llm.calls[0]["tools"]]
+    assert "DO IT NOW" in system and "ONLY if you truly cannot act" in system
+    assert "ask_user" in [t["function"]["name"] for t in llm.calls[0]["tools"]]   # still there for when he's truly stuck
 
 
 def test_tasks_and_reminders_accept_natural_dates(ctx):

@@ -245,9 +245,13 @@ class Dashboard:
         from jarvis.llm.router import AllProvidersFailed
 
         channels.use(WebChannel(turn))
+        import time as _t
+        t0 = _t.monotonic()
         try:
             with self.app.lock:
                 turn.answer = self.app.agent.run(turn.message)
+            turn.took = round(_t.monotonic() - t0, 1)
+            turn.model = str(getattr(self.app.router, "last_used", {}).get("chat", ""))
             turn.status = "done"
         except AllProvidersFailed as e:
             from jarvis.llm.router import friendly
@@ -262,7 +266,8 @@ class Dashboard:
         t = self.turns.get(turn_id)
         if not t:
             return None
-        return {"status": t.status, "answer": t.answer, "pending": t.pending}
+        return {"status": t.status, "answer": t.answer, "pending": t.pending,
+                "took": getattr(t, "took", None), "model": getattr(t, "model", "")}
 
     def respond(self, turn_id: str, value) -> bool:
         t = self.turns.get(turn_id)

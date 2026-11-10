@@ -50,13 +50,14 @@ roles:
                                  # (skipped until CEREBRAS_API_KEY is saved; if the model name changes, `jarvis doctor`
                                  #  lists the ones your key can use)
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
+    # backups are ordered FASTEST FIRST (measured with `jarvis doctor`): a slow backup makes every answer slow
+    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # ~2 s; smaller Groq model, own allowance
     - {provider: mistral, model: mistral-small-latest}   # free tier with a large monthly allowance (needs MISTRAL_API_KEY)
     - {provider: nvidia, model: meta/llama-3.3-70b-instruct}   # free (needs NVIDIA_API_KEY)
-    - {provider: gemini, model: gemini-3.1-flash-lite}   # big free daily allowance (~500 requests): the main backup
-    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # smaller Groq model: its own daily allowance
-    - {provider: gemini, model: gemini-3.5-flash}        # smartest Gemini but only ~20 free requests a day: kept for last
-    - {provider: openrouter, model: openrouter/free, params: {max_tokens: 2000}}   # OpenRouter's free router: picks a free
-                                 # model that supports tools (about 50 requests/day; 1000 if you ever bought $10 credit)
+    - {provider: openrouter, model: openrouter/free, params: {max_tokens: 2000}}   # ~2 s; OpenRouter's free router picks a
+                                 # free model that supports tools (about 50 requests/day)
+    - {provider: gemini, model: gemini-3.5-flash}        # ~3 s; smartest Gemini but only ~20 free requests a day
+    - {provider: gemini, model: gemini-3.1-flash-lite}   # ~7-11 s: big daily allowance but slow, so it comes late
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 2000}}   # paid; capped so a
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 180}   # last resort when every online model is out
