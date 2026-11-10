@@ -38,9 +38,9 @@ money:
 roles:
   chat:                          # main reasoning + tool use (tried in order; missing-key providers are skipped)
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
-    - {provider: gemini, model: gemini-3.5-flash}
-    - {provider: gemini, model: gemini-3.1-flash-lite}   # separate (larger) free daily allowance: used when 3.5-flash runs out
+    - {provider: gemini, model: gemini-3.1-flash-lite}   # big free daily allowance (~500 requests): the main backup
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # smaller Groq model: its own daily allowance
+    - {provider: gemini, model: gemini-3.5-flash}        # smartest Gemini but only ~20 free requests a day: kept for last
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 2000}}   # paid; capped so a
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
@@ -97,7 +97,7 @@ approval:                        # what Tony must ask you before doing
 agent:
   max_steps: 6                   # tool-call rounds per request
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
-  history_char_budget: 12000     # older turns are summarised beyond this
+  history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
 
 memory:

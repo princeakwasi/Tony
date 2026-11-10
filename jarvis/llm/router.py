@@ -53,6 +53,8 @@ class BackendState:
     calls: int = 0
     failures: int = 0
     rate_limited: int = 0
+    last_error: str = ""        # short text of the most recent failure
+    last_error_at: float = 0.0
 
 
 def classify(e: Exception) -> tuple[str, float | None]:
@@ -81,6 +83,15 @@ def classify(e: Exception) -> tuple[str, float | None]:
     if status in (400, 413, 422) or name in ("BadRequestError", "UnprocessableEntityError"):
         return "bad_request", None
     return "transient", None  # timeouts, connection errors, 5xx, anything unexpected
+
+
+def trim_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The system prompt plus everything from the latest user message on (keeps tool call/result pairs intact)."""
+    last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=None)
+    if last_user is None:
+        return messages
+    head = [m for m in messages[:1] if m.get("role") == "system"]
+    return head + messages[last_user:]
 
 
 def _span(seconds: float) -> str:
@@ -176,10 +187,11 @@ class Router:
                 now = self.clock()
                 if st.cooldown_until > now or self._budget_wait(b, st, now) > 0:
                     continue
+                send = messages
                 for attempt in range(2):
                     self._record(st, self.clock())
                     try:
-                        msg = b.chat(messages, **kwargs)
+                        msg = b.chat(send, **kwargs)
                         self.last_used[role] = b.label
                         st.reason = ""
                         return msg
@@ -189,6 +201,14 @@ class Router:
                             raise PartialStreamError(f"{b.label} failed mid-answer: {e}") from e
                         kind, retry_after = classify(e)
                         log.warning("provider %s (%s) failed for role %s: %s", b.label, kind, role, error_detail(e))
+                        # too big for this model's free tier: try once more without the older conversation
+                        if attempt == 0 and send is messages and re.search(
+                                r"too large|tokens per minute|context length|maximum context|reduce the length",
+                                f"{e} {getattr(e, 'body', '') or ''}", re.I):
+                            short = trim_history(messages)
+                            if len(short) < len(messages):
+                                send = short
+                                continue
                         # a dropped connection is worth one quick retry; a timeout is not (it would just
                         # wait the full timeout again before falling back to the next provider)
                         if kind == "transient" and attempt == 0 and "timeout" not in type(e).__name__.lower():
@@ -202,6 +222,7 @@ class Router:
                             st.cooldown_until, st.reason = now + DISABLE_COOLDOWN, f"disabled: {error_detail(e)[:80]}"
                         elif kind == "transient":
                             st.cooldown_until, st.reason = now + TRANSIENT_COOLDOWN, "unreachable"
+                        st.last_error, st.last_error_at = f"{kind}: {error_detail(e)[:140]}", now
                         errors.append(f"{b.label}: {kind}: {error_detail(e)[:160]}")
                         break
             now = self.clock()
@@ -245,6 +266,11 @@ class Router:
                 parts.append(f"{name}: {why}, back in {_span(left)}")
                 if st.reason in ("rate limited", "unreachable"):
                     soonest = left if soonest is None else min(soonest, left)
+            elif st.last_error and now - st.last_error_at < 300:   # tried just now and refused (no waiting helps)
+                detail = " ".join(st.last_error.split())
+                why = ("the request was too big for its free tier" if re.search(r"too large|413|tokens per minute|context length|maximum context", detail, re.I)
+                       else "it refused the request")
+                parts.append(f"{name}: {why} [{detail[:110]}]")
         if not parts:
             return "None of my AI models answered just now. Please try again in a minute."
         tail = f" Try again in about {_span(soonest)}." if soonest else ""

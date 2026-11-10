@@ -207,3 +207,33 @@ def test_failure_is_explained_in_plain_words_with_when_each_model_is_back():
 
 def test_out_of_credits_is_not_retried_every_minute():
     assert classify(FakeErr(402, "requires more credits")) == ("disable", None)
+
+
+def test_refused_requests_are_explained_too():
+    from jarvis.llm.router import friendly
+    groq = ScriptedLLM([FakeErr(429, retry_after=480)], label="groq/openai/gpt-oss-120b")
+    small = ScriptedLLM([FakeErr(413, "Request too large for model: tokens per minute (TPM): Limit 8000, Requested 9512")],
+                        label="groq/openai/gpt-oss-20b")
+    lite = ScriptedLLM([FakeErr(400, "Invalid JSON payload received. Unknown name additionalProperties")],
+                       label="gemini/gemini-3.1-flash-lite")
+    r, c = router({"chat": [groq, small, lite]}, max_wait=20)
+    with pytest.raises(AllProvidersFailed) as e:
+        r.chat("chat", [])
+    msg = friendly(e.value)
+    assert "Groq (gpt-oss-20b): the request was too big for its free tier" in msg
+    assert "Gemini (gemini-3.1-flash-lite): it refused the request [bad_request: " in msg and "additionalProperties" in msg
+
+
+def test_too_large_request_is_retried_without_old_conversation():
+    seen = []
+
+    class Small(ScriptedLLM):
+        def chat(self, messages, **k):
+            seen.append(len(messages))
+            return super().chat(messages, **k)
+    small = Small([FakeErr(413, "Request too large: tokens per minute (TPM): Limit 8000, Requested 9512"), "short answer"],
+                  label="groq/openai/gpt-oss-20b")
+    r, c = router({"chat": [small]})
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old a"},
+            {"role": "user", "content": "new question"}]
+    assert r.chat("chat", msgs).content == "short answer" and seen == [4, 2]
