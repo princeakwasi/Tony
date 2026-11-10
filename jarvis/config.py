@@ -79,6 +79,19 @@ def load_env_file(path: str | Path | None = None) -> list[str]:
     return set_names
 
 
+def guess_key_name(value: str) -> str | None:
+    """Which setting a pasted secret belongs to, from its shape (for when a key is typed where a NAME was expected)."""
+    import re as _re
+    v = (value or "").strip()
+    if _re.fullmatch(r"(?:bot)?\d{6,12}:[A-Za-z0-9_-]{30,}", v):
+        return "TELEGRAM_BOT_TOKEN"
+    for prefix, name in (("gsk_", "GROQ_API_KEY"), ("sk-or-", "OPENROUTER_API_KEY"), ("AIza", "GEMINI_API_KEY"),
+                         ("AQ.", "GEMINI_API_KEY"), ("hf_", "HF_TOKEN")):
+        if v.startswith(prefix) and len(v) >= 20:
+            return name
+    return None
+
+
 def env_file_path() -> Path:
     return Path("~/.jarvis/env").expanduser()
 

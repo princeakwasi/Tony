@@ -521,6 +521,19 @@ def main(argv: list[str] | None = None) -> int:
         if len(argv) != 2:
             console.print("Usage:  jarvis secret NAME     e.g.  jarvis secret JARVIS_EMAIL_PASSWORD  (you'll paste it hidden)")
             return 1
+        from jarvis.config import guess_key_name
+        guessed = guess_key_name(argv[1])
+        if guessed:   # the key itself was typed where the NAME goes: save it under the right name anyway
+            path = set_env_value(guessed, argv[1].strip().removeprefix("bot") if guessed == "TELEGRAM_BOT_TOKEN" else argv[1].strip())
+            console.print(f"[green]Saved[/green] that as {guessed} in {path}. Restart Tony to use it.")
+            console.print("[yellow]Note:[/yellow] the key was typed in the open, so it is visible on this screen. Next time type "
+                          f"only the name ( jarvis secret {guessed} ) and paste the key when asked; it stays hidden.")
+            return 0
+        if not argv[1].replace("_", "").isalnum() or not argv[1][0].isalpha():
+            console.print(f"'{argv[1][:12]}…' isn't a setting name. After 'secret' type the NAME, for example:\n"
+                          "  jarvis secret GEMINI_API_KEY\n  jarvis secret GROQ_API_KEY\n  jarvis secret OPENROUTER_API_KEY\n"
+                          "  jarvis secret TELEGRAM_BOT_TOKEN\nThen paste the key itself when it says 'Paste … (hidden)'.")
+            return 1
         value = getpass.getpass(f"Paste {argv[1]} (hidden), then Enter: ").strip()
         if not value:
             console.print("Nothing entered; nothing saved.")

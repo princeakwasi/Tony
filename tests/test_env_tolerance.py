@@ -38,3 +38,16 @@ def test_env_txt_next_to_env_is_read_too(tmp_path, monkeypatch):
     (d / "env.txt").write_text(f"TELEGRAM_BOT_TOKEN={TOKEN}\n", encoding="utf-16")   # Notepad "Save as"
     load_env_file()
     assert os.environ["TELEGRAM_BOT_TOKEN"] == TOKEN and os.environ["GROQ_API_KEY"] == "gsk_abc"
+
+
+def test_key_typed_where_the_name_goes_is_saved_under_the_right_name(tmp_path, monkeypatch, capsys):
+    from jarvis import cli
+    from jarvis.config import guess_key_name
+    assert guess_key_name("gsk_" + "a" * 40) == "GROQ_API_KEY" and guess_key_name("sk-or-v1-" + "b" * 40) == "OPENROUTER_API_KEY"
+    assert guess_key_name("AQ." + "c" * 40) == "GEMINI_API_KEY" and guess_key_name(TOKEN) == "TELEGRAM_BOT_TOKEN"
+    assert guess_key_name("GEMINI_API_KEY") is None
+    saved = {}
+    monkeypatch.setattr("jarvis.config.set_env_value", lambda k, v: saved.setdefault(k, v) and "env")
+    monkeypatch.setattr("jarvis.config.load_env_file", lambda *a, **k: [])
+    assert cli.main(["secret", "AQ." + "c" * 40]) == 0 and saved == {"GEMINI_API_KEY": "AQ." + "c" * 40}
+    assert cli.main(["secret", "not a name!"]) == 1 and "isn't a setting name" in capsys.readouterr().out
