@@ -23,42 +23,59 @@ def load_env_file(path: str | Path | None = None) -> list[str]:
     else:
         base = Path("~/.jarvis").expanduser()
         candidates += [base / "env", base / "env.txt", base / ".env"]
+        try:   # other spellings Notepad produces: env.txt.txt, Env, "env (1).txt"...
+            candidates += [f for f in sorted(base.glob("[eE]nv*")) if f not in candidates and f.stat().st_size < 200_000]
+        except OSError:
+            pass
 
-    raw = None
-    for p in candidates:
+    import re as _re
+
+    def decode(raw: bytes) -> str | None:
+        for enc in ("utf-8-sig", "utf-16", "utf-8", "latin-1"):
+            try:
+                text = raw.decode(enc)
+                if "\x00" not in text:  # a bad decode of UTF-16 leaves NULs
+                    return text
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return None
+
+    tg_token = _re.compile(r"(?:bot)?(\d{6,12}:[A-Za-z0-9_-]{30,})")
+    set_names: list[str] = []
+    for p in candidates:   # read EVERY file that exists: Notepad often saves a new env.txt next to the old env
         try:
-            if p.is_file():
-                raw = p.read_bytes()
-                break
+            if not p.is_file():
+                continue
+            text = decode(p.read_bytes())
         except OSError:
             continue
-    if not raw:
-        return []
-
-    text = None
-    for enc in ("utf-8-sig", "utf-16", "utf-8", "latin-1"):
-        try:
-            text = raw.decode(enc)
-            if "\x00" not in text:  # a bad decode of UTF-16 leaves NULs
-                break
-        except (UnicodeDecodeError, LookupError):
+        if not text:
             continue
-    if text is None:
-        return []
-
-    set_names: list[str] = []
-    for line in text.replace("\x00", "").splitlines():
-        line = line.strip().lstrip("﻿")
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, val = line.partition("=")
-        key = key.strip()
-        if key.startswith("export "):
-            key = key[len("export "):].strip()
-        val = val.strip().strip('"').strip("'").strip()
-        if key and val and key not in os.environ:
-            os.environ[key] = val
-            set_names.append(key)
+        for line in text.replace("\x00", "").splitlines():
+            line = line.strip().lstrip("\ufeff")
+            if not line or line.startswith("#"):
+                continue
+            bare = tg_token.fullmatch(line.strip('"').strip("'"))
+            if bare:   # just a Telegram bot token pasted on its own line
+                key, val = "TELEGRAM_BOT_TOKEN", bare.group(1)
+            elif "=" in line:
+                key, _, val = line.partition("=")
+            else:
+                m = _re.fullmatch(r"([A-Za-z_][A-Za-z0-9_ ]*?)\s*:\s*(\S.*)", line)   # "NAME: value"
+                if not m:
+                    continue
+                key, val = m.group(1), m.group(2)
+            key = key.strip()
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
+            val = val.strip().strip('"').strip("'").strip()
+            if "TELEGRAM" in key.upper() or key.upper() in ("BOT_TOKEN", "BOTFATHER_TOKEN"):
+                m = tg_token.fullmatch(val)   # any Telegram-ish name (TELEGRAM_API_KEY, telegram token...) -> the real one
+                if m:
+                    key, val = "TELEGRAM_BOT_TOKEN", m.group(1)
+            if key and val and key not in os.environ:
+                os.environ[key] = val
+                set_names.append(key)
     return set_names
 
 

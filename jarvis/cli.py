@@ -379,6 +379,13 @@ def _telegram_code() -> int:
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
         print("No Telegram bot token is saved yet.")
+        from pathlib import Path as _P
+        base = _P("~/.jarvis").expanduser()
+        files = sorted(f.name for f in base.glob("*") if f.is_file() and f.name.lower().startswith(("env", ".env")))
+        print(f"I looked in {base} and read: {', '.join(files) or '(no env file there)'}")
+        names = sorted(k for k in os.environ if k.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD")))
+        print(f"Keys I can see (names only): {', '.join(names) or '(none)'}")
+        print("A Telegram token looks like  7123456789:AAH...  (digits, a colon, then about 35 letters/digits).")
         print("1) In Telegram, message @BotFather, send /newbot and follow it. It gives you a token.")
         print("2) Run:  jarvis secret TELEGRAM_BOT_TOKEN   and paste the token.")
         print("3) Run this command again.")
