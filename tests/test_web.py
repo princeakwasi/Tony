@@ -130,7 +130,7 @@ def test_hud_theme_served(server):
     clean = httpx.get(srv.url + "/", timeout=5).text
     hud = httpx.get(srv.url + "/?theme=hud", timeout=5).text
     assert "Message Tony" in clean and "theme=hud" not in clean  # default is clean
-    assert "SYSTEMS //" in hud.upper() and "HEY " in hud.upper() and "CLEAN VIEW" in hud.upper() and "TAP TO TALK" in hud.upper()
+    assert "SYSTEMS //" in hud.upper() and "HEY " in hud.upper() and "CLEAN VIEW" in hud.upper() and "HOLD TO TALK" in hud.upper()
     assert "speechSynthesis" in clean and "speechSynthesis" in hud  # both can talk back in the browser
 
 

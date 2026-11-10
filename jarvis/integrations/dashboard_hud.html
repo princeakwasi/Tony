@@ -6,13 +6,13 @@
 <title>Tony</title>
 <style>
   :root{
-    --bg:#03070d; --panel:rgba(8,16,24,.45); --edge:#0e2a3a; --fg:#bfe9f2; --dim:#4a6a7c;
+    --bg:#0b1c33; --panel:rgba(14,32,52,.5); --edge:#1d4a63; --fg:#d6f4fa; --dim:#7fa6b8;
     --cyan:#35d6e8; --cyan2:#1f9fb8; --good:#39e08a; --off:#2a4451; --warn:#e3b341;
     --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   }
   *{box-sizing:border-box;}
   html,body{height:100%;margin:0;}
-  body{background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.06em;
+  body{background:radial-gradient(ellipse at 50% 38%,#17406a 0%,#0f2a4a 38%,#0a1a30 72%,#071223 100%) fixed var(--bg);color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.06em;
     text-transform:uppercase;overflow:hidden;}
   #stars{position:fixed;inset:0;z-index:0;}
   .frame{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:auto 1fr auto;}
@@ -190,7 +190,7 @@
       <div class="thread" id="thread"></div>
       <div class="promptline" id="prompt">Hold Space to talk, or type below.</div>
       <div class="bar">
-        <button class="mic" id="mic" title="Tap to talk">🎙</button>
+        <button class="mic" id="mic" title="Click to talk, or hold Space">🎙</button>
         <input id="input" placeholder="Type a message…" autocomplete="off" autofocus>
         <button class="send" id="send" type="button">Send</button>
       </div>
@@ -199,7 +199,7 @@
 
   <div class="foot">
     <span>Say <b id="wakebrand">"HEY TONY"</b></span>
-    <span><span class="key">Space</span> tap to talk</span>
+    <span><span class="key">Space</span> hold to talk</span>
     <span>Hands-free: <b id="f-wake">OFF</b></span>
     <span>Voice: <b id="f-voice">OFF</b></span>
     <span><a class="switch" href="/?theme=clean">◱ Clean view</a></span>
@@ -270,13 +270,34 @@ function openVoicePicker(){
 let VOICE=false, WAKE=false;
 try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("tony_wake")==="1";}catch(e){}
 
-/* starfield */
-(function(){const c=$("stars"),x=c.getContext("2d");let stars=[];
- function size(){c.width=innerWidth;c.height=innerHeight;stars=Array.from({length:Math.min(260,innerWidth/5|0)},()=>(
-   {x:Math.random()*c.width,y:Math.random()*c.height,r:Math.random()*1.3+.2,a:Math.random()*.6+.2}));}
- function draw(){x.clearRect(0,0,c.width,c.height);for(const s of stars){x.globalAlpha=s.a;x.fillStyle="#9fe8f5";
-   x.beginPath();x.arc(s.x,s.y,s.r,0,6.28);x.fill();}x.globalAlpha=1;}
- addEventListener("resize",()=>{size();draw();});size();draw();})();
+/* starfield: big stars that drift and twinkle in three depth layers, plus the odd shooting star */
+(function(){const c=$("stars"),x=c.getContext("2d");let stars=[],shoot=null,last=0,W=0,H=0;
+ const calm=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+ function size(){const d=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;
+   c.width=W*d;c.height=H*d;c.style.width=W+"px";c.style.height=H+"px";x.setTransform(d,0,0,d,0,0);
+   const n=Math.max(70,Math.min(190,(W*H/9000)|0));
+   stars=Array.from({length:n},()=>{const layer=Math.random();   // 0 = far (small, slow) .. 1 = near (big, fast)
+     return {x:Math.random()*W,y:Math.random()*H,r:0.9+layer*2.6+(Math.random()<.06?1.6:0),
+             vx:(6+layer*26)*(calm?0:1),vy:(1.5+layer*5)*(calm?0:1),a:.45+layer*.5,
+             tw:Math.random()*6.28,ts:.6+Math.random()*1.8,warm:Math.random()<.18};});}
+ function draw(t){if(document.hidden){requestAnimationFrame(draw);return;}
+   const dt=Math.min(.05,(t-last)/1000||0);if(t-last<30){requestAnimationFrame(draw);return;}last=t;   // ~30 fps is plenty
+   x.clearRect(0,0,W,H);
+   for(const s of stars){s.x-=s.vx*dt;s.y+=s.vy*dt;s.tw+=s.ts*dt;
+     if(s.x<-6){s.x=W+6;s.y=Math.random()*H;} if(s.y>H+6){s.y=-6;s.x=Math.random()*W;}
+     const al=s.a*(calm?1:.68+.32*Math.sin(s.tw)),col=s.warm?"255,236,200":"190,240,255";
+     if(s.r>2){const g=x.createRadialGradient(s.x,s.y,0,s.x,s.y,s.r*4.5);   // a soft glow round the big ones
+       g.addColorStop(0,"rgba("+col+","+(al*.55)+")");g.addColorStop(1,"rgba("+col+",0)");
+       x.fillStyle=g;x.beginPath();x.arc(s.x,s.y,s.r*4.5,0,6.283);x.fill();}
+     x.fillStyle="rgba("+col+","+al+")";x.beginPath();x.arc(s.x,s.y,s.r,0,6.283);x.fill();}
+   if(!calm){if(!shoot&&Math.random()<dt/7)shoot={x:W*(.3+Math.random()*.7),y:H*Math.random()*.45,life:0};
+     if(shoot){shoot.life+=dt;shoot.x-=520*dt;shoot.y+=190*dt;const k=Math.max(0,1-shoot.life/.9);
+       const g=x.createLinearGradient(shoot.x,shoot.y,shoot.x+130,shoot.y-48);
+       g.addColorStop(0,"rgba(235,252,255,"+k+")");g.addColorStop(1,"rgba(235,252,255,0)");
+       x.strokeStyle=g;x.lineWidth=2.2;x.beginPath();x.moveTo(shoot.x,shoot.y);x.lineTo(shoot.x+130,shoot.y-48);x.stroke();
+       if(k<=0)shoot=null;}}
+   requestAnimationFrame(draw);}
+ addEventListener("resize",size);size();requestAnimationFrame(draw);})();
 
 function addMsg(t,cls,quiet){const d=document.createElement("div");d.className="msg "+cls;d.textContent=t;
   $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;
@@ -363,7 +384,7 @@ $("t-pickvoice").onclick=openVoicePicker;
 $("t-wake").onclick=()=>{WAKE=!WAKE;try{localStorage.setItem("tony_wake",WAKE?"1":"0");}catch(e){}paint();
   if(WAKE)startWake(); else stopWake();};
 
-/* ---- speech recognition (tap to talk + hands-free) ---- */
+/* ---- speech recognition (hold to talk + hands-free) ---- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let recog=null, wakeRecog=null;
 function tapTalk(){
