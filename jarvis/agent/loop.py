@@ -144,6 +144,11 @@ class Agent:
         t_start = time.monotonic()
         t_llm = t_tools = 0.0
         llm_calls = 0
+        saved = self._intercept_secret(user_text)
+        if saved is not None:   # a key was pasted: it's saved and NOT remembered, logged or sent to any AI model
+            if stream:
+                stream(saved)
+            return saved
         with self._inbox_lock:
             for said in self._inbox:
                 self.history.append({"role": "assistant", "content": said})
@@ -228,6 +233,33 @@ class Agent:
         if lean.get("learn", self.learn):
             self._background(self._learn, user_text, answer)
         return answer
+
+    def _intercept_secret(self, user_text: str) -> str | None:
+        """If the message contains an API key of a known shape, save it to the private keys file and start using it,
+        without the key ever entering the conversation memory, the logs or a request to an AI provider."""
+        from jarvis.config import find_secret, set_env_value
+        found = find_secret(user_text)
+        if not found:
+            return None
+        name, value = found
+        try:
+            path = set_env_value(name, value)
+        except Exception as e:
+            return f"That looks like a key for {name}, but I couldn't save it: {e}"
+        activity.info("saved a pasted secret as %s (value not logged)", name)
+        note = "I haven't kept your message in my memory or sent it to any AI model."
+        self.memory.add_message(self.session_id, "user", f"(pasted a key for {name}; value not stored)")
+        try:   # start using it now: rebuild the model chains with the new key
+            app = getattr(next(iter(self.registry.skills.values())).ctx, "app", None)
+            if app is not None and not name.startswith(("TELEGRAM", "HF_")):
+                from jarvis.llm.router import build_router
+                fresh = build_router(app.cfg, offline=getattr(self.router, "mode", "online") == "offline")
+                self.router.chains, self.router._modes = fresh.chains, fresh._modes
+                return (f"Saved your {name} in {path} and I'm using it from now on. {note} "
+                        "Run  jarvis doctor  if you want to check it works.")
+        except Exception:
+            log.exception("couldn't reload models after saving a key")
+        return f"Saved your {name} in {path}. {note} Restart me to start using it."
 
     def _direct_answer(self, user_text: str) -> str | None:
         """Skills with a `direct` pattern (no arguments, not risky) answer matching requests themselves, so a small

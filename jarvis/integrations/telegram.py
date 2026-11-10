@@ -305,6 +305,14 @@ class TelegramBot:
         if not text:
             self.send(chat_id, "I can read text and voice notes.")
             return
+        from jarvis.config import find_secret
+        if find_secret(text):   # a key was sent: remove the message from the chat right away (Tony still saves the key)
+            try:
+                self.api.call("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))
+            except Exception:
+                log.warning("telegram: couldn't delete a message containing a key")
+            self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+            return
         # a typed reply answers a waiting approval/question here on the poller thread (the worker is blocked on it)
         if self._answer_pending(chat_id, text):
             return

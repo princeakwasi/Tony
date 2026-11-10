@@ -373,3 +373,16 @@ def test_pairing_code_question_is_answered_directly_without_the_model(make, monk
         assert f"/pair {bot.pair_code}" in out, q
     assert llm.calls == []
     assert bot.app.agent._direct_answer("what's the weather in Kumasi") is None
+
+
+def test_key_sent_on_telegram_is_deleted_from_the_chat_and_saved(make, monkeypatch, tmp_path):
+    saved = {}
+    monkeypatch.setattr("jarvis.config.set_env_value", lambda k, v: saved.setdefault(k, v) and tmp_path / "env")
+    bot, api, llm = make(["not called"])
+    key = "csk-" + "a1b2c3d4" * 5
+    u = msg(f"add this {key}")
+    u["message"]["message_id"] = 77
+    bot.handle_update(u)
+    drain(bot)
+    assert ("deleteMessage", {"chat_id": ME, "message_id": 77}) in api.calls
+    assert saved == {"CEREBRAS_API_KEY": key} and "Saved your CEREBRAS_API_KEY" in api.texts()[-1] and llm.calls == []

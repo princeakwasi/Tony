@@ -65,3 +65,30 @@ def test_a_pasted_command_is_not_saved_as_a_key(monkeypatch, capsys):
     monkeypatch.setattr("getpass.getpass", lambda p: r".venv\Scripts\python.exe -m jarvis secret GEMINI_API_KEY")
     assert cli.main(["secret", "GEMINI_API_KEY"]) == 1 and not saved
     assert "Not saved" in capsys.readouterr().out
+
+
+def test_a_key_pasted_to_tony_is_saved_but_never_remembered_or_sent_to_a_model(memory, embedder, tmp_path, monkeypatch):
+    from conftest import ScriptedLLM
+    from jarvis import channels
+    from jarvis.agent import Agent
+    from jarvis.llm.router import Router
+    from jarvis.skills import SkillContext, SkillRegistry
+    saved = {}
+    monkeypatch.setattr("jarvis.config.set_env_value", lambda k, v: saved.setdefault(k, v) and tmp_path / "env")
+    llm = ScriptedLLM(["should not be called"])
+    router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'])]})
+    reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder)
+    agent = Agent(router, reg, memory, channels.confirm, learn=False)
+    key = "csk-" + "a1b2c3d4" * 5
+    out = agent.run(f"here is my cerebras key {key} please add it")
+    assert saved == {"CEREBRAS_API_KEY": key} and "Saved your CEREBRAS_API_KEY" in out
+    assert llm.calls == [] and agent.history == []
+    everything = " ".join(m["content"] for m in memory.session_transcript(agent.session_id))
+    assert key not in everything and "value not stored" in everything
+
+
+def test_telegram_deletes_a_message_containing_a_key(tmp_path, monkeypatch):
+    from jarvis.config import find_secret
+    assert find_secret("my groq key is gsk_" + "x" * 40) == ("GROQ_API_KEY", "gsk_" + "x" * 40)
+    assert find_secret("remind me to buy 12 eggs at 10:30") is None
+    assert find_secret("call me on 0241234567") is None

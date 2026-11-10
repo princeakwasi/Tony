@@ -92,6 +92,26 @@ def guess_key_name(value: str) -> str | None:
     return None
 
 
+SECRET_SHAPES = [   # (setting name, what the key looks like)
+    ("TELEGRAM_BOT_TOKEN", r"\b\d{6,12}:[A-Za-z0-9_-]{30,}"),
+    ("GROQ_API_KEY", r"\bgsk_[A-Za-z0-9]{30,}"),
+    ("OPENROUTER_API_KEY", r"\bsk-or-[A-Za-z0-9_-]{30,}"),
+    ("CEREBRAS_API_KEY", r"\bcsk-[A-Za-z0-9]{20,}"),
+    ("HF_TOKEN", r"\bhf_[A-Za-z0-9]{25,}"),
+    ("GEMINI_API_KEY", r"\bAIza[A-Za-z0-9_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}"),
+]
+
+
+def find_secret(text: str) -> tuple[str, str] | None:
+    """An API key/token of a known shape inside a chat message -> (setting name, key), else None."""
+    import re as _re
+    for name, pat in SECRET_SHAPES:
+        m = _re.search(pat, text or "")
+        if m:
+            return name, m.group(0)
+    return None
+
+
 def not_a_key(value: str) -> str | None:
     """Why a pasted value can't be a real secret (a command or sentence pasted by mistake), or None if it looks fine."""
     v = (value or "").strip()
