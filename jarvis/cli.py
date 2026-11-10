@@ -400,10 +400,12 @@ def _local_model(args: list[str]) -> int:
         for name, size, need, what in LOCAL_CHOICES:
             fit = "fits" if not ram or ram + 1 >= need else "TOO BIG for this computer"
             print(f"  {name:22} {size:>7}  {fit:26} {what}")
-        print("\nSwitch with:  jarvis local-model NAME     (downloads it first)      Back:  jarvis local-model default")
+        print("\nSwitch with:  jarvis local-model NAME     (downloads it first; add --remove-old to delete the previous one)")
+        print("Back to the small one:  jarvis local-model default")
         return 0
     force = "--force" in args
-    args = [a for a in args if a != "--force"]
+    remove_old = "--remove-old" in args
+    args = [a for a in args if a not in ("--force", "--remove-old")]
     name = args[0].strip() if args else ""
     if not name:
         print("Say which model, e.g.  jarvis local-model qwen2.5:7b-instruct")
@@ -428,6 +430,11 @@ def _local_model(args: list[str]) -> int:
         print("The download failed. Check the model name and your internet, then try again.")
         return 1
     set_user_setting("local_model", name)
+    if remove_old and current != name:   # only after the new one is safely downloaded and selected
+        if subprocess.call(["ollama", "rm", current]) == 0:
+            print(f"Removed the old model {current} (disk space freed).")
+        else:
+            print(f"Couldn't remove {current} (already gone?). You can try:  ollama rm {current}")
     print(f"Done. Tony's local model is now {name}. Restart Tony to apply; check with  jarvis doctor.")
     return 0
 

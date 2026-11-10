@@ -258,3 +258,15 @@ def test_only_local_left_when_every_online_model_is_out():
     assert r.only_local_left("chat") is False
     assert r.chat("chat", []).content == "from the laptop"
     assert r.only_local_left("chat") is True
+
+
+def test_local_model_command_switches_then_removes_the_old_one(monkeypatch, tmp_path, capsys):
+    from jarvis import cli
+    calls, saved = [], {}
+    monkeypatch.setattr("subprocess.call", lambda cmd, **k: calls.append(cmd) or 0)
+    monkeypatch.setattr("shutil.which", lambda n: "/usr/bin/ollama")
+    monkeypatch.setattr("jarvis.config.set_user_setting", lambda k, v: saved.update({k: v}))
+    monkeypatch.setattr("jarvis.config.load_config", lambda *a, **k: {})
+    assert cli._local_model(["qwen2.5:7b-instruct", "--remove-old"]) == 0
+    assert calls == [["ollama", "pull", "qwen2.5:7b-instruct"], ["ollama", "rm", "qwen2.5:3b-instruct"]]   # pull first
+    assert saved == {"local_model": "qwen2.5:7b-instruct"} and "Removed the old model" in capsys.readouterr().out
