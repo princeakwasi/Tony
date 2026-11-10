@@ -43,7 +43,9 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn,
                               context_provider=proactive.prompt_context)
     agent.proactive = proactive
-    return App(cfg, router, embedder, memory, registry, agent)
+    app = App(cfg, router, embedder, memory, registry, agent)
+    ctx.app = app   # skills that manage Tony's own services (Telegram) need the running app
+    return app
 
 
 def close_browser(app) -> None:

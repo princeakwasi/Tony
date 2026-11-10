@@ -111,6 +111,18 @@ class TelegramChannel:
         return self.bot.wait(token, default=None)
 
 
+CURRENT: "TelegramBot | None" = None   # the bot running in this process (one per process), for the telegram_status skill
+MAX_WRONG_PER_USER = 5                 # wrong /pair codes before that account is ignored
+MAX_WRONG_TOTAL = 20                   # wrong codes overall before a new code is made
+
+
+def read_state(state_path: str = "~/.jarvis/telegram.json") -> dict:
+    try:
+        return json.loads(Path(state_path).expanduser().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 class TelegramBot:
     def __init__(self, app, api: TelegramAPI, state_path: str = "~/.jarvis/telegram.json",
                  transcriber: Callable[[bytes, str], str] | None = None):
@@ -120,14 +132,24 @@ class TelegramBot:
         from jarvis.config import assistant_name
         self.name = assistant_name(app.cfg)
         self.allowed = {int(x) for x in app.cfg.get("telegram", {}).get("allowed_user_ids", []) or []}
-        self.paired: set[int] = set(self._load().get("paired", []))
-        self.pair_code = f"{secrets.randbelow(10**6):06d}"
+        st = self._load()
+        self.paired: set[int] = set(st.get("paired", []))
+        # the code stays the same across restarts (Tony restarts himself to update) until it is used
+        code = str(st.get("pair_code") or "")
+        self.pair_code = code if len(code) == 6 and code.isdigit() else f"{secrets.randbelow(10**6):06d}"
+        self._wrong: dict[int, int] = {}
+        self._wrong_total = 0
+        self.username = ""
+        self.last_error = ""
         self.transcriber = transcriber or (lambda audio, name: transcribe(audio, name, app.cfg))
         self.pending: dict[str, _Pending] = {}
         self.jobs: "queue.Queue[tuple[int, Callable[[], None]]]" = queue.Queue()
         self.offset = 0
         self._stop = threading.Event()
         self._warned: set[int] = set()
+        self._running = False
+        global CURRENT
+        CURRENT = self
 
     # ---- state ---------------------------------------------------------------------------
     def _load(self) -> dict:
@@ -138,7 +160,9 @@ class TelegramBot:
 
     def _save(self) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps({"paired": sorted(self.paired)}))
+        self.state_path.write_text(json.dumps({"paired": sorted(self.paired), "pair_code": self.pair_code,
+                                               "pid": os.getpid() if self._running else 0,
+                                               "username": self.username}))
         try:
             os.chmod(self.state_path, 0o600)
         except OSError:
@@ -241,15 +265,30 @@ class TelegramBot:
             return
         text = (msg.get("text") or "").strip()
         if not self.authorized(user_id):
-            if text.startswith("/pair"):
-                code = text.split(maxsplit=1)[1].strip() if " " in text else ""
-                if secrets.compare_digest(code, self.pair_code):
+            import re as _re
+            m = _re.fullmatch(r"/?pair\b[\s:]*(.*)|([0-9]{3}\s?[0-9]{3})", text, _re.I | _re.S)   # "/pair 123456", "pair 123456", "123456"
+            if m:
+                if self._wrong.get(user_id, 0) >= MAX_WRONG_PER_USER:
+                    return   # too many wrong codes from this account: ignored
+                code = (m.group(1) or m.group(2) or "").replace(" ", "")
+                if code and secrets.compare_digest(code, self.pair_code):
                     self.paired.add(user_id)
+                    self.pair_code = f"{secrets.randbelow(10**6):06d}"   # a used code can't link a second account
+                    self._wrong_total = 0
                     self._save()
                     self.send(chat_id, f"✅ Paired. I'm {self.name}, your assistant. Message me any time, or send a voice note.")
                     log.warning("telegram: paired user %s", user_id)
                 else:
-                    self.send(chat_id, "Wrong pairing code.")
+                    self._wrong[user_id] = self._wrong.get(user_id, 0) + 1
+                    self._wrong_total += 1
+                    if self._wrong_total >= MAX_WRONG_TOTAL:   # someone is guessing: change the code
+                        self.pair_code = f"{secrets.randbelow(10**6):06d}"
+                        self._wrong_total = 0
+                        self._save()
+                    left = MAX_WRONG_PER_USER - self._wrong[user_id]
+                    self.send(chat_id, "Wrong pairing code." + (" Send it like this: /pair 123456 (the 6 digits your "
+                              f"computer shows; ask {self.name} 'what is my Telegram pairing code?')." if code else
+                              " Send /pair followed by the 6-digit code.") + (f" {left} tries left." if left <= 2 else ""))
             elif user_id not in self._warned:
                 self._warned.add(user_id)
                 self.send(chat_id, "This is a private assistant. If it's yours, send /pair <code> with the code shown on your computer.")
@@ -427,14 +466,34 @@ class TelegramBot:
             self.jobs.task_done()
         return True
 
+    def status(self) -> dict:
+        """For the telegram_status skill: is the bot reachable, its @username, the pairing code, who is linked."""
+        if not self.username:
+            try:
+                self.username = self.api.call("getMe").get("username", "")
+                self.last_error = ""
+            except Exception as e:
+                self.last_error = str(e)
+        return {"running": self._running, "username": self.username, "pair_code": self.pair_code,
+                "paired": len(self.chats()), "error": self.last_error}
+
     def start(self) -> None:
+        self._running = True
+        try:
+            self.status()
+            self._save()   # other Tony windows can read the code and see this one owns the bot
+        except Exception:
+            pass
+
         def poller():
             backoff = 1
             while not self._stop.is_set():
                 try:
                     self.poll_once()
                     backoff = 1
+                    self.last_error = ""
                 except Exception as e:
+                    self.last_error = str(e)
                     log.warning("telegram polling error: %s (retrying in %ss)", e, backoff)
                     self._stop.wait(backoff)
                     backoff = min(backoff * 2, 60)
@@ -448,6 +507,11 @@ class TelegramBot:
 
     def stop(self) -> None:
         self._stop.set()
+        self._running = False
+        try:
+            self._save()
+        except Exception:
+            pass
 
 
 def from_env(app, **kw) -> TelegramBot:

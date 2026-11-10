@@ -22,6 +22,10 @@ class Runtime:
         self.app = app
         self.outputs = outputs
         self._stoppers = []
+        try:
+            app.runtime = self   # so a service started later (Telegram) can join the outputs
+        except Exception:
+            pass
 
     def say(self, text: str, alert: bool = False, remember: bool = True, speech: str | None = None) -> None:
         """Proactive message: recorded once in the conversation, delivered to every output. `speech` is an optional

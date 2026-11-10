@@ -92,9 +92,14 @@ def test_pairing(make, tmp_path):
     bot, api, _ = make(["ok"], allowed=())
     bot.handle_update(msg("/pair 000000x"))
     assert "Wrong pairing code" in api.texts()[-1]
-    bot.handle_update(msg(f"/pair {bot.pair_code}"))
-    assert "Paired" in api.texts()[-1] and bot.authorized(ME)
-    assert json.loads((tmp_path / "tg.json").read_text()) == {"paired": [ME]}
+    first = bot.pair_code
+    bot.handle_update(msg(f"/pair {first}"))
+    assert bot.pair_code != first             # a used code can't link a second account
+    used = bot.pair_code
+    bot.handle_update(msg(f"/pair {used}"))   # (already paired: goes to the assistant, not the pairing check)
+    assert "Paired" in " ".join(api.texts()) and bot.authorized(ME)
+    st = json.loads((tmp_path / "tg.json").read_text())
+    assert st["paired"] == [ME] and st["pair_code"] == bot.pair_code
 
 
 def test_confirm_with_buttons(make, tmp_path):
@@ -310,3 +315,47 @@ def test_text_turn_has_no_voice_reply(make, monkeypatch):
     bot.handle_update(msg("hello"))
     drain(bot)
     assert "Text answer." in api.texts() and sent_voice == []   # typed input -> no spoken reply
+
+
+def test_pair_code_is_stable_across_restarts_and_forgiving(make, tmp_path):
+    bot, api, _ = make(["ok"], allowed=())
+    code = bot.pair_code
+    bot._save()
+    bot2 = TelegramBot(bot.app, api, state_path=str(tmp_path / "tg.json"))
+    assert bot2.pair_code == code              # Tony restarting (self-update) doesn't change the code
+    bot2.handle_update(msg(f"pair {code[:3]} {code[3:]}"))   # no slash, a space in the middle
+    assert bot2.authorized(ME)
+    bot3 = TelegramBot(bot.app, api, state_path=str(tmp_path / "tg.json"))
+    bot3.paired.clear()
+    bot3.handle_update(msg(bot3.pair_code))   # just the six digits
+    assert bot3.authorized(ME)
+
+
+def test_wrong_codes_lock_out_and_rotate(make):
+    bot, api, _ = make(["ok"], allowed=())
+    first = bot.pair_code
+    wrong = "000000" if first != "000000" else "111111"
+    for _ in range(7):
+        bot.handle_update(msg(f"/pair {wrong}"))
+    assert sum("Wrong pairing code" in t for t in api.texts()) == 5      # then ignored
+    bot.handle_update(msg(f"/pair {first}"))
+    assert not bot.authorized(ME)              # locked out even with the right code
+    for u in range(100, 104):                  # other accounts guessing too: the code changes
+        for _ in range(5):
+            bot.handle_update(msg(f"/pair {wrong}", user=u))
+    assert bot.pair_code != first
+
+
+def test_telegram_status_skill(make, monkeypatch, tmp_path):
+    from jarvis.integrations import telegram as tg
+    from jarvis.skills.base import SkillContext
+    from jarvis.skills.telegram_skill import TelegramStatus
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    assert "BotFather" in TelegramStatus(SkillContext(config={})).run()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    bot, api, _ = make(["ok"], allowed=())
+    bot._running = True
+    bot.username = "AkwasiTonyBot"
+    monkeypatch.setattr(tg, "CURRENT", bot)
+    out = TelegramStatus(SkillContext(config={})).run()
+    assert f"/pair {bot.pair_code}" in out and "@AkwasiTonyBot" in out and "NOT BotFather" in out
