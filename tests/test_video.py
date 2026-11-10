@@ -160,3 +160,17 @@ def test_voice_falls_back_online_to_offline_to_system(tmp_path, monkeypatch):
     assert vm.make_voice("hi", tmp_path / "a.mp3", {}) == "piper" and order == ["edge", "piper"]
     order.clear()
     assert vm.make_voice("hi", tmp_path / "a.mp3", {"mode": "offline"}) == "piper" and order == ["piper"]
+
+
+def test_video_tools_skill(tmp_path, monkeypatch):
+    import re
+
+    from jarvis.skills.base import SkillContext
+    from jarvis.skills.video import VideoSettings
+    monkeypatch.setattr("jarvis.config.user_config_path", lambda: tmp_path / "config.yaml")
+    ctx = SkillContext(config={"video": {}})
+    s = VideoSettings(ctx)
+    assert re.search(VideoSettings.triggers, "set up offline video tools", re.I)
+    assert "Video mode: auto" in s.run("status") and "ffmpeg: built in" in s.run("status")
+    assert "now 'offline'" in s.run("mode", "offline") and "offline" in (tmp_path / "config.yaml").read_text()
+    assert s.is_risky({"action": "install_offline"}) and not s.is_risky({"action": "status"})

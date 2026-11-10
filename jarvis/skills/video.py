@@ -34,8 +34,8 @@ class MakeVideo(Skill):
     description = ("Make a complete narrated video for YouTube about a topic: script, pictures for every scene in a chosen "
                    "style (cartoon, anime, 3d, realistic, documentary), voice-over, captions and music, saved as an MP4 "
                    "with a thumbnail, title, description and tags. format 'landscape' (normal video) or 'short' (vertical "
-                   "YouTube Short, under 60s). Takes a few minutes. Does NOT upload: use youtube_upload after the user "
-                   "has watched it.")
+                   "YouTube Short, under 60s). Takes a few minutes. Works offline too (video_tools). Does NOT upload: use "
+                   "youtube_upload after the user has watched it.")
     keywords = "video youtube cartoon animation animated make create film clip short shorts reel story kids explainer channel"
     triggers = r"\b(video|cartoon|animation|youtube|shorts?)\b"
     parameters = {
@@ -129,3 +129,56 @@ class ListVideos(Skill):
             rows.append(f"{i}. {d['title']} ({d.get('seconds', '?')}s, {d.get('format')}) "
                         + (f"on YouTube: {d['youtube']}" if d.get("youtube") else "not uploaded") + f" — {d['video']}")
         return "\n".join(rows)
+
+
+class VideoSettings(Skill):
+    name = "video_tools"
+    description = ("Tony's OWN video tools (use this, never give generic install advice: ffmpeg is already built in). "
+                   "action 'status': what's installed (offline picture model, offline voice) and the current mode. "
+                   "action 'install_offline': install the offline picture model and voice on this computer (~5 GB, "
+                   "runs in its own window, 15-60 min). action 'mode' with mode auto|offline|online: auto = online "
+                   "services first, this computer when they fail; offline = only this computer; online = never offline.")
+    keywords = "offline video setup install tools mode switch video creation local pictures voice piper stable diffusion"
+    triggers = r"\b(offline|install|set ?up|setup|mode)\b.*\bvideos?\b|\bvideos?\b.*\b(offline|install|set ?up|setup|mode)\b"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["status", "install_offline", "mode"]},
+            "mode": {"type": "string", "enum": ["auto", "offline", "online"]},
+        },
+        "required": ["action"],
+    }
+
+    def is_risky(self, args: dict) -> bool:
+        return args.get("action") == "install_offline"   # downloads ~5 GB and installs software: ask first
+
+    def describe_call(self, args: dict) -> str:
+        return "install Tony's offline video tools (about 5 GB download) in a new window"
+
+    def run(self, action: str, mode: str = "") -> str:
+        from jarvis.video_maker import local_ready
+        vcfg = (self.ctx.config or {}).get("video") or {}
+        if action == "mode":
+            if mode not in ("auto", "offline", "online"):
+                raise SkillError("say which mode: auto, offline or online")
+            from jarvis.config import set_user_setting
+            set_user_setting("video.mode", mode)
+            vcfg["mode"] = mode
+            (self.ctx.config or {}).setdefault("video", vcfg)
+            warn = "" if mode != "offline" or local_ready() else (
+                " The offline tools aren't installed yet, so install them first (I can do that: say 'install the "
+                "offline video tools').")
+            return f"Video mode is now '{mode}'.{warn}"
+        if action == "install_offline":
+            import subprocess
+            import sys
+            kw = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if sys.platform == "win32" else {}
+            subprocess.Popen([sys.executable, "-m", "jarvis", "video-offline-setup"], **kw)
+            return ("Started installing the offline video tools in a new window (about 1 GB of software and a 4 GB picture "
+                    "model; 15-60 minutes on Wi-Fi). Keep that window open until it says Done; Tony can keep working.")
+        from pathlib import Path
+        voice = vcfg.get("offline_voice", "en_US-ryan-high")
+        has_voice = (Path.home() / ".jarvis" / "piper" / f"{voice}.onnx").is_file()
+        return (f"Video mode: {vcfg.get('mode', 'auto')}. Offline pictures: {'installed' if local_ready() else 'not installed'}. "
+                f"Offline voice ({voice}): {'installed' if has_voice else 'not installed'}. ffmpeg: built in. "
+                + ("" if local_ready() and has_voice else "To install the offline tools, use action install_offline."))
