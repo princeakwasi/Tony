@@ -112,6 +112,13 @@ class Agent:
                 self.history.append({"role": "assistant", "content": said})
             self._inbox.clear()
         self.memory.add_message(self.session_id, "user", user_text)
+        direct = self._direct_answer(user_text)
+        if direct is not None:   # a question one of Tony's own status tools answers exactly: no model in between
+            if stream:
+                stream(direct)
+            self.memory.add_message(self.session_id, "assistant", direct)
+            self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": direct}]
+            return direct
         lean = self.offline_overrides if getattr(self.router, "mode", "online") == "offline" else {}
         facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
@@ -184,6 +191,24 @@ class Agent:
         if lean.get("learn", self.learn):
             self._background(self._learn, user_text, answer)
         return answer
+
+    def _direct_answer(self, user_text: str) -> str | None:
+        """Skills with a `direct` pattern (no arguments, not risky) answer matching requests themselves, so a small
+        model can't skip the tool or answer from an earlier failed attempt in the conversation."""
+        import re
+        for s in getattr(self.registry, "skills", {}).values():
+            pat = getattr(s, "direct", "")
+            if not pat or s.is_risky({}) or not re.search(pat, user_text, re.I):
+                continue
+            try:
+                out = s.run()
+            except Exception as e:
+                out = f"I tried to check that but hit a problem: {e}"
+            activity.info("turn: answered directly by %s", s.name)
+            self.on_event("timing", {"total": 0.0, "prep": 0.0, "llm": 0.0, "llm_calls": 0, "tools": 0.0,
+                                     "tool_names": [s.name], "model": "(direct)"})
+            return out
+        return None
 
     def _history_tail(self, budget: int) -> list[dict[str, Any]]:
         """The most recent messages that fit in `budget` characters, starting at a user turn."""

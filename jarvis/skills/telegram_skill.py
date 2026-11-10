@@ -18,6 +18,8 @@ class TelegramStatus(Skill):
                    "pairing, codes, linking a phone, or why Telegram isn't working.")
     keywords = "telegram pair pairing code link phone bot botfather connect status not working token"
     triggers = r"\btelegram\b|\bpair(ing)?\b.*\bcode\b"
+    direct = (r"\bpair\w*\s*code\b|\bcode\b.*\b(telegram|pair\w*)\b|\btelegram\b.*\b(code|pair\w*|link|status|connect\w*|working|set ?up)\b"
+              r"|\b(pair\w*|link|connect\w*|set ?up)\b.*\btelegram\b")
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:

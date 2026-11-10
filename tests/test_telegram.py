@@ -359,3 +359,17 @@ def test_telegram_status_skill(make, monkeypatch, tmp_path):
     monkeypatch.setattr(tg, "CURRENT", bot)
     out = TelegramStatus(SkillContext(config={})).run()
     assert f"/pair {bot.pair_code}" in out and "@AkwasiTonyBot" in out and "NOT BotFather" in out
+
+
+def test_pairing_code_question_is_answered_directly_without_the_model(make, monkeypatch):
+    from jarvis.integrations import telegram as tg
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
+    bot, api, llm = make(["the model should not be asked"], allowed=())
+    bot._running, bot.username = True, "AkwasiTonyBot"
+    monkeypatch.setattr(tg, "CURRENT", bot)
+    for q in ("give me a pairing code for telegram", "What's my Telegram pairing code?", "pair code", "connect telegram",
+              "is telegram working"):
+        out = bot.app.agent.run(q)
+        assert f"/pair {bot.pair_code}" in out, q
+    assert llm.calls == []
+    assert bot.app.agent._direct_answer("what's the weather in Kumasi") is None

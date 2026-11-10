@@ -13,6 +13,7 @@ class UpdateTony(Skill):
                    "himself every few minutes). Also answers 'are you up to date?' and 'what version are you?'.")
     keywords = "update yourself upgrade latest version new version self update refresh are you up to date"
     triggers = r"\bupdate (yourself|your ?self|tony|now)\b|\bself[- ]?update\b|\bup to date\b|\b(latest|new) version\b"
+    direct = r"\bupdate (yourself|your ?self)\b|\bself[- ]?update\b|\bare you up ?to ?date\b"
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:

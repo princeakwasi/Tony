@@ -368,6 +368,58 @@ def _set_command(args: list[str]) -> int:
     return 0
 
 
+def _telegram_code() -> int:
+    """`jarvis telegram-code`: check the bot token with Telegram and print the pairing code. No AI involved."""
+    import json
+    import secrets as _secrets
+
+    import httpx
+
+    from jarvis.integrations.telegram import read_state
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        print("No Telegram bot token is saved yet.")
+        print("1) In Telegram, message @BotFather, send /newbot and follow it. It gives you a token.")
+        print("2) Run:  jarvis secret TELEGRAM_BOT_TOKEN   and paste the token.")
+        print("3) Run this command again.")
+        return 1
+    try:
+        r = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=20).json()
+    except httpx.HTTPError as e:
+        print(f"Couldn't reach Telegram ({e}). Check the internet and try again.")
+        return 1
+    if not r.get("ok"):
+        print(f"Telegram rejected the saved token ({r.get('description', 'unknown error')}).")
+        print("Copy it again from @BotFather (/mybots > your bot > API Token), then:  jarvis secret TELEGRAM_BOT_TOKEN")
+        return 1
+    username = r["result"].get("username", "")
+    from pathlib import Path
+    path = Path("~/.jarvis/telegram.json").expanduser()
+    st = read_state()
+    code = str(st.get("pair_code") or "")
+    if not (len(code) == 6 and code.isdigit()):
+        code = f"{_secrets.randbelow(10**6):06d}"
+        st["pair_code"] = code
+        st.setdefault("paired", [])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(st))
+    print(f"Your bot:        @{username}   (https://t.me/{username})")
+    print(f"Linked phones:   {len(st.get('paired') or [])}")
+    print(f"Pairing code:    {code}")
+    print()
+    print(f"In Telegram open @{username} (your own bot, NOT BotFather), press Start, and send:   /pair {code}")
+    running = False
+    try:
+        import psutil
+        running = bool(st.get("pid")) and psutil.pid_exists(int(st["pid"]))
+    except Exception:
+        pass
+    if not running:
+        print("Tony must be running to answer: start him with the Tony icon first (if he was already running, "
+              "restart him so he picks up this code).")
+    return 0
+
+
 def _video_offline_setup() -> int:
     """Install the offline picture model (CPU) and the offline voice, so Tony can make videos without internet."""
     import subprocess
@@ -478,6 +530,8 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["telegram-code"]:
+        return _telegram_code()
     if argv[:1] == ["video-offline-setup"]:
         return _video_offline_setup()
     if argv[:1] == ["edge"]:
