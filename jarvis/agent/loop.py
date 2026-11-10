@@ -73,6 +73,7 @@ class Agent:
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
         agent.name = assistant_name(cfg)
+        agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)))
         agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
         agent.approval = ApprovalPolicy.from_config(cfg)
         agent.offline_overrides = dict(cfg.get("offline_agent") or {})
@@ -85,6 +86,37 @@ class Agent:
         self.history: list[dict[str, Any]] = []
         self.summary = ""
         self.recent_skills: list[str] = []
+
+    def resume_recent(self, hours: float = 12, max_chars: int = 3000) -> int:
+        """After a restart (Tony restarts himself to update), carry on the conversation instead of starting blank:
+        load the last few exchanges from the previous session, plus its summary. Returns how many messages came back."""
+        if hours <= 0 or self.history:
+            return 0
+        try:
+            msgs = self.memory.recent_messages(limit=12, max_age_hours=hours, exclude_session=self.session_id)
+        except Exception:
+            log.exception("couldn't resume the previous conversation")
+            return 0
+        kept: list[dict[str, Any]] = []
+        used = 0
+        for m in reversed(msgs):                       # newest first, within the size budget
+            text = (m["content"] or "")[:1200]
+            if used + len(text) > max_chars:
+                break
+            kept.insert(0, {"role": m["role"], "content": text})
+            used += len(text)
+        while kept and kept[0]["role"] != "user":      # a conversation must start with the user
+            kept.pop(0)
+        if not kept:
+            return 0
+        self.history = kept
+        try:
+            last = self.memory.recent_summaries(limit=1, exclude=self.session_id)
+            if last and last[0].get("summary"):
+                self.summary = "(Before you restarted) " + last[0]["summary"][:800]
+        except Exception:
+            pass
+        return len(kept)
 
     def end_current_session(self, session_id: str | None = None, prior: str = "") -> None:
         """Summarise a finished session so it's recallable later, then mark it ended. Safe to call at shutdown."""

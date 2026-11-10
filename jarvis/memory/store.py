@@ -106,6 +106,24 @@ class MemoryStore:
             rows = self.db.execute("SELECT role, content, ts FROM messages WHERE session_id=? ORDER BY id", (session_id,)).fetchall()
         return [dict(r) for r in rows]
 
+    def recent_messages(self, limit: int = 12, max_age_hours: float = 12, exclude_session: str = "") -> list[dict[str, Any]]:
+        """The last few things said (any session), oldest first, if they're recent: lets a restarted Tony pick up
+        the conversation where it was."""
+        cutoff = (dt.datetime.now().astimezone() - dt.timedelta(hours=max_age_hours)).isoformat(timespec="seconds")
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT role, content, ts, session_id FROM messages WHERE role IN ('user','assistant') AND session_id != ? "
+                "ORDER BY id DESC LIMIT ?", (exclude_session, limit)).fetchall()
+        out = []
+        for r in reversed(rows):
+            try:
+                if dt.datetime.fromisoformat(r["ts"]).astimezone() < dt.datetime.fromisoformat(cutoff):
+                    continue
+            except ValueError:
+                continue
+            out.append(dict(r))
+        return out
+
     def recent_summaries(self, limit: int = 10, exclude: str = "") -> list[dict[str, Any]]:
         """Past sessions' summaries, newest first, so 'what did we discuss last week' works across sessions."""
         with self.lock:

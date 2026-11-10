@@ -99,6 +99,7 @@ agent:
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
+  resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
 
 memory:
   db_path: ~/.jarvis/jarvis.db
