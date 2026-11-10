@@ -187,3 +187,23 @@ def test_skip_local_never_uses_ollama_unless_it_is_all_there_is():
     only_local = ScriptedLLM(["offline answer"], label="ollama/m")
     r2, _ = router({"chat": [only_local]})
     assert r2.chat("chat", [{"role": "user", "content": "x"}], skip_local=True).content == "offline answer"
+
+
+def test_failure_is_explained_in_plain_words_with_when_each_model_is_back():
+    from jarvis.llm.router import friendly
+    groq = ScriptedLLM([FakeErr(429, retry_after=7200)], label="groq/openai/gpt-oss-120b")
+    orouter = ScriptedLLM([FakeErr(402, "This request requires more credits, or fewer max_tokens")],
+                          label="openrouter/meta-llama/llama-3.3-70b-instruct")
+    r, c = router({"chat": [groq, orouter]}, max_wait=20)
+    with pytest.raises(AllProvidersFailed) as e:
+        r.chat("chat", [])
+    msg = friendly(e.value)
+    assert "Groq (gpt-oss-120b): free allowance used up for now, back in 2.0 hours" in msg
+    assert "Openrouter (llama-3.3-70b-instruct): out of credits" in msg and "Try again in about 2.0 hours" in msg
+    with pytest.raises(AllProvidersFailed) as e2:      # asked again while everything is still cooling down
+        r.chat("chat", [])
+    assert "back in 2.0 hours" in friendly(e2.value) and "cooling down" not in friendly(e2.value)
+
+
+def test_out_of_credits_is_not_retried_every_minute():
+    assert classify(FakeErr(402, "requires more credits")) == ("disable", None)

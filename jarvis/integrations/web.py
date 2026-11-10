@@ -250,7 +250,8 @@ class Dashboard:
                 turn.answer = self.app.agent.run(turn.message)
             turn.status = "done"
         except AllProvidersFailed as e:
-            turn.answer = f"No AI model is reachable right now ({str(e).splitlines()[-1][:160]})."
+            from jarvis.llm.router import friendly
+            turn.answer = friendly(e)
             turn.status = "error"
         except Exception as e:  # pragma: no cover - defensive
             log.exception("web turn failed")

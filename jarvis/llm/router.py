@@ -72,6 +72,8 @@ def classify(e: Exception) -> tuple[str, float | None]:
     if retry_after is None:  # Gemini puts it in the body: "retryDelay": "31s"
         m = re.search(r"retry[_ -]?(?:after|delay)\D{0,6}(\d+(?:\.\d+)?)", blob, re.I)
         retry_after = float(m.group(1)) if m else None
+    if status == 402 or re.search(r"more credits|insufficient (credits|balance|funds)|payment required", blob, re.I):
+        return "disable", None   # out of paid credits: waiting a minute won't help
     if status == 429 or name == "RateLimitError" or re.search(r"rate.?limit|quota|resource.?exhausted|too many requests", blob, re.I):
         return "rate_limit", retry_after
     if status in (401, 403, 404) or name in ("AuthenticationError", "PermissionDeniedError", "NotFoundError"):
@@ -79,6 +81,20 @@ def classify(e: Exception) -> tuple[str, float | None]:
     if status in (400, 413, 422) or name in ("BadRequestError", "UnprocessableEntityError"):
         return "bad_request", None
     return "transient", None  # timeouts, connection errors, 5xx, anything unexpected
+
+
+def _span(seconds: float) -> str:
+    s = max(0, int(seconds))
+    if s < 90:
+        return f"{max(1, s)} seconds"
+    if s < 5400:
+        return f"{round(s / 60)} minutes"
+    return f"{s / 3600:.1f} hours"
+
+
+def friendly(e: Exception) -> str:
+    """What to tell the user when no model could answer."""
+    return getattr(e, "friendly", "") or "None of my AI models answered just now. Please try again in a minute."
 
 
 class Router:
@@ -208,7 +224,31 @@ class Router:
             waited += pause + 0.05
         quota = [b.label for b in chain if self._budget_wait(b, self._st(b), self.clock()) == float("inf")]
         detail = "\n  ".join(errors + [f"{q}: daily request budget used up" for q in quota]) or "every provider is cooling down"
-        raise AllProvidersFailed(f"all providers failed for '{role}':\n  {detail}")
+        err = AllProvidersFailed(f"all providers failed for '{role}':\n  {detail}")
+        err.friendly = self.why_unavailable(role)
+        raise err
+
+    def why_unavailable(self, role: str = "chat") -> str:
+        """Plain words for the user: which models are out, why, and when each one is back."""
+        now = self.clock()
+        parts, soonest = [], None
+        for b in self.chains.get(role) or []:
+            st = self._st(b)
+            name = b.label.split("/", 1)[0].capitalize() + " (" + b.label.split("/")[-1] + ")"
+            left = st.cooldown_until - now
+            if self._budget_wait(b, st, now) == float("inf"):
+                parts.append(f"{name}: today's free allowance is used up")
+            elif left > 0:
+                why = {"rate limited": "free allowance used up for now", "unreachable": "not answering"}.get(
+                    st.reason, "out of credits" if "credit" in st.reason.lower() or "402" in st.reason else
+                    "key or model problem" if st.reason.startswith("disabled") else st.reason or "busy")
+                parts.append(f"{name}: {why}, back in {_span(left)}")
+                if st.reason in ("rate limited", "unreachable"):
+                    soonest = left if soonest is None else min(soonest, left)
+        if not parts:
+            return "None of my AI models answered just now. Please try again in a minute."
+        tail = f" Try again in about {_span(soonest)}." if soonest else ""
+        return "All my AI models are unavailable right now. " + "; ".join(parts) + "." + tail
 
     # ---- introspection -------------------------------------------------------------
     def describe(self) -> dict[str, list[str]]:

@@ -390,7 +390,8 @@ class TelegramBot:
             with self.app.lock:
                 answer = self.app.agent.run(text)
         except AllProvidersFailed as e:
-            answer = f"I couldn't reach any AI model right now ({str(e).splitlines()[-1][:200]}). Try again in a minute."
+            from jarvis.llm.router import friendly
+            answer = friendly(e)
         except Exception as e:
             log.exception("telegram turn failed")
             answer = f"Something went wrong: {type(e).__name__}: {e}"
