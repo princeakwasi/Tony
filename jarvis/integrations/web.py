@@ -459,6 +459,7 @@ def run_service(app, open_browser: bool | None = None) -> int:
         watcher = updater.UpdateWatcher(root, ucfg["branch"], ucfg["check_minutes"], srv.dashboard.idle, restart.set,
                                         say=lambda m: srv.dashboard.inbox.notify(m, False))
         watcher.start()
+        app.update_watcher = watcher   # so "update yourself" can run a check right now
     from jarvis.app import warm_up
     warm_up(app)
     rt.start()

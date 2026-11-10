@@ -112,3 +112,27 @@ def test_supervisor_restarts_after_update_and_installs_when_needed(tmp_path, mon
     assert len(tony) == 2 and len(pip) == 1
     assert tony[0][1]["TONY_CHILD"] == "1" and "TONY_NO_BROWSER" not in tony[0][1]
     assert tony[1][1]["TONY_NO_BROWSER"] == "1"                      # no second browser tab after a restart
+
+
+def test_update_yourself_skill(repos, monkeypatch):
+    import re
+    import types
+
+    from jarvis.skills.base import SkillContext
+    from jarvis.skills.update_skill import UpdateTony
+    laptop, publish = repos
+    monkeypatch.setattr(updater, "repo_root", lambda: laptop)
+    monkeypatch.setenv("TONY_BRANCH", "main")
+    w, calls = watcher(laptop)
+    timers = []
+    monkeypatch.setattr("jarvis.skills.update_skill.threading.Timer",
+                        lambda s, f: types.SimpleNamespace(start=lambda: timers.append(f)))
+    ctx = SkillContext(config={})
+    ctx.app = types.SimpleNamespace(update_watcher=w)
+    assert "already on the latest version" in UpdateTony(ctx).run() and not timers
+    publish("Telegram pairing fix")
+    out = UpdateTony(ctx).run()
+    assert "Telegram pairing fix" in out and "restarting" in out and len(timers) == 1
+    timers[0]()                                     # the delayed check restarts Tony into the new code
+    assert calls["restart"] == 1
+    assert re.search(UpdateTony.triggers, "Tony, update yourself", re.I)
