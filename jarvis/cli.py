@@ -377,7 +377,7 @@ LOCAL_CHOICES = [   # (model, download, RAM needed, plain description); all supp
     ("phi4-mini", "2.5 GB", 8, "a bit smarter than the default at about the same speed"),
     ("qwen2.5:7b-instruct", "4.7 GB", 12, "clearly smarter and better with tools; 2-3x slower"),
     ("llama3.1:8b", "4.9 GB", 12, "similar strength to qwen2.5:7b; 2-3x slower"),
-    ("qwen2.5:14b-instruct", "9.0 GB", 24, "much stronger; needs 24 GB of RAM"),
+    ("qwen2.5:14b-instruct", "9.0 GB", 16, "much stronger; needs 16 GB of RAM or more"),
 ]
 
 
@@ -402,15 +402,24 @@ def _local_model(args: list[str]) -> int:
             print(f"  {name:22} {size:>7}  {fit:26} {what}")
         print("\nSwitch with:  jarvis local-model NAME     (downloads it first)      Back:  jarvis local-model default")
         return 0
-    name = args[0].strip()
+    force = "--force" in args
+    args = [a for a in args if a != "--force"]
+    name = args[0].strip() if args else ""
+    if not name:
+        print("Say which model, e.g.  jarvis local-model qwen2.5:7b-instruct")
+        return 1
     if name.lower() == "default":
         set_user_setting("local_model", "")
         print("Back to the small default (qwen2.5:3b-instruct). Restart Tony to apply.")
         return 0
     need = next((n for m, _, n, _ in LOCAL_CHOICES if m == name), 0)
     if ram and need and ram + 1 < need:
-        print(f"{name} needs about {need} GB of RAM; this computer has {ram} GB. It would be extremely slow or fail.")
-        return 1
+        print(f"{name} needs about {need} GB of RAM; this computer has {ram} GB. It would spill onto the disk: expect")
+        print("one word every few seconds, replies taking many minutes, and Tony giving up on it after 3 minutes.")
+        if not force:
+            print(f"Not installed. The strongest that fits is qwen2.5:7b-instruct. To install {name} anyway, add --force.")
+            return 1
+        print("Installing anyway because you asked (--force). Go back any time with:  jarvis local-model default")
     if not _sh.which("ollama"):
         print("Ollama isn't installed (ollama.com/download). Install it, then run this again.")
         return 1
