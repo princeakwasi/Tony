@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import shutil
 import sys
 
 from rich.console import Console
@@ -436,6 +437,15 @@ def main(argv: list[str] | None = None) -> int:
             console.print(f"[red]{e}[/red]")
             return 1
     if argv[:1] == ["dashboard"]:
+        if not os.environ.get("TONY_CHILD"):   # run as a supervisor so Tony can update and restart himself
+            from jarvis import updater
+            from jarvis.config import load_config
+            try:
+                auto = updater.settings(load_config(argv[1] if len(argv) > 1 else None))["auto"]
+            except Exception:
+                auto = True
+            if auto and updater.repo_root() and shutil.which("git"):
+                return updater.supervise(argv)
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
         from jarvis.integrations.web import run_service as dash_service
         app = build_app(argv[1] if len(argv) > 1 else None, confirm=channels.confirm, ask=channels.ask)

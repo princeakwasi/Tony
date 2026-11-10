@@ -328,6 +328,7 @@ function speak(t){if(!VOICE||!window.speechSynthesis)return;
 async function load(){
   try{
     const s=await (await fetch("/api/state")).json();
+    if(s.version){if(!window.__ver)window.__ver=s.version;else if(s.version!==window.__ver)reloadWhenQuiet();}
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
     if(s.boot){Object.assign(BOOTCFG,s.boot);const cr=document.getElementById("bt-credit");
       if(cr&&BOOTCFG.sound!=="voice")cr.textContent="Start-up sound: from the original Jarvis project";}window.__skills=s.skills;
@@ -667,7 +668,18 @@ function btFinish(){
   const inp=document.getElementById("input");if(inp)inp.focus();
   if(WAKE)startWake();   // only one speech listener at a time: hands-free begins after start-up
 }
+function reloadWhenQuiet(){   // Tony updated himself: pick up the new page once nothing is happening
+  if(window.__reloading)return;window.__reloading=true;
+  const tryIt=()=>{const busy=$("send").disabled||PTT||document.querySelector(".dlg-wrap")||BOOTING||
+      (window.speechSynthesis&&speechSynthesis.speaking)||($("input").value||"").trim();
+    if(busy){setTimeout(tryIt,3000);return;}
+    try{sessionStorage.setItem("tony_skip_boot","1");}catch(e){}
+    location.reload();};
+  tryIt();}
 function bootInit(){
+  let skip=false;try{skip=sessionStorage.getItem("tony_skip_boot")==="1";sessionStorage.removeItem("tony_skip_boot");}catch(e){}
+  if(skip&&!POWERED){BOOTING=false;btEl("bt").hidden=true;btStopListening&&btStopListening();
+    if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}if(WAKE)startWake();return;}   // refreshed after an update
   if(!BOOTCFG.enabled){BOOTING=false;btEl("bt").hidden=true;if(PENDING_SAY){const t=PENDING_SAY;PENDING_SAY=null;speak(t);}
     if(WAKE)startWake();return;}
   const bar=btEl("bt-bar");for(let i=0;i<22;i++)bar.appendChild(document.createElement("i"));

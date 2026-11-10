@@ -148,6 +148,11 @@ briefing:                        # morning brief: arrives by itself each morning
   news_count: 4                  # headlines to include (0 = none)
   focus_line: true               # one AI-written "focus on this first" line (skipped if no AI answers quickly)
 
+updates:                         # Tony keeps himself up to date while he runs
+  auto: true                     # check GitHub, update and restart by himself when idle (and after your own git pull)
+  check_minutes: 5               # how often to check
+  branch: ccr-bc29123b-wqsgy6    # the branch Tony follows
+
 companion:                       # Tony as a companion: check-ins and getting-to-know-you questions (never nagging)
   enabled: true
   max_per_day: 3                 # at most this many of these a day (reminders and alerts don't count)

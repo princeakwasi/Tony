@@ -17,6 +17,19 @@ from pathlib import Path
 from jarvis import channels
 
 log = logging.getLogger(__name__)
+
+
+def _version() -> str:
+    """The code version this process loaded (git commit), so the page can refresh itself after an update."""
+    try:
+        from jarvis.updater import head, repo_root
+        root = repo_root()
+        return head(root)[:12] if root else ""
+    except Exception:
+        return ""
+
+
+VERSION = _version()
 PAGES = {"clean": Path(__file__).with_name("dashboard.html"), "hud": Path(__file__).with_name("dashboard_hud.html")}
 STATIC_DIR = Path(__file__).with_name("static")
 STATIC_TYPES = {".mp3": "audio/mpeg", ".md": "text/plain; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
@@ -137,6 +150,11 @@ class Dashboard:
             return None
 
     # ---- data the dashboard shows ------------------------------------------------
+    def idle(self) -> bool:
+        """No conversation turn in progress or waiting for your answer (safe moment to restart)."""
+        with self._lock:
+            return not any(t.status in ("running", "awaiting") for t in self.turns.values())
+
     def state(self) -> dict:
         from jarvis.config import assistant_name
         from jarvis.memory.personal import personal
@@ -160,6 +178,7 @@ class Dashboard:
                      for r in app.memory.pending_reminders()[:20]]
         return {
             "name": assistant_name(app.cfg),
+            "version": VERSION,
             "approval": app.agent.approval.mode,
             "model": (app.router.describe().get("chat") or ["(none)"])[0],
             "offline": app.router.mode == "offline" if hasattr(app.router, "mode") else False,
@@ -392,8 +411,12 @@ def already_running(host: str, port: int) -> bool:
         return False
 
 
-def run_service(app, open_browser: bool = True) -> int:
+def run_service(app, open_browser: bool | None = None) -> int:
     import webbrowser
+
+    from jarvis import updater
+    if open_browser is None:
+        open_browser = not os.environ.get("TONY_NO_BROWSER")
 
     cfg = app.cfg.get("dashboard", {})
     host, port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765))
@@ -424,6 +447,18 @@ def run_service(app, open_browser: bool = True) -> int:
             print(f"Telegram not started: {e}")
             bot = None
     rt = Runtime(app, outputs)
+    done = updater.take_marker()
+    if done:   # we just restarted into a new version
+        what = done.get("subject") or "the latest version"
+        srv.dashboard.inbox.notify(f"🔄 I've updated myself: {what}.", False, speech="I've just updated myself to the latest version.")
+    restart = threading.Event()
+    watcher = None
+    ucfg = updater.settings(app.cfg)
+    root = updater.repo_root()
+    if os.environ.get("TONY_CHILD") and ucfg["auto"] and root:
+        watcher = updater.UpdateWatcher(root, ucfg["branch"], ucfg["check_minutes"], srv.dashboard.idle, restart.set,
+                                        say=lambda m: srv.dashboard.inbox.notify(m, False))
+        watcher.start()
     from jarvis.app import warm_up
     warm_up(app)
     rt.start()
@@ -440,13 +475,17 @@ def run_service(app, open_browser: bool = True) -> int:
             webbrowser.open(srv.url)
         except Exception:
             pass
+    code = 0
     try:
         import time
-        while True:
-            time.sleep(3600)
+        while not restart.is_set():
+            time.sleep(1)
+        code = updater.RESTART
     except KeyboardInterrupt:
         pass
     finally:
+        if watcher:
+            watcher.stop()
         srv.stop()
         if bot:
             bot.stop()
@@ -454,4 +493,4 @@ def run_service(app, open_browser: bool = True) -> int:
         from jarvis.app import close_browser
         close_browser(app)
         app.agent.end_current_session()
-    return 0
+    return code
