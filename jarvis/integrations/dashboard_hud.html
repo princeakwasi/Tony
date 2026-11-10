@@ -83,25 +83,26 @@
 
   /* ---- start-up screen (INITIALISE): click, double-clap or say "Tony" ---- */
   #bt{position:fixed;inset:0;z-index:100;display:grid;place-items:center;transition:opacity .9s;
-      background:radial-gradient(ellipse at center,#06141c 0%,#02070b 70%);font-family:ui-monospace,Menlo,Consolas,monospace;color:#35d6e8}
+      background:radial-gradient(ellipse at 50% 42%,#17406a 0%,#0f2a4a 38%,#0a1a30 72%,#071223 100%);font-family:ui-monospace,Menlo,Consolas,monospace;color:#35d6e8}
+  #bt-stars{position:absolute;inset:0;z-index:0;pointer-events:none}
   #bt.done{opacity:0;pointer-events:none}
   #bt [hidden],#bt[hidden]{display:none!important}
-  .bt-stage{position:absolute;inset:0;display:grid;place-items:center}
+  .bt-stage{position:absolute;inset:0;display:grid;place-items:center;z-index:1}
   #bt-orb{width:190px;height:190px;border-radius:50%;border:2px solid #35d6e8;display:grid;place-items:center;letter-spacing:.3em;
           font-size:13px;cursor:pointer;background:transparent;color:#35d6e8;font-family:inherit;
           box-shadow:0 0 40px rgba(53,214,232,.35),inset 0 0 30px rgba(53,214,232,.2);animation:bt-pulse 2.2s ease-in-out infinite}
   #bt-orb:focus-visible{outline:2px solid #e8fbff;outline-offset:6px}
   @keyframes bt-pulse{50%{box-shadow:0 0 70px rgba(53,214,232,.6),inset 0 0 40px rgba(53,214,232,.35)}}
-  .bt-hint{position:absolute;bottom:22%;left:0;right:0;text-align:center;color:#5f8a93;font-size:12px;letter-spacing:.2em;padding:0 16px}
+  .bt-hint{position:absolute;bottom:22%;left:0;right:0;text-align:center;color:#a9cdd8;font-size:12px;letter-spacing:.2em;padding:0 16px}
   .bt-listen{position:absolute;bottom:16%;left:0;right:0;text-align:center;color:#35d6e8;font-size:11px;letter-spacing:.15em;min-height:1em;padding:0 16px}
-  .bt-skip{position:absolute;bottom:6%;right:5%;color:#5f8a93;font-size:11px;letter-spacing:.2em}
-  .bt-credit{position:absolute;bottom:3%;left:0;right:0;text-align:center;font-size:9px;color:#33545b;letter-spacing:.1em}
+  .bt-skip{position:absolute;bottom:6%;right:5%;color:#a9cdd8;font-size:11px;letter-spacing:.2em}
+  .bt-credit{position:absolute;bottom:3%;left:0;right:0;text-align:center;font-size:9px;color:#8fb3c2;letter-spacing:.1em}
   .bt-panel{width:min(560px,86vw)}
   .bt-title{letter-spacing:.35em;font-size:13px;margin-bottom:12px}
   .bt-bar{display:flex;gap:3px}
   .bt-bar i{flex:1;height:14px;border:1px solid #1aa9bb}
   .bt-bar i.on{background:#35d6e8;box-shadow:0 0 8px #35d6e8}
-  .bt-log{margin-top:16px;font-size:11px;color:#5f8a93;line-height:1.8;letter-spacing:.08em}
+  .bt-log{margin-top:16px;font-size:11px;color:#a9cdd8;line-height:1.8;letter-spacing:.08em}
   .bt-log b{color:#35d6e8}
   .bt-ring{fill:none;stroke:#35d6e8;transform-origin:center;transform-box:fill-box}
   .bt-r1{animation:bt-spin 6s linear infinite}.bt-r2{animation:bt-spin 9s linear infinite reverse}.bt-r3{animation:bt-spin 4s linear infinite}
@@ -125,6 +126,7 @@
 </head>
 <body>
 <div id="bt" aria-label="Tony start-up screen">
+  <canvas id="bt-stars" aria-hidden="true"></canvas>
   <div class="bt-stage" id="bt-s-orb">
     <button id="bt-orb" type="button">INITIALISE</button>
     <div class="bt-hint">CLICK, CLAP, OR SAY "TONY" TO POWER UP</div>
@@ -271,7 +273,7 @@ let VOICE=false, WAKE=false;
 try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("tony_wake")==="1";}catch(e){}
 
 /* starfield: big stars that drift and twinkle in three depth layers, plus the odd shooting star */
-(function(){const c=$("stars"),x=c.getContext("2d");let stars=[],shoot=null,last=0,W=0,H=0;
+function starfield(c){if(!c)return;const x=c.getContext("2d");let stars=[],shoot=null,last=0,W=0,H=0;
  const calm=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
  function size(){const d=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;
    c.width=W*d;c.height=H*d;c.style.width=W+"px";c.style.height=H+"px";x.setTransform(d,0,0,d,0,0);
@@ -280,7 +282,7 @@ try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("t
      return {x:Math.random()*W,y:Math.random()*H,r:0.9+layer*2.6+(Math.random()<.06?1.6:0),
              vx:(6+layer*26)*(calm?0:1),vy:(1.5+layer*5)*(calm?0:1),a:.45+layer*.5,
              tw:Math.random()*6.28,ts:.6+Math.random()*1.8,warm:Math.random()<.18};});}
- function draw(t){if(document.hidden){requestAnimationFrame(draw);return;}
+ function draw(t){if(document.hidden||!c.offsetParent&&c.id!=="stars"){requestAnimationFrame(draw);return;}   // skip when not on screen
    const dt=Math.min(.05,(t-last)/1000||0);if(t-last<30){requestAnimationFrame(draw);return;}last=t;   // ~30 fps is plenty
    x.clearRect(0,0,W,H);
    for(const s of stars){s.x-=s.vx*dt;s.y+=s.vy*dt;s.tw+=s.ts*dt;
@@ -297,7 +299,8 @@ try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("t
        x.strokeStyle=g;x.lineWidth=2.2;x.beginPath();x.moveTo(shoot.x,shoot.y);x.lineTo(shoot.x+130,shoot.y-48);x.stroke();
        if(k<=0)shoot=null;}}
    requestAnimationFrame(draw);}
- addEventListener("resize",size);size();requestAnimationFrame(draw);})();
+ addEventListener("resize",size);size();requestAnimationFrame(draw);}
+starfield($("stars"));starfield($("bt-stars"));   // the dashboard and the start-up screen share the same sky
 
 function addMsg(t,cls,quiet){const d=document.createElement("div");d.className="msg "+cls;d.textContent=t;
   $("thread").appendChild(d);$("thread").scrollTop=$("thread").scrollHeight;
