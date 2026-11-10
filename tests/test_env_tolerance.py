@@ -51,3 +51,17 @@ def test_key_typed_where_the_name_goes_is_saved_under_the_right_name(tmp_path, m
     monkeypatch.setattr("jarvis.config.load_env_file", lambda *a, **k: [])
     assert cli.main(["secret", "AQ." + "c" * 40]) == 0 and saved == {"GEMINI_API_KEY": "AQ." + "c" * 40}
     assert cli.main(["secret", "not a name!"]) == 1 and "isn't a setting name" in capsys.readouterr().out
+
+
+def test_a_pasted_command_is_not_saved_as_a_key(monkeypatch, capsys):
+    from jarvis import cli
+    from jarvis.config import not_a_key
+    assert not_a_key(r".venv\Scripts\python.exe -m jarvis secret GEMINI_API_KEY")
+    assert not_a_key("GEMINI_API_KEY") and not_a_key("https://aistudio.google.com/apikey")
+    assert not_a_key("AQ." + "c" * 40) is None and not_a_key("gsk_" + "a" * 40) is None
+    saved = {}
+    monkeypatch.setattr("jarvis.config.set_env_value", lambda k, v: saved.setdefault(k, v) and "env")
+    monkeypatch.setattr("jarvis.config.load_env_file", lambda *a, **k: [])
+    monkeypatch.setattr("getpass.getpass", lambda p: r".venv\Scripts\python.exe -m jarvis secret GEMINI_API_KEY")
+    assert cli.main(["secret", "GEMINI_API_KEY"]) == 1 and not saved
+    assert "Not saved" in capsys.readouterr().out

@@ -236,7 +236,11 @@ def _doctor(config_path: str | None = None) -> int:
                 from jarvis.llm.client import error_detail
                 detail = error_detail(e).splitlines()[0][:220]
                 hint = ""
-                if "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
+                from jarvis.config import not_a_key
+                if key and not_a_key(key):
+                    hint = (f"  \\[what's saved as this key isn't a key ({not_a_key(key)}): copy the real key from the "
+                            f"provider's website, then run  jarvis secret {pcfg.get('api_key_env')}  and paste it]")
+                elif "401" in detail or "invalid" in detail.lower() or "api key" in detail.lower():
                     hint = "  \\[this key is wrong/expired: create a fresh one]"
                 elif "Connection" in detail or "connect" in detail.lower():
                     hint = "  \\[can't reach it: offline, or the service isn't running]"
@@ -267,7 +271,7 @@ def _doctor(config_path: str | None = None) -> int:
                             worked = None
                             for mid in tries[:12]:
                                 try:
-                                    c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20)
+                                    c2 = LLMClient(name, pcfg["base_url"], mid, key, timeout=20, params={"max_tokens": 16})
                                     c2.chat([{"role": "user", "content": "ping"}], temperature=0)
                                     worked = mid
                                     break
@@ -537,6 +541,12 @@ def main(argv: list[str] | None = None) -> int:
         value = getpass.getpass(f"Paste {argv[1]} (hidden), then Enter: ").strip()
         if not value:
             console.print("Nothing entered; nothing saved.")
+            return 1
+        from jarvis.config import not_a_key
+        why = not_a_key(value)
+        if why and not argv[1].upper().endswith("PASSWORD"):
+            console.print(f"[red]Not saved:[/red] {why}. Copy the key from the provider's website (for Gemini: "
+                          "aistudio.google.com > Get API key), then run this again and paste THAT.")
             return 1
         try:
             path = set_env_value(argv[1], value)

@@ -92,6 +92,21 @@ def guess_key_name(value: str) -> str | None:
     return None
 
 
+def not_a_key(value: str) -> str | None:
+    """Why a pasted value can't be a real secret (a command or sentence pasted by mistake), or None if it looks fine."""
+    v = (value or "").strip()
+    low = v.lower()
+    if any(w in low for w in ("jarvis secret", "python.exe", ".venv", "jarvis set ", "-m jarvis")):
+        return "that's the command itself, not the key"
+    if "\\" in v or v.startswith(("http://", "https://", "C:", "c:")):
+        return "that looks like a file path or web address, not a key"
+    if len(v.split()) >= 4:
+        return "that looks like a sentence, not a key"
+    if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN"):
+        return "that's the name of the setting, not the key"
+    return None
+
+
 def env_file_path() -> Path:
     return Path("~/.jarvis/env").expanduser()
 

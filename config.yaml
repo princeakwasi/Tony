@@ -41,7 +41,6 @@ roles:
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: gemini, model: gemini-3.1-flash-lite}   # separate (larger) free daily allowance: used when 3.5-flash runs out
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # smaller Groq model: its own daily allowance
-    - {provider: openrouter, model: "meta-llama/llama-3.3-70b-instruct:free", params: {max_tokens: 2000}}   # free tier, no credits
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 2000}}   # paid; capped so a
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
@@ -52,7 +51,6 @@ roles:
   writer:                        # long-form writing (blog drafts, proposals): token-heavy, so it starts with Gemini
     - {provider: gemini, model: gemini-3.5-flash}         # and leaves Groq's daily token budget for chatting
     - {provider: gemini, model: gemini-3.1-flash-lite}
-    - {provider: openrouter, model: "meta-llama/llama-3.3-70b-instruct:free", params: {max_tokens: 4000}}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 4000}}
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}
   utility:                       # background jobs: fact extraction, summarisation
