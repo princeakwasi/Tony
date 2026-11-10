@@ -31,12 +31,14 @@ dependencies = [
   "edge-tts>=6.1",
   "imageio-ffmpeg>=0.5",
   "gradio_client>=1.0",
+  "piper-tts>=1.2",
   "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 browser = ["playwright>=1.40"]
+video-offline = ["torch>=2.2", "diffusers>=0.30", "transformers>=4.40", "accelerate>=0.30"]
 voice = ["sounddevice>=0.4", "openwakeword>=0.6", "numpy>=1.24", "faster-whisper>=1.0"]
 
 [project.scripts]

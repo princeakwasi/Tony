@@ -368,6 +368,39 @@ def _set_command(args: list[str]) -> int:
     return 0
 
 
+def _video_offline_setup() -> int:
+    """Install the offline picture model (CPU) and the offline voice, so Tony can make videos without internet."""
+    import subprocess
+
+    from jarvis.config import load_config
+    print("Installing offline video tools (about 1 GB, one time)...")
+    code = subprocess.call([sys.executable, "-m", "pip", "install", "--quiet", "torch", "diffusers>=0.30",
+                            "transformers>=4.40", "accelerate>=0.30", "piper-tts>=1.2"])
+    if code:
+        print("Install failed (check your internet), then run this again.")
+        return 1
+    vcfg = (load_config().get("video") or {})
+    model = vcfg.get("local_image_model", "SimianLuo/LCM_Dreamshaper_v7")
+    print(f"Downloading the picture model {model} (about 4 GB, one time; this can take a while)...")
+    code = subprocess.call([sys.executable, "-c", (
+        "import torch; from diffusers import DiffusionPipeline; "
+        f"DiffusionPipeline.from_pretrained({model!r}, torch_dtype=torch.float32, safety_checker=None, use_safetensors=True)")])
+    if code:
+        print("The model download failed; run this again to resume.")
+        return 1
+    from jarvis.video_maker import VideoError, piper_model
+    voice = vcfg.get("offline_voice", "en_US-ryan-high")
+    try:
+        print(f"Downloading the offline voice {voice}...")
+        piper_model(voice)
+    except VideoError as e:
+        print(f"Voice download failed: {e}")
+        return 1
+    print("Done. Tony now draws pictures and speaks on this computer whenever the internet services aren't available.")
+    print("To always work offline:  jarvis set video.mode offline   (back to normal:  jarvis set video.mode auto)")
+    return 0
+
+
 def _edge_command(args: list[str]) -> int:
     """`jarvis edge`: open Tony's Edge window (remote control on, this computer only) and switch Tony to it.
     `jarvis edge off` puts Tony back on his private browser."""
@@ -445,6 +478,8 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["video-offline-setup"]:
+        return _video_offline_setup()
     if argv[:1] == ["edge"]:
         return _edge_command(argv[1:])
     if argv[:1] == ["x-setup"]:

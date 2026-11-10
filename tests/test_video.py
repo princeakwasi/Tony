@@ -14,7 +14,7 @@ def test_parse_script_cleans_and_rejects_junk():
 
 def test_characters_repeated_in_picture_prompts():
     p = vm.full_image_prompt({"image_prompt": "Kofi climbs a tree"}, {"Kofi": "boy in yellow shirt", "Ama": "girl"}, "cartoon")
-    assert "Kofi: boy in yellow shirt" in p and "Ama" not in p and p.endswith("Style: cartoon")
+    assert "Kofi: boy in yellow shirt" in p and "Ama" not in p and p.startswith("cartoon, Kofi") and p.endswith("Style: cartoon")
 
 
 def test_captions_cover_the_whole_narration_in_order():
@@ -126,3 +126,37 @@ def test_animation_quota_falls_back_to_camera_movement(tmp_path, monkeypatch):
     info = vm.make_video("x", None, {"video": {"folder": str(tmp_path)}}, script=script, http=NoNet())
     assert calls == ["scene_01.jpg", "scene_02.jpg"]          # stops asking once the allowance is used up
     assert info["animated_scenes"] == 1 and "used up" in info["animation_note"]
+
+
+def test_picture_order_by_mode(monkeypatch):
+    monkeypatch.setattr(vm, "local_ready", lambda: True)
+    assert vm.picture_order({"mode": "offline"}) == ["local"]
+    assert vm.picture_order({}) == ["gemini", "pollinations", "local"]          # auto: offline is the last resort
+    assert vm.picture_order({"mode": "online"}) == ["gemini", "pollinations"]
+    monkeypatch.setattr(vm, "local_ready", lambda: False)
+    assert vm.picture_order({}) == ["gemini", "pollinations"]
+
+
+def test_piper_voice_downloaded_once_from_the_right_place(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    got = []
+
+    class Http:
+        def get(self, url, **k):
+            got.append(url)
+            return type("R", (), {"status_code": 200, "content": b"model"})()
+    p = vm.piper_model("en_US-ryan-high", http=Http())
+    assert p.name == "en_US-ryan-high.onnx" and p.is_file()
+    assert got[1] == "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/high/en_US-ryan-high.onnx"
+    vm.piper_model("en_US-ryan-high", http=Http())
+    assert len(got) == 2                                                     # cached, not downloaded again
+
+
+def test_voice_falls_back_online_to_offline_to_system(tmp_path, monkeypatch):
+    order = []
+    monkeypatch.setattr(vm, "voice_edge", lambda *a: (order.append("edge"), (_ for _ in ()).throw(OSError("x")))[1])
+    monkeypatch.setattr(vm, "voice_piper", lambda *a: order.append("piper"))
+    assert vm.make_voice("hi", tmp_path / "a.mp3", {}) == "piper" and order == ["edge", "piper"]
+    order.clear()
+    assert vm.make_voice("hi", tmp_path / "a.mp3", {"mode": "offline"}) == "piper" and order == ["piper"]

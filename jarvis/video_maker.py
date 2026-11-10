@@ -113,8 +113,8 @@ Rules:
   ending line that invites people to subscribe or comment. Simple spoken English, short sentences.
 - If the video has recurring characters, invent them once in "characters" with a FIXED visual description
   (age, skin tone, hair, clothes, colours) and refer to them by name in image prompts.
-- Each image_prompt describes ONE picture: who/what is in it, the setting, the action, the camera angle. No text in
-  pictures.
+- Each image_prompt describes ONE picture in under 40 words, MAIN SUBJECT FIRST (who, what they're doing), then
+  the setting and time of day, then the camera angle. No text in pictures.
 - No real people's likenesses, no copyrighted characters or brands, nothing misleading.
 Reply with JSON only:
 {{"title": "catchy YouTube title under 70 characters",
@@ -169,7 +169,8 @@ def parse_script(text: str) -> dict | None:
 def full_image_prompt(scene: dict, characters: dict, style_text: str) -> str:
     p = scene["image_prompt"]
     cast = [f"{k}: {v}" for k, v in characters.items() if k.lower() in p.lower()]
-    return p + (". Characters: " + "; ".join(cast) if cast else "") + ". Style: " + style_text
+    head = style_text.split(",")[0].strip()     # style FIRST: small offline models only read ~77 words
+    return f"{head}, {p}" + (". Characters: " + "; ".join(cast) if cast else "") + ". Style: " + style_text
 
 
 # ---- 2. pictures -----------------------------------------------------------------------------
@@ -238,8 +239,55 @@ def title_card(text: str, w: int, h: int, seed: int = 0) -> bytes:
     return b.getvalue()
 
 
+_LOCAL = {}
+
+
+def local_ready() -> bool:
+    """Is the offline picture model installed (jarvis video-offline-setup)?"""
+    try:
+        import diffusers  # noqa: F401
+        import torch  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def image_local(prompt: str, w: int, h: int, seed: int, cfg: dict) -> bytes:
+    """Offline pictures on this computer's processor: LCM-Dreamshaper (MIT licence, 4 steps). ~30-60 s a picture on
+    a laptop CPU; the ~4 GB model downloads once on first use (or with  jarvis video-offline-setup)."""
+    import io
+    if not local_ready():
+        raise VideoError("offline pictures aren't installed: run  jarvis video-offline-setup")
+    import torch
+    from diffusers import DiffusionPipeline
+    model = cfg.get("local_image_model", "SimianLuo/LCM_Dreamshaper_v7")
+    pipe = _LOCAL.get(model)
+    if pipe is None:
+        torch.set_num_threads(max(1, os.cpu_count() or 4))
+        pipe = DiffusionPipeline.from_pretrained(model, torch_dtype=torch.float32, safety_checker=None,
+                                                 use_safetensors=True)
+        _LOCAL.clear()
+        _LOCAL[model] = pipe
+    lw, lh = (768, 432) if w >= h else (432, 768)      # small for speed; upscaled when the video is made
+    img = pipe(prompt=prompt[:600], num_inference_steps=int(cfg.get("local_steps", 4)), guidance_scale=8.0,
+               width=lw, height=lh, generator=torch.Generator().manual_seed(seed)).images[0]
+    b = io.BytesIO()
+    img.save(b, "JPEG", quality=95)
+    return b.getvalue()
+
+
+def picture_order(cfg: dict) -> list[str]:
+    mode = str(cfg.get("mode", "auto")).lower()
+    if mode == "offline":
+        return ["local"]
+    order = list(cfg.get("image_providers") or ["gemini", "pollinations"])
+    if mode == "auto" and "local" not in order and local_ready():
+        order.append("local")          # no internet / services down: draw them here
+    return order
+
+
 def make_picture(prompt: str, fallback_text: str, w: int, h: int, seed: int, cfg: dict, http=httpx) -> tuple[bytes, str]:
-    order = cfg.get("image_providers") or ["gemini", "pollinations"]
+    order = picture_order(cfg)
     errors = []
     for prov in order:
         try:
@@ -247,6 +295,8 @@ def make_picture(prompt: str, fallback_text: str, w: int, h: int, seed: int, cfg
                 return image_gemini(prompt, w, h, cfg.get("gemini_image_model", "gemini-2.5-flash-image"), http), prov
             if prov == "pollinations":
                 return image_pollinations(prompt, w, h, seed, http), prov
+            if prov == "local":
+                return image_local(prompt, w, h, seed, cfg), prov
         except Exception as e:
             errors.append(f"{prov}: {e}")
     log.warning("pictures fell back to a title card: %s", "; ".join(errors)[:300])
@@ -331,12 +381,55 @@ def voice_system(text: str, out: Path) -> None:
     _run([ffmpeg_exe(), "-y", "-i", str(raw), "-ar", "44100", "-ac", "1", str(out)])
 
 
-def make_voice(text: str, out: Path, cfg: dict) -> str:
+PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/{lang}/{loc}/{name}/{q}/{voice}{ext}"
+
+
+def piper_model(voice: str, http=httpx) -> Path:
+    """The Piper voice file (~60-120 MB, MIT), downloaded once to ~/.jarvis/piper/."""
+    folder = Path(os.path.expanduser("~/.jarvis/piper"))
+    onnx = folder / f"{voice}.onnx"
+    if onnx.is_file() and (folder / f"{voice}.onnx.json").is_file():
+        return onnx
     try:
-        voice_edge(text, out, cfg.get("voice", "en-US-ChristopherNeural"), cfg.get("voice_rate", "+0%"))
-        return "edge"
+        loc, name, q = voice.split("-", 2)
+    except ValueError as e:
+        raise VideoError(f"bad Piper voice name '{voice}' (like en_US-ryan-high)") from e
+    folder.mkdir(parents=True, exist_ok=True)
+    for ext in (".onnx.json", ".onnx"):
+        url = PIPER_URL.format(lang=loc.split("_")[0], loc=loc, name=name, q=q, voice=voice, ext=ext)
+        r = http.get(url, timeout=600, follow_redirects=True)
+        if r.status_code != 200:
+            raise VideoError(f"couldn't download the Piper voice {voice} ({r.status_code})")
+        (folder / f"{voice}{ext}").write_bytes(r.content)
+    return onnx
+
+
+def voice_piper(text: str, out: Path, voice: str) -> None:
+    import wave
+    try:
+        from piper import PiperVoice
+    except ImportError as e:
+        raise VideoError("Piper isn't installed: pip install piper-tts") from e
+    v = PiperVoice.load(str(piper_model(voice)))
+    wav = out.with_suffix(".wav")
+    with wave.open(str(wav), "wb") as w:
+        (v.synthesize_wav if hasattr(v, "synthesize_wav") else v.synthesize)(text, w)
+    _run([ffmpeg_exe(), "-y", "-i", str(wav), "-ar", "44100", "-ac", "1", str(out)])
+
+
+def make_voice(text: str, out: Path, cfg: dict) -> str:
+    offline = str(cfg.get("mode", "auto")).lower() == "offline"
+    if not offline:
+        try:
+            voice_edge(text, out, cfg.get("voice", "en-US-ChristopherNeural"), cfg.get("voice_rate", "+0%"))
+            return "edge"
+        except Exception as e:
+            log.warning("edge-tts failed (%s); trying the offline voice", e)
+    try:
+        voice_piper(text, out, cfg.get("offline_voice", "en_US-ryan-high"))
+        return "piper"
     except Exception as e:
-        log.warning("edge-tts failed (%s); using the computer's voice", e)
+        log.warning("Piper failed (%s); using the computer's voice", e)
     voice_system(text, out)
     return "system"
 
@@ -470,7 +563,8 @@ def make_video(topic: str, router, cfg: dict, style: str = "cartoon", fmt: str =
     folder.mkdir(parents=True)
     work = Path(tempfile.mkdtemp(prefix="tony-video-"))
     sources, voices, parts = set(), set(), []
-    animate_left = int(vcfg.get("animate_scenes", 3)) if vcfg.get("animate", True) else 0
+    offline = str(vcfg.get("mode", "auto")).lower() == "offline"
+    animate_left = int(vcfg.get("animate_scenes", 3)) if vcfg.get("animate", True) and not offline else 0
     animated, anim_note = 0, ""
     try:
         base_seed = random.randint(1, 10_000_000)
