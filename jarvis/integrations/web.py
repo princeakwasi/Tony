@@ -451,7 +451,8 @@ def run_service(app, open_browser: bool | None = None) -> int:
     done = updater.take_marker()
     if done:   # we just restarted into a new version
         what = done.get("subject") or "the latest version"
-        srv.dashboard.inbox.notify(f"🔄 I've updated myself: {what}.", False, speech="I've just updated myself to the latest version.")
+        rt.say(f"🔄 I've updated myself: {what}.", alert=False, remember=False,   # dashboard AND Telegram
+               speech="I've just updated myself to the latest version.")
     restart = threading.Event()
     watcher = None
     ucfg = updater.settings(app.cfg)
