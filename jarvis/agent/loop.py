@@ -161,7 +161,12 @@ class Agent:
             self.memory.add_message(self.session_id, "assistant", direct)
             self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": direct}]
             return direct
-        lean = self.offline_overrides if getattr(self.router, "mode", "online") == "offline" else {}
+        local_only = getattr(self.router, "mode", "online") == "offline"
+        try:   # all online models out for now: the small local model answers, so send it the small prompt too
+            local_only = local_only or bool(self.router.only_local_left("chat"))
+        except Exception:
+            pass
+        lean = self.offline_overrides if local_only else {}
         facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
         tools = [s.schema() for s in skills]

@@ -372,6 +372,57 @@ def _set_command(args: list[str]) -> int:
     return 0
 
 
+LOCAL_CHOICES = [   # (model, download, RAM needed, plain description); all support tool use in Ollama
+    ("qwen2.5:3b-instruct", "1.9 GB", 6, "the small default: quickest, weakest"),
+    ("phi4-mini", "2.5 GB", 8, "a bit smarter than the default at about the same speed"),
+    ("qwen2.5:7b-instruct", "4.7 GB", 12, "clearly smarter and better with tools; 2-3x slower"),
+    ("llama3.1:8b", "4.9 GB", 12, "similar strength to qwen2.5:7b; 2-3x slower"),
+    ("qwen2.5:14b-instruct", "9.0 GB", 24, "much stronger; needs 24 GB of RAM"),
+]
+
+
+def _local_model(args: list[str]) -> int:
+    """`jarvis local-model` shows the choices for the model that runs on this computer; `jarvis local-model NAME`
+    downloads it with Ollama and switches Tony to it; `jarvis local-model default` goes back."""
+    import shutil as _sh
+    import subprocess
+
+    from jarvis.config import load_config, set_user_setting
+    try:
+        import psutil
+        ram = round(psutil.virtual_memory().total / 2**30)
+    except Exception:
+        ram = 0
+    current = str(load_config().get("local_model") or "") or "qwen2.5:3b-instruct"
+    if not args:
+        print(f"This computer has {ram} GB of RAM and no model can run faster than its processor allows.")
+        print(f"Tony's local model now: {current}\n")
+        for name, size, need, what in LOCAL_CHOICES:
+            fit = "fits" if not ram or ram + 1 >= need else "TOO BIG for this computer"
+            print(f"  {name:22} {size:>7}  {fit:26} {what}")
+        print("\nSwitch with:  jarvis local-model NAME     (downloads it first)      Back:  jarvis local-model default")
+        return 0
+    name = args[0].strip()
+    if name.lower() == "default":
+        set_user_setting("local_model", "")
+        print("Back to the small default (qwen2.5:3b-instruct). Restart Tony to apply.")
+        return 0
+    need = next((n for m, _, n, _ in LOCAL_CHOICES if m == name), 0)
+    if ram and need and ram + 1 < need:
+        print(f"{name} needs about {need} GB of RAM; this computer has {ram} GB. It would be extremely slow or fail.")
+        return 1
+    if not _sh.which("ollama"):
+        print("Ollama isn't installed (ollama.com/download). Install it, then run this again.")
+        return 1
+    print(f"Downloading {name} with Ollama (this can take a while)...")
+    if subprocess.call(["ollama", "pull", name]) != 0:
+        print("The download failed. Check the model name and your internet, then try again.")
+        return 1
+    set_user_setting("local_model", name)
+    print(f"Done. Tony's local model is now {name}. Restart Tony to apply; check with  jarvis doctor.")
+    return 0
+
+
 def _telegram_code() -> int:
     """`jarvis telegram-code`: check the bot token with Telegram and print the pairing code. No AI involved."""
     import json
@@ -560,6 +611,8 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["local-model"]:
+        return _local_model(argv[1:])
     if argv[:1] == ["telegram-code"]:
         return _telegram_code()
     if argv[:1] == ["video-offline-setup"]:

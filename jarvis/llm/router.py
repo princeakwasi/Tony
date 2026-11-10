@@ -249,6 +249,15 @@ class Router:
         err.friendly = self.why_unavailable(role)
         raise err
 
+    def only_local_left(self, role: str = "chat") -> bool:
+        """Every online model for this role is out right now, so the next answer comes from the laptop's own model."""
+        chain = self.chains.get(role) or []
+        now = self.clock()
+        cloud = [b for b in chain if self._provider(b) != "ollama"]
+        if not cloud or len(cloud) == len(chain):
+            return False
+        return all(self._st(b).cooldown_until > now or self._budget_wait(b, self._st(b), now) > 0 for b in cloud)
+
     def why_unavailable(self, role: str = "chat") -> str:
         """Plain words for the user: which models are out, why, and when each one is back."""
         now = self.clock()
@@ -305,13 +314,19 @@ class Router:
         return False
 
 
+def _local(cfg: dict[str, Any], role: str, spec: dict) -> str:
+    """The model to run for this entry: `local_model` (if set) replaces the built-in local model for text roles."""
+    chosen = str(cfg.get("local_model") or "").strip()
+    return chosen if chosen and spec["provider"] == "ollama" and role != "vision" else spec["model"]
+
+
 def _online_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     providers = cfg["providers"]
     chains: dict[str, list[ChatBackend]] = {}
     for role, specs in cfg["roles"].items():
         chain = []
         for spec in specs:
-            client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"),
+            client = LLMClient.from_config(spec["provider"], _local(cfg, role, spec), providers, spec.get("params"),
                                            timeout=spec.get("timeout"))
             if client is None:
                 log.info("skipping %s/%s for role %s: API key not set", spec["provider"], spec["model"], role)
@@ -325,7 +340,7 @@ def _offline_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
     providers = cfg["providers"]
     chains = {}
     for role, spec in cfg.get("offline", {}).items():
-        client = LLMClient.from_config(spec["provider"], spec["model"], providers, spec.get("params"))
+        client = LLMClient.from_config(spec["provider"], _local(cfg, role, spec), providers, spec.get("params"))
         chains[role] = [client] if client else []
     return chains
 

@@ -237,3 +237,24 @@ def test_too_large_request_is_retried_without_old_conversation():
     msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old a"},
             {"role": "user", "content": "new question"}]
     assert r.chat("chat", msgs).content == "short answer" and seen == [4, 2]
+
+
+def test_local_model_setting_replaces_the_small_default(monkeypatch):
+    from jarvis.config import load_config
+    from jarvis.llm.router import build_router
+    for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "NVIDIA_API_KEY", "CEREBRAS_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    cfg = load_config("config.yaml")
+    assert build_router(cfg).describe()["chat"] == ["ollama/qwen2.5:3b-instruct"]
+    cfg["local_model"] = "qwen2.5:7b-instruct"
+    r = build_router(cfg, offline=True)
+    assert r.describe()["chat"] == ["ollama/qwen2.5:7b-instruct"] and r.describe()["vision"] == ["ollama/qwen2.5vl:3b"]
+
+
+def test_only_local_left_when_every_online_model_is_out():
+    cloud = ScriptedLLM([FakeErr(429, retry_after=600)], label="groq/a")
+    local = ScriptedLLM(["from the laptop"], label="ollama/small")
+    r, c = router({"chat": [cloud, local]})
+    assert r.only_local_left("chat") is False
+    assert r.chat("chat", []).content == "from the laptop"
+    assert r.only_local_left("chat") is True

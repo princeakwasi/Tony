@@ -59,7 +59,8 @@ roles:
                                  # model that supports tools (about 50 requests/day; 1000 if you ever bought $10 credit)
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 2000}}   # paid; capped so a
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
-    - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
+    - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 180}   # last resort when every online model is out
+                                 # (Tony then sends it a much smaller prompt: see offline_agent)
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: gemini, model: gemini-3.1-flash-lite}
@@ -78,6 +79,9 @@ roles:
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
 
 # `jarvis --offline` replaces every chain with this.
+local_model: ""                  # a stronger model for the laptop, replacing qwen2.5:3b-instruct everywhere it is used
+                                 # (set it with:  jarvis local-model qwen2.5:7b-instruct ). Blank = the small default.
+
 offline:
   chat: {provider: ollama, model: "qwen2.5:3b-instruct"}
   utility: {provider: ollama, model: "qwen2.5:3b-instruct"}
