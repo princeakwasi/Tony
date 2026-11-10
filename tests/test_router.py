@@ -232,7 +232,7 @@ def test_too_large_request_is_retried_without_old_conversation():
             seen.append(len(messages))
             return super().chat(messages, **k)
     small = Small([FakeErr(413, "Request too large: tokens per minute (TPM): Limit 8000, Requested 9512"), "short answer"],
-                  label="groq/openai/gpt-oss-20b")
+                  label="groq/gpt-oss-20b")
     r, c = router({"chat": [small]})
     msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "old"}, {"role": "assistant", "content": "old a"},
             {"role": "user", "content": "new question"}]
