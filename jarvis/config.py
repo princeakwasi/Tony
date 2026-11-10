@@ -86,7 +86,7 @@ def guess_key_name(value: str) -> str | None:
     if _re.fullmatch(r"(?:bot)?\d{6,12}:[A-Za-z0-9_-]{30,}", v):
         return "TELEGRAM_BOT_TOKEN"
     for prefix, name in (("gsk_", "GROQ_API_KEY"), ("sk-or-", "OPENROUTER_API_KEY"), ("AIza", "GEMINI_API_KEY"),
-                         ("AQ.", "GEMINI_API_KEY"), ("hf_", "HF_TOKEN"), ("csk-", "CEREBRAS_API_KEY")):
+                         ("AQ.", "GEMINI_API_KEY"), ("hf_", "HF_TOKEN"), ("csk-", "CEREBRAS_API_KEY"), ("nvapi-", "NVIDIA_API_KEY")):
         if v.startswith(prefix) and len(v) >= 20:
             return name
     return None
@@ -98,6 +98,7 @@ SECRET_SHAPES = [   # (setting name, what the key looks like)
     ("OPENROUTER_API_KEY", r"\bsk-or-[A-Za-z0-9_-]{30,}"),
     ("CEREBRAS_API_KEY", r"\bcsk-[A-Za-z0-9]{20,}"),
     ("HF_TOKEN", r"\bhf_[A-Za-z0-9]{25,}"),
+    ("NVIDIA_API_KEY", r"\bnvapi-[A-Za-z0-9_-]{30,}"),
     ("GEMINI_API_KEY", r"\bAIza[A-Za-z0-9_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}"),
 ]
 

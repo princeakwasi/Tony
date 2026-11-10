@@ -10,9 +10,15 @@ providers:
     base_url: http://localhost:11434/v1
     api_key_env: null            # local, no key
     timeout: 300                 # seconds; a CPU model reading a long prompt can take minutes
-  cerebras:                      # free tier ~1M tokens/day (cloud.cerebras.ai); key:  jarvis secret CEREBRAS_API_KEY
+  cerebras:                      # NOT free any more (since July 2026 it needs a payment card); used only if you add a key
     base_url: https://api.cerebras.ai/v1
     api_key_env: CEREBRAS_API_KEY
+  mistral:                       # free tier, no card (console.mistral.ai); key:  jarvis secret MISTRAL_API_KEY
+    base_url: https://api.mistral.ai/v1
+    api_key_env: MISTRAL_API_KEY
+  nvidia:                        # free, no card (build.nvidia.com); key starts nvapi-:  jarvis secret NVIDIA_API_KEY
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
   groq:
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
@@ -44,9 +50,13 @@ roles:
                                  # (skipped until CEREBRAS_API_KEY is saved; if the model name changes, `jarvis doctor`
                                  #  lists the ones your key can use)
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
+    - {provider: mistral, model: mistral-small-latest}   # free tier with a large monthly allowance (needs MISTRAL_API_KEY)
+    - {provider: nvidia, model: meta/llama-3.3-70b-instruct}   # free (needs NVIDIA_API_KEY)
     - {provider: gemini, model: gemini-3.1-flash-lite}   # big free daily allowance (~500 requests): the main backup
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # smaller Groq model: its own daily allowance
     - {provider: gemini, model: gemini-3.5-flash}        # smartest Gemini but only ~20 free requests a day: kept for last
+    - {provider: openrouter, model: openrouter/free, params: {max_tokens: 2000}}   # OpenRouter's free router: picks a free
+                                 # model that supports tools (about 50 requests/day; 1000 if you ever bought $10 credit)
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 2000}}   # paid; capped so a
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 60}   # online last resort: give up fast
@@ -84,7 +94,9 @@ offline_agent:
 # Client-side request budgets per provider, so free tiers are spread out instead of hitting 429s.
 # These are conservative guesses: check your provider console for your actual free-tier limits.
 limits:
-  cerebras: {rpm: 25}
+  cerebras: {rpm: 5}
+  mistral: {rpm: 30}
+  nvidia: {rpm: 30}
   groq: {rpm: 25, rpd: 900}
   gemini: {rpm: 10, rpd: 1200}
   openrouter: {rpm: 15, rpd: 180}

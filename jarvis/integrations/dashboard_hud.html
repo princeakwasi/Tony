@@ -485,7 +485,7 @@ async function pollTurn(id){let shown=null;
 async function sendMsg(){
   const msg=$("input").value.trim();if(!msg)return;
   $("input").value="";$("send").disabled=true;
-  addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
+  addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|nvapi-|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
   const think=addMsg("processing…","trace");
   try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
     think.remove();if(r.turn_id)await pollTurn(r.turn_id);else addMsg(r.error||"error","trace");
