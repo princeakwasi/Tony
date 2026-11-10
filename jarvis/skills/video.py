@@ -63,6 +63,12 @@ class MakeVideo(Skill):
         if "card" in info["pictures"]:
             notes.append("some scenes are plain title cards because picture generation failed (check the internet, "
                          "or the GEMINI_API_KEY)")
+        if info.get("animated_scenes"):
+            notes.append(f"{info['animated_scenes']} scene(s) are animated (moving), the rest use camera movement")
+        elif info.get("animation_note"):
+            notes.append("no scenes are animated: " + info["animation_note"]
+                         + ("" if "HF_TOKEN" in __import__("os").environ else
+                            " (save a free Hugging Face token with  jarvis secret HF_TOKEN  for your own daily allowance)"))
         if "system" in info["voice"]:
             notes.append("the voice is the computer's built-in one because the Microsoft online voice was unreachable")
         return (f"Video ready: \"{info['title']}\" ({info['seconds']}s, {info['scenes']} scenes, {info['format']}), made in "

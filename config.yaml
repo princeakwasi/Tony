@@ -155,6 +155,10 @@ video:                           # make_video: narrated videos for YouTube (cart
   voice: en-US-ChristopherNeural # Microsoft neural voice (e.g. en-GB-RyanNeural, en-US-GuyNeural, en-NG-AbeoNeural)
   voice_rate: "+0%"              # speed, e.g. "-10%" or "+10%"
   captions: true                 # words on screen
+  animate: true                  # make scenes MOVE with LTX-Video on Hugging Face (free GPU time; needs HF_TOKEN:
+                                 #   jarvis secret HF_TOKEN). Scenes beyond the daily allowance use camera movement.
+  animate_scenes: 3              # animate at most this many scenes per video (the first ones: the hook matters most)
+  animate_space: Lightricks/ltx-video-distilled
   music: ""                      # blank = the built-in quiet track (credit added to the description); or a path
   music_volume: 0.12             # 0 = no music
 

@@ -193,13 +193,24 @@ def image_gemini(prompt: str, w: int, h: int, model: str, http=httpx) -> bytes:
     raise VideoError("Gemini returned no image")
 
 
-def image_pollinations(prompt: str, w: int, h: int, seed: int, http=httpx) -> bytes:
+def image_pollinations(prompt: str, w: int, h: int, seed: int, http=httpx, sleep=time.sleep, tries: int = 4) -> bytes:
+    """Free, no key. The free tier allows about one picture every 45 seconds, so wait and retry when told to."""
+    key = os.environ.get("POLLINATIONS_TOKEN")
     url = (f"https://image.pollinations.ai/prompt/{quote(prompt[:900])}"
            f"?width={w}&height={h}&seed={seed}&nologo=true&model=flux")
-    r = http.get(url, timeout=180, follow_redirects=True)
-    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
-        raise VideoError(f"Pollinations {r.status_code}")
-    return r.content
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    last = ""
+    for _ in range(tries):
+        r = http.get(url, timeout=180, follow_redirects=True, headers=headers)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
+            return r.content
+        last = f"Pollinations {r.status_code}"
+        m = re.search(r"[Rr]etry after (\d+)", r.text or "")
+        if r.status_code in (402, 429) or m:
+            sleep(min(90, int(m.group(1)) + 2) if m else 46)
+            continue
+        break
+    raise VideoError(last)
 
 
 def title_card(text: str, w: int, h: int, seed: int = 0) -> bytes:
@@ -251,6 +262,45 @@ def fit_image(data: bytes, out: Path, w: int, h: int) -> None:
     ImageOps.fit(img, (w, h), Image.LANCZOS).save(out, "JPEG", quality=93)
 
 
+# ---- 2b. movement: image -> short animated clip (free GPU time on Hugging Face) --------------------
+
+class QuotaUsed(VideoError):
+    pass
+
+
+def animate_ltx(img: Path, motion: str, fmt: str, cfg: dict, out: Path, seconds: float = 3.0) -> Path:
+    """Animate one picture with LTX-Video on Hugging Face (free ZeroGPU time; your HF_TOKEN gives you your own
+    daily allowance). Returns the clip path, or raises QuotaUsed when today's free GPU time is spent."""
+    try:
+        from gradio_client import Client, handle_file
+    except ImportError as e:
+        raise VideoError("gradio_client isn't installed: pip install gradio_client") from e
+    space = cfg.get("animate_space", "Lightricks/ltx-video-distilled")
+    h, w = (512, 896) if fmt == "landscape" else (896, 512)
+    try:
+        tok = os.environ.get("HF_TOKEN") or None
+        try:
+            client = Client(space, token=tok, verbose=False)        # gradio_client 1.x+
+        except TypeError:
+            client = Client(space, hf_token=tok, verbose=False)     # older versions
+        r = client.predict(motion, "worst quality, inconsistent motion, blurry, jittery, distorted, text, watermark",
+                           handle_file(str(img)), None, h, w, "image-to-video", float(seconds), 9,
+                           random.randint(1, 10**6), True, 1, True, api_name="/image_to_video")
+    except Exception as e:
+        msg = str(e)
+        if "quota" in msg.lower():
+            raise QuotaUsed("today's free Hugging Face GPU time is used up") from e
+        raise VideoError(f"animation failed: {msg[:200]}") from e
+    src = r[0]["video"] if isinstance(r, (list, tuple)) and isinstance(r[0], dict) else r[0] if isinstance(r, (list, tuple)) else r
+    shutil.copy(src, out)
+    return out
+
+
+def motion_prompt(scene: dict, style_text: str) -> str:
+    return (f"{scene['image_prompt']}. Gentle natural animation: characters move and react, hair and clothes "
+            f"sway, background has subtle motion, smooth slow camera push in. {style_text.split(',')[0]}")
+
+
 # ---- 3. voice ----------------------------------------------------------------------------------
 
 def voice_edge(text: str, out: Path, voice: str, rate: str) -> None:
@@ -259,7 +309,8 @@ def voice_edge(text: str, out: Path, voice: str, rate: str) -> None:
     import edge_tts
 
     async def go():
-        await edge_tts.Communicate(text, voice, rate=rate).save(str(out))
+        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or None
+        await edge_tts.Communicate(text, voice, rate=rate, proxy=proxy).save(str(out))
     asyncio.run(go())
     if not out.is_file() or out.stat().st_size < 1000:
         raise VideoError("edge-tts produced no audio")
@@ -324,18 +375,31 @@ def caption_png(text: str, w: int, h: int, out: Path) -> None:
     img.save(out)
 
 
+def pingpong(clip: Path, out: Path) -> Path:
+    """Clip forwards then backwards, so it can loop smoothly under a longer narration."""
+    _run([ffmpeg_exe(), "-y", "-i", str(clip), "-filter_complex", "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1[v]",
+          "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", str(out)])
+    return out
+
+
 def render_scene(img: Path, audio: Path, out: Path, w: int, h: int, idx: int, captions: list[tuple[str, float, float]],
-                 work: Path) -> float:
+                 work: Path, clip: Path | None = None) -> float:
     dur = media_seconds(audio) + 0.5
     frames = int(dur * FPS) + 1
-    zin = idx % 2 == 0
-    z = f"min(1+0.12*on/{frames},1.12)" if zin else f"max(1.12-0.12*on/{frames},1.0)"
-    pans = ["iw/2-(iw/zoom/2)", "(iw-iw/zoom)*on/{f}", "(iw-iw/zoom)*(1-on/{f})"]
-    x = pans[idx % 3].format(f=frames)
-    vf = (f"scale={w * 2}:{h * 2},zoompan=z='{z}':x='{x}':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
-          f"format=yuv420p")
-    args = [ffmpeg_exe(), "-y", "-loop", "1", "-i", str(img), "-i", str(audio)]
-    chain = f"[0:v]{vf}[v0]"
+    if clip is not None:      # animated scene: loop the moving clip, cover the frame
+        loop = pingpong(clip, work / f"loop_{idx:02d}.mp4")
+        args = [ffmpeg_exe(), "-y", "-stream_loop", "-1", "-i", str(loop), "-i", str(audio)]
+        chain = (f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={FPS},setsar=1,"
+                 f"format=yuv420p[v0]")
+    else:
+        zin = idx % 2 == 0
+        z = f"min(1+0.12*on/{frames},1.12)" if zin else f"max(1.12-0.12*on/{frames},1.0)"
+        pans = ["iw/2-(iw/zoom/2)", "(iw-iw/zoom)*on/{f}", "(iw-iw/zoom)*(1-on/{f})"]
+        x = pans[idx % 3].format(f=frames)
+        vf = (f"scale={w * 2}:{h * 2},zoompan=z='{z}':x='{x}':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={FPS},"
+              f"format=yuv420p")
+        args = [ffmpeg_exe(), "-y", "-loop", "1", "-i", str(img), "-i", str(audio)]
+        chain = f"[0:v]{vf}[v0]"
     last = "v0"
     for i, (text, a, b) in enumerate(captions):
         png = work / f"cap_{idx:02d}_{i:02d}.png"
@@ -406,6 +470,8 @@ def make_video(topic: str, router, cfg: dict, style: str = "cartoon", fmt: str =
     folder.mkdir(parents=True)
     work = Path(tempfile.mkdtemp(prefix="tony-video-"))
     sources, voices, parts = set(), set(), []
+    animate_left = int(vcfg.get("animate_scenes", 3)) if vcfg.get("animate", True) else 0
+    animated, anim_note = 0, ""
     try:
         base_seed = random.randint(1, 10_000_000)
         for i, sc in enumerate(data["scenes"]):
@@ -418,8 +484,21 @@ def make_video(topic: str, router, cfg: dict, style: str = "cartoon", fmt: str =
             audio = work / f"voice_{i:02d}.mp3"
             voices.add(make_voice(sc["narration"], audio, vcfg))
             dur = media_seconds(audio) + 0.5
+            clip = None
+            if animate_left > 0:
+                say(f"Scene {i + 1}: animating (free Hugging Face GPU)…")
+                try:
+                    clip = animate_ltx(img, motion_prompt(sc, style_text), fmt, vcfg, work / f"clip_{i:02d}.mp4")
+                    animate_left -= 1
+                    animated += 1
+                    shutil.copy(clip, folder / f"scene_{i + 1:02d}_moving.mp4")
+                except QuotaUsed as e:
+                    animate_left, anim_note = 0, str(e)
+                except Exception as e:
+                    anim_note = str(e)
+                    log.warning("animation failed for scene %d: %s", i + 1, e)
             part = work / f"part_{i:02d}.mp4"
-            render_scene(img, audio, part, w, h, i, caption_chunks(sc["narration"], dur - 0.5) if vcfg.get("captions", True) else [], work)
+            render_scene(img, audio, part, w, h, i, caption_chunks(sc["narration"], dur - 0.5) if vcfg.get("captions", True) else [], work, clip)
             parts.append(part)
         say("Putting the video together…")
         video = folder / "video.mp4"
@@ -439,7 +518,8 @@ def make_video(topic: str, router, cfg: dict, style: str = "cartoon", fmt: str =
     info = {"folder": str(folder), "video": str(folder / "video.mp4"), "thumbnail": str(folder / "thumbnail.jpg"),
             "title": data["title"], "description": desc, "tags": tags, "scenes": len(data["scenes"]),
             "seconds": round(media_seconds(folder / "video.mp4")), "format": fmt, "pictures": sorted(sources),
-            "voice": sorted(voices), "minutes_taken": round((time.time() - t0) / 60, 1)}
+            "voice": sorted(voices), "animated_scenes": animated, "animation_note": anim_note,
+            "minutes_taken": round((time.time() - t0) / 60, 1)}
     (folder / "info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return info
 

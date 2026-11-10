@@ -30,6 +30,7 @@ dependencies = [
   "playwright>=1.40",
   "edge-tts>=6.1",
   "imageio-ffmpeg>=0.5",
+  "gradio_client>=1.0",
   "tzdata; sys_platform == 'win32'",
 ]
 

@@ -94,3 +94,35 @@ def test_upload_needs_approval_and_make_video_is_offered_for_video_requests():
     from jarvis.skills.video import MakeVideo, YouTubeUpload
     assert YouTubeUpload.risky and not MakeVideo.risky
     assert re.search(MakeVideo.triggers, "make a cartoon for my youtube channel", re.I)
+
+
+def test_pollinations_waits_out_the_free_rate_limit():
+    waits, n = [], {"i": 0}
+
+    class Http:
+        def get(self, url, **k):
+            n["i"] += 1
+            if n["i"] == 1:
+                return type("R", (), {"status_code": 402, "headers": {}, "text": "Free limit reached. Retry after 29s"})()
+            return type("R", (), {"status_code": 200, "headers": {"content-type": "image/jpeg"}, "text": "", "content": b"jpg"})()
+    assert vm.image_pollinations("cat", 64, 64, 1, http=Http(), sleep=waits.append) == b"jpg"
+    assert waits == [31]
+
+
+def test_animation_quota_falls_back_to_camera_movement(tmp_path, monkeypatch):
+    calls = []
+
+    def anim(img, motion, fmt, cfg, out, seconds=3.0):
+        calls.append(img.name)
+        if len(calls) == 1:
+            vm._run([vm.ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "testsrc2=size=896x512:rate=24:duration=1",
+                     "-pix_fmt", "yuv420p", str(out)])
+            return out
+        raise vm.QuotaUsed("today's free Hugging Face GPU time is used up")
+    monkeypatch.setattr(vm, "animate_ltx", anim)
+    monkeypatch.setattr(vm, "make_voice", lambda t, o, c: (vm._run([vm.ffmpeg_exe(), "-y", "-f", "lavfi", "-i",
+                                                                      "sine=duration=1", str(o)]), "edge")[1])
+    script = {"title": "T", "characters": {}, "scenes": [{"narration": f"Scene {i}.", "image_prompt": "x"} for i in range(3)]}
+    info = vm.make_video("x", None, {"video": {"folder": str(tmp_path)}}, script=script, http=NoNet())
+    assert calls == ["scene_01.jpg", "scene_02.jpg"]          # stops asking once the allowance is used up
+    assert info["animated_scenes"] == 1 and "used up" in info["animation_note"]
