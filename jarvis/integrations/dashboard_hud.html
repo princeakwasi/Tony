@@ -15,6 +15,9 @@
   body{background:radial-gradient(ellipse at 50% 38%,#17406a 0%,#0f2a4a 38%,#0a1a30 72%,#071223 100%) fixed var(--bg);color:var(--fg);font-family:var(--mono);font-size:12px;letter-spacing:.06em;
     text-transform:uppercase;overflow:hidden;}
   #stars{position:fixed;inset:0;z-index:0;}
+  .trow{display:flex;align-items:center;gap:6px;} .trow .tt{flex:1;min-width:0;overflow-wrap:anywhere;}
+  .tbtn{flex:0 0 auto;width:20px;height:20px;line-height:1;padding:0;border:1px solid var(--edge);background:transparent;color:var(--dim);cursor:pointer;font-size:11px;border-radius:3px;}
+  .tbtn:hover{color:var(--cyan);border-color:var(--cyan);} .tbtn[data-act="delete"]:hover{color:var(--warn);border-color:var(--warn);}
   .frame{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:auto 1fr auto;}
   /* top bar */
   .top{display:flex;align-items:center;gap:14px;padding:14px 22px;}
@@ -367,7 +370,8 @@ async function load(){
     else{st.className="status bad";st.innerHTML=`<b>NO MODEL</b> · set GROQ_API_KEY or GEMINI_API_KEY`;}
     renderSystems(s.providers);
     $("due").textContent=(s.deadlines_text||"").split("\n")[0].replace(/\s*\(.*/,"") || "nothing due";
-    $("tasks").innerHTML=(s.tasks&&s.tasks.length)?s.tasks.slice(0,6).map(t=>`<div class="li">${esc(t.title)}${t.priority==='high'?' ·!':''}</div>`).join(""):'<div class="muted">none</div>';
+    $("tasks").innerHTML=(s.tasks&&s.tasks.length)?s.tasks.slice(0,6).map(t=>`<div class="li trow"><span class="tt">${esc(t.title)}${t.priority==='high'?' ·!':''}</span>`+
+      `<button class="tbtn" data-id="${t.id}" data-act="done" title="Mark as done">✓</button><button class="tbtn" data-id="${t.id}" data-act="delete" title="Remove this task">✕</button></div>`).join(""):'<div class="muted">none</div>';
   }catch(e){}
 }
 function sysItem(name,on){return `<div class="item"><span class="dot ${on?'on':''}"></span><span>${esc(name)}</span></div>`;}
@@ -486,6 +490,11 @@ addEventListener("keydown",e=>{if(e.code!=="Space"||e.ctrlKey||e.altKey||e.metaK
   e.preventDefault();pttStart();});
 addEventListener("keyup",e=>{if(e.code==="Space"&&PTT){e.preventDefault();pttStop();}});
 addEventListener("blur",()=>{if(PTT)pttStop();});   // switched window while holding = let go
+
+/* ---- tick or remove a task straight from the dashboard ---- */
+$("tasks").addEventListener("click",async e=>{const b=e.target.closest(".tbtn");if(!b)return;b.disabled=true;
+  try{await fetch("/api/task",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({id:+b.dataset.id,action:b.dataset.act})});}catch(x){}
+  load();});
 
 /* ---- approval dialog ---- */
 function showDialog(p,turnId){

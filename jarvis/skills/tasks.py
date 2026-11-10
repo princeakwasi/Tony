@@ -66,20 +66,50 @@ class ListTasks(Skill):
         return "\n".join(fmt_task(t) for t in ts[:50]) or "No matching tasks."
 
 
+def find_task(pd, ref, task_id=None) -> dict:
+    """A task from its number or from words in its title. Raises SkillError listing the choices when unclear."""
+    if task_id is not None and str(task_id).strip() != "":
+        ref = task_id
+    text = str(ref if ref is not None else "").strip().lstrip("#")
+    if text.isdigit():
+        t = pd.get_task(int(text))
+        if t:
+            return t
+    open_tasks = pd.list_tasks("open")
+    if not text:
+        raise SkillError("which task? Open tasks: " + ("; ".join(f"#{t['id']} {t['title']}" for t in open_tasks[:15]) or "none"))
+    words = [w for w in __import__("re").split(r"\W+", text.lower()) if w and w not in ("the", "a", "my", "task", "to", "todo")]
+    hits = [t for t in open_tasks if all(w in t["title"].lower() for w in words)] if words else []
+    if not hits and words:   # looser: most of the words
+        hits = [t for t in open_tasks if sum(w in t["title"].lower() for w in words) >= max(1, len(words) - 1)]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise SkillError("several tasks match; ask which one: " + "; ".join(f"#{t['id']} {t['title']}" for t in hits[:10]))
+    raise SkillError(f"no open task matches '{text}'. Open tasks: "
+                     + ("; ".join(f"#{t['id']} {t['title']}" for t in open_tasks[:15]) or "none"))
+
+
+TASK_REF = {"type": "string", "description": "the task's number, or words from its title (e.g. 'love quote')"}
+REMOVE_WORDS = r"\b(remove|delete|clear|cancel|get rid of|take (it|this|that)? ?off|drop)\b"
+DONE_WORDS = r"\b(done|finished|completed?|mark(ed)? (it|this|that)? ?(as )?done|tick(ed)? off|i (did|sent|have done))\b"
+TASKISH = r"\b(tasks?|to-?dos?|overdue|dashboard|due soon|my list)\b"
+
+
 class CompleteTask(Skill):
     name = "complete_task"
-    description = "Mark a task as done by its number."
-    keywords = "done finished complete tick check off task"
-    parameters = {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}
+    description = ("Mark a task as done (it leaves the dashboard's Tasks and Due soon lists). Identify it by its number "
+                   "or by words from its title: you do NOT need to list tasks first.")
+    keywords = "done finished complete tick check off task did it sent it"
+    triggers = DONE_WORDS + r".*" + TASKISH + r"|" + TASKISH + r".*" + DONE_WORDS
+    parameters = {"type": "object", "properties": {"task": TASK_REF, "task_id": {"type": "integer"}}}
 
-    def run(self, task_id: int) -> str:
+    def run(self, task: str = "", task_id: int | None = None) -> str:
         pd = personal(self.ctx.memory)
-        t = pd.get_task(task_id)
-        if not t:
-            raise SkillError(f"no task #{task_id}")
-        if not pd.complete_task(task_id):
-            return f"Task #{task_id} was already done."
-        return f"Done: {t['title']}"
+        t = find_task(pd, task, task_id)
+        if not pd.complete_task(t["id"]):
+            return f"'{t['title']}' was already done."
+        return f"Done: {t['title']} (removed from your open tasks)."
 
 
 class UpdateTask(Skill):
@@ -104,12 +134,18 @@ class UpdateTask(Skill):
 
 class DeleteTask(Skill):
     name = "delete_task"
-    description = "Permanently delete a task by its number (use complete_task for finished tasks)."
-    keywords = "delete remove task"
-    parameters = {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}
-    risky = True
+    description = ("Remove a task from the user's list and from the dashboard (Tasks and Due soon), by its number or by "
+                   "words from its title: you do NOT need to list tasks first. Use this when they say remove, delete, "
+                   "clear or cancel a task or something shown as OVERDUE. (For a task they actually finished, use "
+                   "complete_task.)")
+    keywords = "delete remove clear cancel task overdue dashboard get rid of take off list"
+    triggers = REMOVE_WORDS + r".*" + TASKISH + r"|" + TASKISH + r".*" + REMOVE_WORDS
+    parameters = {"type": "object", "properties": {"task": TASK_REF, "task_id": {"type": "integer"}}}
 
-    def run(self, task_id: int) -> str:
-        if not personal(self.ctx.memory).delete_task(task_id):
-            raise SkillError(f"no task #{task_id}")
-        return f"Deleted task #{task_id}."
+    def run(self, task: str = "", task_id: int | None = None) -> str:
+        pd = personal(self.ctx.memory)
+        t = find_task(pd, task, task_id)
+        if not pd.delete_task(t["id"]):
+            raise SkillError(f"couldn't delete task #{t['id']}")
+        return f"Removed the task '{t['title']}'. It's gone from your tasks and from the dashboard."
+

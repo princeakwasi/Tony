@@ -126,7 +126,7 @@ def test_tasks_lifecycle(ctx):
     assert "Essay" not in tasks.ListTasks(ctx).run(due_within_days=0)
     tasks.UpdateTask(ctx).run(task_id=3, due="2030-01-01", priority="low")
     assert "due 2030-01-01" in tasks.ListTasks(ctx).run(project="school")
-    assert tasks.CompleteTask(ctx).run(task_id=2) == "Done: Pay rent"
+    assert tasks.CompleteTask(ctx).run(task_id=2).startswith("Done: Pay rent")
     assert "already done" in tasks.CompleteTask(ctx).run(task_id=2)
     assert "[x] 2. Pay rent" in tasks.ListTasks(ctx).run(status="done")
     tasks.DeleteTask(ctx).run(task_id=1)
@@ -327,3 +327,28 @@ def test_sticky_skills_carry_over_to_follow_up(memory, embedder):
     agent.run("and that again please")
     offered = [t["function"]["name"] for t in llm.calls[-1]["tools"]]
     assert "calculator" in offered
+
+
+def test_tasks_removed_or_done_by_name_without_listing_first(ctx):
+    import re
+
+    import pytest
+
+    from jarvis.skills.base import SkillError
+    a = tasks.AddTask(ctx)
+    a.run(title="Send love quote to girlfriend", due="yesterday")
+    a.run(title="Send invoice to client")
+    a.run(title="Buy airtime")
+    out = tasks.DeleteTask(ctx).run(task="love quote")
+    assert "Removed the task 'Send love quote to girlfriend'" in out and "love quote" not in tasks.ListTasks(ctx).run()
+    assert tasks.CompleteTask(ctx).run(task="the airtime task").startswith("Done: Buy airtime")
+    a.run(title="Send report to boss")
+    with pytest.raises(SkillError, match="several tasks match") as e:
+        tasks.DeleteTask(ctx).run(task="send")
+    assert "Send invoice to client" in str(e.value) and "Send report to boss" in str(e.value)
+    with pytest.raises(SkillError, match="no open task matches"):
+        tasks.DeleteTask(ctx).run(task="zebra")
+    assert not tasks.DeleteTask.risky
+    for q in ("remove this from the dashboard", "delete the overdue task", "clear that task please"):
+        assert re.search(tasks.DeleteTask.triggers, q, re.I), q
+    assert re.search(tasks.CompleteTask.triggers, "mark the love quote task as done", re.I)

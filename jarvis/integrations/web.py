@@ -357,6 +357,21 @@ class Handler(BaseHTTPRequestHandler):
             if not msg:
                 return self._json({"error": "empty message"}, 400)
             return self._json({"turn_id": self.dash.start_turn(msg)})
+        if self.path == "/api/task":   # the dashboard's own tick / remove buttons: no AI involved
+            from jarvis.memory.personal import personal
+            pd = personal(self.dash.app.memory)
+            try:
+                tid = int(data.get("id"))
+            except (TypeError, ValueError):
+                return self._json({"error": "bad task id"}, 400)
+            action = data.get("action")
+            if action == "done":
+                ok = pd.complete_task(tid)
+            elif action == "delete":
+                ok = pd.delete_task(tid)
+            else:
+                return self._json({"error": "action must be done or delete"}, 400)
+            return self._json({"ok": bool(ok)})
         if self.path == "/api/respond":
             ok = self.dash.respond(data.get("turn_id", ""), data.get("value"))
             return self._json({"ok": ok})

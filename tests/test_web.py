@@ -269,3 +269,17 @@ def test_transcribe_endpoint_for_hold_space_talk(server, monkeypatch):
     r = httpx.post(srv.url + "/api/transcribe", content=b"x" * 10, headers={"Content-Type": "audio/webm"}, timeout=5)
     assert r.status_code == 502 and "GROQ_API_KEY" in r.json()["error"]
     assert httpx.post(srv.url + "/api/transcribe", content=b"", timeout=5).status_code == 400
+
+
+def test_dashboard_task_buttons_tick_and_remove_without_the_model(server):
+    srv, app = server
+    pd = personal(app.memory)
+    a, b = pd.add_task("Send love quote to girlfriend"), pd.add_task("Buy airtime")
+    post = lambda body: httpx.post(srv.url + "/api/task", json=body, timeout=5)
+    assert post({"id": a, "action": "delete"}).json() == {"ok": True}
+    assert post({"id": b, "action": "done"}).json() == {"ok": True}
+    assert get(srv, "/api/state")["tasks"] == []
+    assert post({"id": 999, "action": "delete"}).json() == {"ok": False}
+    assert post({"id": "x", "action": "delete"}).status_code == 400 and post({"id": a, "action": "boom"}).status_code == 400
+    hud = httpx.get(srv.url + "/?theme=hud", timeout=5).text
+    assert 'data-act="delete"' in hud and "/api/task" in hud
