@@ -28,6 +28,8 @@ dependencies = [
   "qrcode>=7.4",
   "send2trash>=1.8",
   "playwright>=1.40",
+  "edge-tts>=6.1",
+  "imageio-ffmpeg>=0.5",
   "tzdata; sys_platform == 'win32'",
 ]
 

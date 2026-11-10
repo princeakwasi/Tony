@@ -19,7 +19,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
-SCOPES = ["https://www.googleapis.com/auth/blogger", "https://www.googleapis.com/auth/adsense.readonly"]
+SCOPES = ["https://www.googleapis.com/auth/blogger", "https://www.googleapis.com/auth/adsense.readonly",
+          "https://www.googleapis.com/auth/youtube.upload"]
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 DEFAULT_SECRET = "~/.jarvis/google_client_secret.json"

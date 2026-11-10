@@ -148,6 +148,16 @@ briefing:                        # morning brief: arrives by itself each morning
   news_count: 4                  # headlines to include (0 = none)
   focus_line: true               # one AI-written "focus on this first" line (skipped if no AI answers quickly)
 
+video:                           # make_video: narrated videos for YouTube (cartoon, anime, 3d, realistic...)
+  folder: ~/Videos/Tony          # each video gets its own folder: video.mp4, thumbnail.jpg, youtube.txt
+  image_providers: [gemini, pollinations]   # pictures: Gemini (your key) first, then Pollinations (free)
+  gemini_image_model: gemini-2.5-flash-image
+  voice: en-US-ChristopherNeural # Microsoft neural voice (e.g. en-GB-RyanNeural, en-US-GuyNeural, en-NG-AbeoNeural)
+  voice_rate: "+0%"              # speed, e.g. "-10%" or "+10%"
+  captions: true                 # words on screen
+  music: ""                      # blank = the built-in quiet track (credit added to the description); or a path
+  music_volume: 0.12             # 0 = no music
+
 updates:                         # Tony keeps himself up to date while he runs
   auto: true                     # check GitHub, update and restart by himself when idle (and after your own git pull)
   check_minutes: 5               # how often to check
