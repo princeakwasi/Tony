@@ -100,6 +100,7 @@ agent:
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
+  resume_summary_days: 30        # ...and always bring back the last conversation's summary, incl. what was still open
 
 memory:
   db_path: ~/.jarvis/jarvis.db

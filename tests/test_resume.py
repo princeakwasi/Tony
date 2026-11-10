@@ -32,8 +32,14 @@ def test_old_conversations_are_not_dragged_in(memory, embedder):
     old = (dt.datetime.now().astimezone() - dt.timedelta(hours=30)).isoformat(timespec="seconds")
     memory.db.execute("UPDATE messages SET ts=?", (old,))
     memory.db.commit()
-    second, _ = build(memory, embedder, ["hi"])
-    assert second.history == []
+    memory.set_summary(first.session_id, "Planned three Story Hub videos. Still open: write the script for video two.")
+    memory.db.execute("UPDATE sessions SET started=?", (old,))
+    memory.db.commit()
+    second, llm = build(memory, embedder, ["hi"])
+    assert second.history == []                       # the chat itself is too old to replay...
+    second.run("what's pending?")
+    sent = llm.calls[0]["messages"][0]["content"]
+    assert "Still open: write the script for video two" in sent and "Your last conversation" in sent   # ...its summary isn't
 
 
 def test_resume_can_be_turned_off(memory, embedder):
@@ -42,5 +48,5 @@ def test_resume_can_be_turned_off(memory, embedder):
     llm = ScriptedLLM(["x"])
     router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'])]})
     reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder)
-    a = Agent.from_config({"agent": {"resume_hours": 0}}, router, reg, memory, channels.confirm, learn=False)
-    assert a.history == []
+    a = Agent.from_config({"agent": {"resume_hours": 0, "resume_summary_days": 0}}, router, reg, memory, channels.confirm, learn=False)
+    assert a.history == [] and a.summary == ""

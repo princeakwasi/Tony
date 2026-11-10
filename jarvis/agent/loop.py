@@ -73,7 +73,8 @@ class Agent:
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
         agent.name = assistant_name(cfg)
-        agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)))
+        agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)),
+                            summary_days=float(a.get("resume_summary_days", 30)))
         agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
         agent.approval = ApprovalPolicy.from_config(cfg)
         agent.offline_overrides = dict(cfg.get("offline_agent") or {})
@@ -87,13 +88,13 @@ class Agent:
         self.summary = ""
         self.recent_skills: list[str] = []
 
-    def resume_recent(self, hours: float = 12, max_chars: int = 3000) -> int:
+    def resume_recent(self, hours: float = 12, max_chars: int = 3000, summary_days: float = 30) -> int:
         """After a restart (Tony restarts himself to update), carry on the conversation instead of starting blank:
         load the last few exchanges from the previous session, plus its summary. Returns how many messages came back."""
-        if hours <= 0 or self.history:
+        if (hours <= 0 and summary_days <= 0) or self.history:
             return 0
         try:
-            msgs = self.memory.recent_messages(limit=12, max_age_hours=hours, exclude_session=self.session_id)
+            msgs = self.memory.recent_messages(limit=12, max_age_hours=hours, exclude_session=self.session_id) if hours > 0 else []
         except Exception:
             log.exception("couldn't resume the previous conversation")
             return 0
@@ -107,13 +108,17 @@ class Agent:
             used += len(text)
         while kept and kept[0]["role"] != "user":      # a conversation must start with the user
             kept.pop(0)
-        if not kept:
-            return 0
         self.history = kept
-        try:
+        try:   # the summary of the last conversation comes back however old it is (up to `summary_days`):
+            #    it ends with what was still open, so unfinished business isn't lost after a day or a week
+            import datetime as dt
             last = self.memory.recent_summaries(limit=1, exclude=self.session_id)
             if last and last[0].get("summary"):
-                self.summary = "(Before you restarted) " + last[0]["summary"][:800]
+                started = dt.datetime.fromisoformat(last[0]["started"]).astimezone()
+                age = dt.datetime.now().astimezone() - started
+                if age <= dt.timedelta(days=summary_days):
+                    when = "earlier today" if age < dt.timedelta(hours=18) else f"{started:%A %d %B}"
+                    self.summary = f"(Your last conversation, {when}) " + last[0]["summary"][:900]
         except Exception:
             pass
         return len(kept)

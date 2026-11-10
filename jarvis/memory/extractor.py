@@ -26,8 +26,9 @@ Return JSON only: {"facts": [], "schedule": [], "followups": []}
 USER: {user}
 ASSISTANT: {assistant}"""
 
-SUMMARY_PROMPT = """Update the running summary of this conversation. Keep names, decisions, open tasks and
-key facts; drop small talk. Max 150 words.
+SUMMARY_PROMPT = """Update the running summary of this conversation. Keep names, decisions and key facts; drop
+small talk. Max 150 words. End with a line starting "Still open:" listing anything unfinished or promised (by the
+user or the assistant) that hasn't been done yet, or "Still open: nothing".
 
 Current summary:
 {summary}
