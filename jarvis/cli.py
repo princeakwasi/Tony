@@ -368,6 +368,38 @@ def _set_command(args: list[str]) -> int:
     return 0
 
 
+def _edge_command(args: list[str]) -> int:
+    """`jarvis edge`: open Tony's Edge window (remote control on, this computer only) and switch Tony to it.
+    `jarvis edge off` puts Tony back on his private browser."""
+    from jarvis.config import expand, load_config, set_user_setting
+    from jarvis.integrations.browser import BrowserError, debug_port_up, edge_path, launch_edge
+
+    if args[:1] == ["off"]:
+        set_user_setting("browser.mode", "private")
+        print("Tony is back on his own private browser. Restart Tony to apply.")
+        return 0
+    bc = load_config().get("browser", {}) or {}
+    port = int(bc.get("debug_port", 9222))
+    if bc.get("mode") != "edge":
+        set_user_setting("browser.mode", "edge")
+        print("Tony will now use your Edge window (restart Tony once to apply).")
+    if debug_port_up(port):
+        print("Tony's Edge window is already open.")
+        return 0
+    exe = edge_path(str(bc.get("edge_path") or ""))
+    if not exe:
+        print("Couldn't find Microsoft Edge. Set its path:  jarvis set browser.edge_path \"C:\\...\\msedge.exe\"")
+        return 1
+    try:
+        launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))), "https://www.google.com")
+    except BrowserError as e:
+        print(f"Failed: {e}")
+        return 1
+    print("Opened Tony's Edge window. Sign in to the sites you want Tony to help with (once: they're remembered),")
+    print("and use this window for your browsing. Tony can see its tabs and, with your OK, click and type in them.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     from jarvis.config import load_env_file
@@ -413,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["edge"]:
+        return _edge_command(argv[1:])
     if argv[:1] == ["x-setup"]:
         import getpass
 

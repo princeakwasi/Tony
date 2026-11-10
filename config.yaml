@@ -199,9 +199,14 @@ speech:                          # voice notes -> text
   language: en                   # "en" stops Whisper guessing another language; null = auto-detect
   prompt: "Tony, Akwasi, Kumasi, Accra, Ghana, Blogger, AdSense"   # names to spell right (add your own)
 
-browser:                         # Tony's own private browser (Playwright/Chromium), separate from yours
+browser:                         # the browser Tony can operate
   enabled: true
-  profile_dir: ~/.jarvis/browser-profile   # its own profile: no access to your real browser's logins
+  mode: private                  # private = his own hidden browser, no logins | edge = YOUR Edge window (its tabs,
+                                 # your sign-ins there): run  jarvis edge  to open it
+  edge_profile_dir: ~/.jarvis/edge-profile   # the Edge profile Tony works in (sign in to your sites there once)
+  edge_path: ""                  # blank = find Edge automatically
+  debug_port: 9222               # Edge's remote-control port (only reachable from this computer)
+  profile_dir: ~/.jarvis/browser-profile   # private mode's own profile: no access to your real browser's logins
   headless: true                 # false to watch it work in a visible window
   # Needs Playwright: pip install playwright && playwright install chromium
 

@@ -58,8 +58,24 @@ def op_click(page, target: str) -> dict:
     return {"url": page.url, "title": page.title(), "text": _readable(page)[:2000]}
 
 
+def _locate_field(page, target: str):
+    """A text box: by selector, else its label, placeholder (grey hint text), or accessible name."""
+    t = target.strip()
+    if t.startswith(("#", ".", "//", "[")) or ("=" in t and " " not in t):
+        return page.locator(t).first
+    for make in (lambda: page.get_by_label(t, exact=False), lambda: page.get_by_placeholder(t, exact=False),
+                 lambda: page.get_by_role("textbox", name=t), lambda: page.get_by_role("searchbox", name=t)):
+        try:
+            loc = make()
+            if loc.count():
+                return loc.first
+        except Exception:
+            continue
+    return page.get_by_text(t, exact=False).first
+
+
 def op_type(page, target: str, text: str, submit: bool = False) -> dict:
-    loc = _locate(page, target)
+    loc = _locate_field(page, target)
     loc.fill(text, timeout=10000)
     if submit:
         loc.press("Enter")
@@ -80,6 +96,27 @@ def op_links(page, limit: int = 40) -> list[dict]:
     return out
 
 
+def op_tabs(ctx) -> list[dict]:
+    out = []
+    for i, p in enumerate(ctx.pages, 1):
+        try:
+            out.append({"n": i, "title": p.title() or "(untitled)", "url": p.url})
+        except Exception:
+            continue
+    return out
+
+
+def find_tab(tabs: list[dict], which: str) -> int:
+    """'3' -> tab 3; otherwise the first tab whose title or address contains the words. -> index into ctx.pages"""
+    w = str(which).strip().lower()
+    if w.isdigit() and 1 <= int(w) <= len(tabs):
+        return int(w) - 1
+    for i, t in enumerate(tabs):
+        if w and (w in t["title"].lower() or w in t["url"].lower()):
+            return i
+    raise BrowserError(f"no tab matches '{which}'. Open tabs: " + "; ".join(f"{t['n']}. {t['title']}" for t in tabs))
+
+
 def op_screenshot(page, path: str) -> str:
     page.screenshot(path=path, full_page=False)
     return path
@@ -87,10 +124,60 @@ def op_screenshot(page, path: str) -> str:
 
 # ---- threaded owner of the real browser ----------------------------------------------------
 
+def edge_path(configured: str = "") -> str | None:
+    """Where Microsoft Edge (or, as a fallback, Chrome) is installed."""
+    import os
+    import shutil
+
+    if configured:
+        return configured if Path(configured).expanduser().exists() or shutil.which(configured) else None
+    env = os.environ
+    cands = [Path(env.get(k, "")) / sub for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+             for sub in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe") if env.get(k)]
+    cands += [Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+              Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    for name in ("msedge", "microsoft-edge", "microsoft-edge-stable", "google-chrome", "chromium"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+def debug_port_up(port: int) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
+    """Start Edge with remote control on 127.0.0.1 only, in Tony's Edge profile (your sign-ins there persist)."""
+    import subprocess
+    import time
+
+    Path(profile_dir).mkdir(parents=True, exist_ok=True)
+    args = [exe, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
+            f"--user-data-dir={profile_dir}", "--no-first-run", "--no-default-browser-check"] + ([url] if url else [])
+    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(40):
+        if debug_port_up(port):
+            return
+        time.sleep(0.5)
+    raise BrowserError("Edge started but didn't open its remote-control port. If an Edge window with this profile was "
+                       "already open without it, close that window and try again.")
+
+
 class Browser:
-    def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None):
+    def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
+                 mode: str = "private", port: int = 9222, exe: str = ""):
         self.profile_dir = str(Path(profile_dir).expanduser())
         self.headless = headless
+        self.mode = "edge" if str(mode).lower() in ("edge", "chrome", "yours", "real") else "private"
+        self.port, self.exe = int(port or 9222), exe
         self._page = page                 # tests inject a fake page
         self._direct = run                # tests inject a synchronous runner (bypass the thread/Playwright)
         self._q: "queue.Queue" = queue.Queue()
@@ -123,18 +210,29 @@ class Browser:
         self._thread.start()
         self._ready.wait(60)
         if self._err:
-            raise BrowserError(
-                "couldn't start the browser: " + str(self._err)
-                + ". Install it with: pip install playwright && playwright install chromium")
+            hint = ("Install it with: pip install playwright" if self.mode == "edge"
+                    else "Install it with: pip install playwright && playwright install chromium")
+            raise BrowserError("couldn't start the browser: " + str(self._err).rstrip(".") + ". "
+                               + (hint if "playwright" in str(self._err).lower() else ""))
 
     def _loop(self) -> None:
         try:
             from playwright.sync_api import sync_playwright
 
             self._pw = sync_playwright().start()
-            Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
-            self._ctx = self._pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless)
-            self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+            if self.mode == "edge":
+                if not debug_port_up(self.port):
+                    exe = edge_path(self.exe)
+                    if not exe:
+                        raise BrowserError("Microsoft Edge isn't installed where I can find it; set browser.edge_path")
+                    launch_edge(exe, self.port, self.profile_dir)
+                self._cdp = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}")
+                self._ctx = self._cdp.contexts[0] if self._cdp.contexts else self._cdp.new_context()
+                self._page = self._ctx.pages[-1] if self._ctx.pages else self._ctx.new_page()
+            else:
+                Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
+                self._ctx = self._pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless)
+                self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         except Exception as e:  # playwright missing, chromium missing, launch failed
             self._err = e
             self._ready.set()
@@ -146,20 +244,56 @@ class Browser:
                 break
             fn, box = item
             try:
+                if self.mode == "edge" and (self._page is None or self._page.is_closed()):
+                    self._page = self._ctx.pages[-1] if self._ctx.pages else self._ctx.new_page()
                 box["result"] = fn(self._page)
             except Exception as e:
                 box["error"] = e
             finally:
                 box["done"].set()
         try:
-            self._ctx.close()
+            if self.mode != "edge":
+                self._ctx.close()    # in Edge mode never close YOUR browser: just let go of it
             self._pw.stop()
         except Exception:
             pass
 
+    def _ctx_call(self, fn: Callable[[Any], Any]) -> Any:
+        """Run fn(context) on the browser thread (tab operations)."""
+        if self._direct is not None:
+            return self._direct(lambda: fn(self._fake_ctx))
+        return self._call(lambda p: fn(self._ctx))
+
+    _fake_ctx = None
+
     # public API
-    def goto(self, url: str) -> dict:
-        return self._call(lambda p: op_goto(p, url))
+    def goto(self, url: str, new_tab: bool | None = None) -> dict:
+        """In Edge mode pages open in a NEW tab, so your own tabs are never navigated away from."""
+        if new_tab is None:
+            new_tab = self.mode == "edge"
+        if not new_tab:
+            return self._call(lambda p: op_goto(p, url))
+
+        def go(ctx):
+            page = ctx.new_page()
+            self._page = page
+            return op_goto(page, url)
+        return self._ctx_call(go)
+
+    def tabs(self) -> list[dict]:
+        return self._ctx_call(op_tabs)
+
+    def switch(self, which: str) -> dict:
+        def sw(ctx):
+            i = find_tab(op_tabs(ctx), which)
+            page = ctx.pages[i]
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
+            self._page = page
+            return {"n": i + 1, **op_read(page)}
+        return self._ctx_call(sw)
 
     def read(self) -> dict:
         return self._call(op_read)
@@ -192,6 +326,9 @@ def get_browser(ctx) -> Browser:
     b = getattr(ctx, "_browser", None)
     if b is None:
         bc = (ctx.config or {}).get("browser", {})
-        b = Browser(expand(bc.get("profile_dir", "~/.jarvis/browser-profile")), bool(bc.get("headless", True)))
+        mode = str(bc.get("mode", "private"))
+        prof = bc.get("edge_profile_dir", "~/.jarvis/edge-profile") if mode == "edge" else bc.get("profile_dir", "~/.jarvis/browser-profile")
+        b = Browser(expand(prof), bool(bc.get("headless", True)), mode=mode, port=int(bc.get("debug_port", 9222)),
+                    exe=str(bc.get("edge_path") or ""))
         ctx._browser = b
     return b

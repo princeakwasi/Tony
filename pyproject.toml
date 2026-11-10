@@ -27,6 +27,7 @@ dependencies = [
   "sympy>=1.12",
   "qrcode>=7.4",
   "send2trash>=1.8",
+  "playwright>=1.40",
   "tzdata; sys_platform == 'win32'",
 ]
 
