@@ -215,6 +215,12 @@ video:                           # make_video: narrated videos for YouTube (cart
   music: ""                      # blank = the built-in quiet track (credit added to the description); or a path
   music_volume: 0.12             # 0 = no music
 
+overnight:                       # "tonight, research X": the job runs at night, the report is announced in the morning
+  enabled: true
+  start: "23:30"                 # night jobs start from here...
+  deliver: "07:00"               # ...and the report is announced at this time
+  max_pages: 8                   # web pages read per job
+
 selfcheck:                       # every morning Tony checks his own health and tells you only what needs attention
   enabled: true
   time: "08:20"                  # (if Tony starts later, the check runs when he starts, until 20:00)

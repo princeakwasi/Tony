@@ -71,10 +71,33 @@ class CalendarEvents(Skill):
     }
 
     def run(self, days: int = 7, start_date: str = "") -> str:
-        srcs = sources(self.ctx.config)
-        if not srcs:
-            raise SkillError("no calendar configured: set JARVIS_ICS_URLS to your calendar's secret iCal URL (see README)")
+        from jarvis.integrations import gcal
+        cfg = self.ctx.config or {}
         tz = dt.datetime.now().astimezone().tzinfo
+        if gcal.has_access(cfg):   # the real Google Calendar, through the Google sign-in
+            try:
+                day0 = dt.date.fromisoformat(start_date) if start_date else dt.date.today()
+            except ValueError as e:
+                raise SkillError("start_date must be YYYY-MM-DD") from e
+            start = dt.datetime.combine(day0, dt.time.min, tzinfo=tz)
+            try:
+                evs = gcal.list_events(cfg, start, start + dt.timedelta(days=days))
+            except gcal.CalendarError as e:
+                raise SkillError(str(e)) from e
+            if not evs:
+                return f"No events in your Google Calendar in the next {days} day(s)."
+            lines, cur = [], None
+            for e in evs:
+                d = e["start"].strftime("%A %d %B")
+                if d != cur:
+                    lines.append(f"\n{d}")
+                    cur = d
+                lines.append("- " + gcal.fmt(e))
+            return "\n".join(lines).strip()
+        srcs = sources(cfg)
+        if not srcs:
+            raise SkillError("no calendar linked yet: turn on 'Google Calendar API' in your Google Cloud project, then "
+                             "run  jarvis google-auth  and allow Calendar")
         try:
             day0 = dt.date.fromisoformat(start_date) if start_date else dt.date.today()
         except ValueError as e:
@@ -102,3 +125,72 @@ class CalendarEvents(Skill):
             lines.append(f"  {when}  {e['title']}" + (f" @ {e['location']}" if e["location"] else ""))
         out = "\n".join(lines).strip() or f"No events in the {days} days from {day0}."
         return out + (f"\n(warnings: {'; '.join(errors)})" if errors else "")
+
+
+class AddCalendarEvent(Skill):
+    name = "add_calendar_event"
+    description = ("Add an event to the user's Google Calendar (meeting, appointment, call, trip, birthday). `when` can be "
+                   "natural, e.g. 'Friday 3pm', 'tomorrow at 10', '25 December'. A date without a time makes an all-day event.")
+    keywords = "add put calendar event meeting appointment schedule book google calendar"
+    triggers = r"\b(put|add|schedule|book|create)\b.*\b(calendar|meeting|appointment)\b|\bon my calendar\b"
+    parameters = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"}, "when": {"type": "string"},
+            "duration_minutes": {"type": "integer", "default": 60},
+            "location": {"type": "string", "default": ""}, "notes": {"type": "string", "default": ""},
+        },
+        "required": ["title", "when"],
+    }
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        return f"add '{args.get('title')}' ({args.get('when')}) to your Google Calendar"
+
+    def run(self, title: str, when: str, duration_minutes: int = 60, location: str = "", notes: str = "") -> str:
+        from jarvis.integrations import gcal
+        from jarvis.timeparse import parse_when
+        cfg = self.ctx.config or {}
+        if not gcal.has_access(cfg):
+            raise SkillError("Google Calendar isn't linked yet: turn on 'Google Calendar API' in the Google Cloud project, "
+                             "then run  jarvis google-auth  and allow Calendar")
+        try:
+            w = parse_when(when, day_first=str((cfg.get("user") or {}).get("date_order", "DMY")).upper() != "MDY")
+        except Exception as e:
+            raise SkillError(f"I couldn't understand the time '{when}': say it like 'Friday 3pm' or '25 Dec 10:00'") from e
+        try:
+            gcal.add_event(cfg, title, w.at, w.at + dt.timedelta(minutes=int(duration_minutes or 60)),
+                           all_day=not w.has_time, location=location, description=notes)
+        except gcal.CalendarError as e:
+            raise SkillError(str(e)) from e
+        return f"Added to your Google Calendar: {title}, {w.describe()}" + (f" ({w.warning})" if w.warning else "") + "."
+
+
+class RemoveCalendarEvent(Skill):
+    name = "remove_calendar_event"
+    description = "Delete an event from the user's Google Calendar, found by words from its title within the next N days."
+    keywords = "remove delete cancel calendar event meeting appointment"
+    parameters = {"type": "object", "properties": {"title": {"type": "string"},
+                                                   "days": {"type": "integer", "default": 30}}, "required": ["title"]}
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        return f"delete the calendar event matching '{args.get('title')}'"
+
+    def run(self, title: str, days: int = 30) -> str:
+        from jarvis.integrations import gcal
+        cfg = self.ctx.config or {}
+        now = dt.datetime.now().astimezone()
+        try:
+            evs = gcal.list_events(cfg, now - dt.timedelta(days=1), now + dt.timedelta(days=days))
+        except gcal.CalendarError as e:
+            raise SkillError(str(e)) from e
+        words = [w for w in title.lower().split() if len(w) > 2]
+        hits = [e for e in evs if all(w in e["title"].lower() for w in words)]
+        if not hits:
+            raise SkillError(f"no event matching '{title}' in the next {days} days")
+        if len(hits) > 1:
+            raise SkillError("several events match; ask which: " + "; ".join(
+                f"{e['title']} {e['start']:%a %d %b %H:%M}" for e in hits[:8]))
+        gcal.delete_event(cfg, hits[0]["id"])
+        return f"Deleted '{hits[0]['title']}' ({hits[0]['start']:%a %d %b %H:%M}) from your Google Calendar."

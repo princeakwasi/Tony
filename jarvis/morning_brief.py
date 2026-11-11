@@ -57,8 +57,14 @@ def _sections(ctx, now: dt.datetime, news_count: int) -> dict[str, Callable[[], 
                  + (f" @ {o['location']}" if o.get("location") else "")
                  for o in schedule(memory).agenda(now.replace(hour=0, minute=0), end_of_day)
                  if o["kind"] not in ("deadline", "exam")][:8]
+        from jarvis.integrations import gcal
         from jarvis.skills.calendar_skill import CalendarEvents, sources
-        if sources(cfg):
+        if gcal.has_access(cfg):
+            try:
+                lines += ["- " + gcal.fmt(e) for e in gcal.list_events(cfg, now.replace(hour=0, minute=0), end_of_day)][:10]
+            except Exception as e:
+                lines.append(f"(couldn't read Google Calendar: {str(e)[:80]})")
+        elif sources(cfg):
             cal = CalendarEvents(ctx).run(days=1)
             if cal and not cal.lower().startswith("no "):
                 lines.append(cal)

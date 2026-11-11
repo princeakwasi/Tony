@@ -1,6 +1,8 @@
 """Skills that use the LLM itself as a sub-worker: multi-source research and long-document summarisation."""
 from __future__ import annotations
 
+import re
+
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -147,3 +149,39 @@ class SummarizeDocument(_FileSkill):
         final = router.chat(role, [{"role": "user", "content": REDUCE_PROMPT.format(name=p.name, focus=focus_line, parts=joined)}],
                             temperature=0.1).content.strip()
         return f"[{p.name}: {len(text):,} chars, {len(sections)} section(s)]\n{final}"
+
+
+class OvernightJob(Skill):
+    name = "overnight_job"
+    description = ("Queue a research job to do overnight and have a written report ready in the morning (e.g. 'tonight, "
+                   "research the best phones under 3000 cedis'). Tony plans it, searches the web, reads sources and writes "
+                   "a report with sources into Documents/Tony Reports, announced in the morning. now=true starts it at "
+                   "once instead of tonight. Also lists jobs and their progress.")
+    keywords = "overnight tonight while I sleep by morning research report job background later long task"
+    triggers = r"\b(overnight|tonight|while i('?m| am)? (asleep|sleeping)|by (the )?morning)\b"
+    direct = r"\b(overnight|night) (jobs?|reports?) (status|progress)\b|\bhow('s| is) (the|my) overnight\b"
+    parameters = {"type": "object", "properties": {
+        "task": {"type": "string", "description": "what to research, as fully as the user said it"},
+        "now": {"type": "boolean", "default": False, "description": "start right away instead of tonight"},
+        "deliver_at": {"type": "string", "description": "HH:MM to announce it (default 07:00)"}}}
+
+    def run(self, task: str = "", now: bool = False, deliver_at: str = "") -> str:
+        from jarvis import overnight as on
+        cfg = self.ctx.config or {}
+        st = on.settings(cfg)
+        if not (task or "").strip():
+            items = on.jobs(self.ctx.memory)[-8:]
+            if not items:
+                return "No overnight jobs yet."
+            return "\n".join(f"- {j['task'][:70]}: {j['status'].replace('-delivered', '')}"
+                              + (f" ({j.get('stage')})" if j["status"] == "running" and j.get("stage") else "")
+                              + (f" -> {j['report']}" if j.get("report") else "") for j in items)
+        if deliver_at and not re.fullmatch(r"\d{1,2}:\d{2}", deliver_at.strip()):
+            raise SkillError("deliver_at must look like 07:00")
+        job = on.add_job(self.ctx.memory, task, deliver=deliver_at.strip())
+        if now:
+            on.update(self.ctx.memory, job["id"], now=True)
+            return ("Started now in the background: I'm researching it and will tell you as soon as the report is ready "
+                    "(it lands in Documents/Tony Reports).")
+        return (f"Queued for tonight: I'll start at {st['start']} and have the report ready by {deliver_at or st['deliver']} "
+                "(in Documents/Tony Reports). Leave the laptop on and plugged in; I'll keep it awake while I work.")

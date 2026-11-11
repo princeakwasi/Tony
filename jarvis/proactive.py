@@ -29,6 +29,7 @@ class Proactive:
     def __init__(self, memory, followup_gap_minutes: int = 30, config: dict | None = None):
         self.memory = memory
         self.planning = (config or {}).get("planning", {"enabled": False})
+        self.cfg = config or {}
         self.review_days = int((config or {}).get("memory", {}).get("review_days", 7))
         self.gap = dt.timedelta(minutes=followup_gap_minutes)
         self._last_followup: dt.datetime | None = None
@@ -43,6 +44,17 @@ class Proactive:
         deadlines = [o for o in st.agenda(now - dt.timedelta(days=2), now + dt.timedelta(days=14)) if o["kind"] in ("deadline", "exam")][:6]
         tasks = [t for t in personal(self.memory).list_tasks("open") if t["due"]][:4]
         lines = []
+        cfg = getattr(self, "cfg", None) or {}
+        try:
+            from jarvis.integrations import gcal
+            if gcal.has_access(cfg):
+                evs = gcal.list_events(cfg, now, now + dt.timedelta(hours=48), cache_seconds=600)[:6]
+                if evs:
+                    lines.append("Google Calendar (48h): " + "; ".join(
+                        f"{e['title']} {e['start']:%a %H:%M}" if not e["all_day"] else f"{e['title']} {e['start']:%a} (all day)"
+                        for e in evs))
+        except Exception:
+            pass
         if soon:
             lines.append("Coming up (48h): " + "; ".join(
                 f"{o['title']} {o['occ_start']:%a %H:%M}" + ("" if o["all_day"] else "") for o in soon))

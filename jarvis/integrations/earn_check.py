@@ -159,11 +159,20 @@ def x_checks(http=httpx) -> list[Check]:
     return [("OK", "x", f"will post as @{r.json().get('data', {}).get('username', '?')}")]
 
 
+def calendar_checks(cfg: dict[str, Any]) -> list[Check]:
+    from jarvis.integrations import gcal
+    if gcal.has_access(cfg):
+        return [("OK", "calendar", "Google Calendar linked: Tony reads and adds events")]
+    return [("TODO", "calendar", "turn on 'Google Calendar API' in your Google Cloud project, then run  jarvis google-auth  "
+                                 "and allow Calendar")]
+
+
 def earning_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:
     checks, headers = google_checks(cfg, http)
     if headers:
         checks += blogger_checks(cfg, headers, http)
         checks += adsense_checks(headers, http)
+        checks += calendar_checks(cfg)
     checks += facebook_checks(cfg, http)
     checks += x_checks(http)
     return checks

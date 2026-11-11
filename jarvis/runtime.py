@@ -53,6 +53,11 @@ class Runtime:
             job = DailyJob(b["time"], self.brief_now, "~/.jarvis/brief_last", until=b.get("until") or None)
             job.start()
             self._stoppers.append(job.stop)
+        if (self.app.cfg.get("overnight") or {}).get("enabled", True):
+            from jarvis.overnight import OvernightRunner
+            night = OvernightRunner(self.app, lambda t: self.say(t, alert=True, remember=True))
+            night.start()
+            self._stoppers.append(night.stop)
         sc = self.app.cfg.get("selfcheck") or {}
         if sc.get("enabled", True) and sc.get("time", "08:20"):
             from jarvis.selfcheck import daily
