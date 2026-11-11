@@ -121,7 +121,7 @@ def facebook_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:
     token = os.environ.get("FACEBOOK_PAGE_TOKEN")
     b = cfg.get("blog", {}) or {}
     page_id = str(b.get("facebook_page_id") or "").strip()
-    ver = b.get("facebook_api_version", "v21.0")
+    ver = b.get("facebook_api_version", "v27.0")
     if not token:
         return [("TODO", "facebook", "not linked yet: run  jarvis facebook-setup  (optional: only for sharing to a Page)")]
     r = http.get(f"https://graph.facebook.com/{ver}/{page_id or 'me'}", params={"fields": "id,name", "access_token": token},

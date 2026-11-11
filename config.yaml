@@ -167,7 +167,7 @@ blog:
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording
   min_originality: 97            # blog_publish refuses drafts below this % original
   facebook_page_id: ""           # token goes in env FACEBOOK_PAGE_TOKEN
-  facebook_api_version: v21.0
+  facebook_api_version: v27.0
   adsense_account: ""            # optional, e.g. accounts/pub-1234567890; auto-detected if empty
   adsense_currency: USD
   # feeds: {ghana: [...], world: [...]}   # override the default news feeds

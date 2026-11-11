@@ -145,7 +145,7 @@ def test_blogger_api_disabled_explains_fix(tmp_path):
 
 def test_facebook_token_without_page_id_suggests_it(monkeypatch):
     monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "tok")
-    http = FakeHTTP({"https://graph.facebook.com/v21.0/me": (200, {"id": "555", "name": "Akwasi News Page"})})
+    http = FakeHTTP({"https://graph.facebook.com/v27.0/me": (200, {"id": "555", "name": "Akwasi News Page"})})
     (status, _, detail), = earn_check.facebook_checks({"blog": {}}, http)
     assert status == "TODO" and "jarvis set blog.facebook_page_id 555" in detail
 

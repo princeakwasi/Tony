@@ -22,7 +22,7 @@ def _err(r: httpx.Response) -> str:
         return r.text[:200]
 
 
-def long_lived_user_token(app_id: str, app_secret: str, short_token: str, ver: str = "v21.0", http=httpx) -> str:
+def long_lived_user_token(app_id: str, app_secret: str, short_token: str, ver: str = "v27.0", http=httpx) -> str:
     r = http.get(f"https://graph.facebook.com/{ver}/oauth/access_token", params={
         "grant_type": "fb_exchange_token", "client_id": app_id, "client_secret": app_secret,
         "fb_exchange_token": short_token}, timeout=20)
@@ -32,7 +32,7 @@ def long_lived_user_token(app_id: str, app_secret: str, short_token: str, ver: s
     return r.json()["access_token"]
 
 
-def pages(user_token: str, ver: str = "v21.0", http=httpx) -> list[dict[str, Any]]:
+def pages(user_token: str, ver: str = "v27.0", http=httpx) -> list[dict[str, Any]]:
     r = http.get(f"https://graph.facebook.com/{ver}/me/accounts",
                  params={"access_token": user_token, "fields": "id,name,access_token,tasks"}, timeout=20)
     if r.status_code != 200:
@@ -41,7 +41,7 @@ def pages(user_token: str, ver: str = "v21.0", http=httpx) -> list[dict[str, Any
 
 
 def run(ask: Callable[[str], str], ask_secret: Callable[[str], str], say: Callable[[str], None],
-        ver: str = "v21.0", http=httpx) -> int:
+        ver: str = "v27.0", http=httpx) -> int:
     from jarvis.config import set_env_value, set_user_setting
 
     say("Paste from developers.facebook.com (nothing is sent anywhere except to Facebook).")

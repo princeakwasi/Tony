@@ -203,7 +203,7 @@ def test_post_to_facebook(monkeypatch):
 
     monkeypatch.setattr(social.httpx, "post", fake_post)
     assert social.post_to_facebook_page("hi", "https://b/p", "999") == "https://www.facebook.com/999_7"
-    assert seen["url"] == "https://graph.facebook.com/v21.0/999/feed" and seen["data"]["link"] == "https://b/p"
+    assert seen["url"] == "https://graph.facebook.com/v27.0/999/feed" and seen["data"]["link"] == "https://b/p"
 
 
 ADSENSE = {"headers": [{"name": "DATE", "type": "DIMENSION"}, {"name": "ESTIMATED_EARNINGS", "type": "METRIC_CURRENCY", "currencyCode": "USD"},

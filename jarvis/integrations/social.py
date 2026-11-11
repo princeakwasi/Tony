@@ -61,7 +61,7 @@ def post_to_x(text: str, link: str = "") -> str:
     return f"https://x.com/i/web/status/{tid}"
 
 
-def post_to_facebook_page(message: str, link: str, page_id: str, api_version: str = "v21.0") -> str:
+def post_to_facebook_page(message: str, link: str, page_id: str, api_version: str = "v27.0") -> str:
     token = os.environ.get("FACEBOOK_PAGE_TOKEN")
     if not token or not page_id:
         raise SocialError("Facebook not set up: add FACEBOOK_PAGE_TOKEN to ~/.jarvis/env, then `jarvis doctor` shows the "

@@ -1017,7 +1017,7 @@ class BlogPublish(Skill):
         if share_facebook:
             try:
                 shares["facebook"] = social.post_to_facebook_page(teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
-                                                                  blog_cfg(self.ctx).get("facebook_api_version", "v21.0"))
+                                                                  blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
                 lines.append(f"Facebook: {shares['facebook']}")
             except social.SocialError as e:
                 lines.append(f"Facebook: not shared ({e})")
@@ -1059,7 +1059,7 @@ class ShareToFacebook(Skill):
     def run(self, message: str, link: str = "") -> str:
         try:
             return "Posted: " + social.post_to_facebook_page(message, link, blog_cfg(self.ctx).get("facebook_page_id", ""),
-                                                             blog_cfg(self.ctx).get("facebook_api_version", "v21.0"))
+                                                             blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
         except social.SocialError as e:
             raise SkillError(str(e)) from e
 

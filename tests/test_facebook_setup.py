@@ -40,8 +40,8 @@ def _run(http, answers, secrets, monkeypatch, tmp_path):
     return code, "\n".join(said)
 
 
-EXCHANGE = "https://graph.facebook.com/v21.0/oauth/access_token"
-ACCOUNTS = "https://graph.facebook.com/v21.0/me/accounts"
+EXCHANGE = "https://graph.facebook.com/v27.0/oauth/access_token"
+ACCOUNTS = "https://graph.facebook.com/v27.0/me/accounts"
 
 
 def test_single_page_is_saved(monkeypatch, tmp_path):
