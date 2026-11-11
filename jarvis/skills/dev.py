@@ -132,18 +132,18 @@ class BuildAndroidApp(_FileSkill):
     risky = True
 
     def describe_call(self, args: dict) -> str:
-        return (f"build the Android app '{args.get('name')}' myself (10-40 minutes in the background; uses a good part "
-                "of today's AI allowance)")
+        from jarvis import appbuilder as ab
+        extra = "" if ab.ready(self.ctx.config or {}) else "install the app-building tools (5-8 GB download) and then "
+        return (f"{extra}build the Android app '{args.get('name')}' myself (in the background; uses a good part of "
+                "today's AI allowance)")
 
     def run(self, name: str, description: str) -> str:
         from jarvis import appbuilder as ab
         cfg = self.ctx.config or {}
         if len((description or "").split()) < 8:
             raise SkillError("the description is too short to build from: say what the app does, screen by screen")
-        if not ab.ready(cfg):
-            return ("The app-building tools aren't installed yet (missing: " + ", ".join(ab.missing(cfg)) + "). They need "
-                    "installing once, about 5-8 GB: use app_tools with action install, or the user runs  jarvis app-setup . "
-                    "After that I can build apps myself.")
+        first = "" if ab.ready(cfg) else ("First I'm installing the app-building tools (one time: 5-8 GB, roughly 30-90 "
+                                         "minutes), then the build starts by itself. ")
         app = getattr(self.ctx, "app", None)
         rt = getattr(app, "runtime", None)
 
@@ -155,9 +155,9 @@ class BuildAndroidApp(_FileSkill):
             ab.start_job(name, description, self.ctx.router, cfg, notify)
         except ab.AppBuildError as e:
             raise SkillError(str(e)) from e
-        return (f"Started building '{name}'. It runs in the background and takes roughly 10-40 minutes on this "
+        return (first + f"Started building '{name}'. It runs in the background and takes roughly 10-40 minutes on this "
                 "computer; I'll announce it when the .apk is on the Desktop, or say exactly why if I can't finish it. "
-                "Ask 'how is the app build going?' any time. (Android only.)")
+                "Ask 'how is the app build going?' any time. (Android only.) Nobody needs to be at the computer.")
 
 
 class AppTools(_FileSkill):

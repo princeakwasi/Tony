@@ -181,8 +181,7 @@ def test_skills_offer_building_and_ask_first(tmp_path):
     from jarvis.skills.dev import AppTools, BuildAndroidApp
     assert BuildAndroidApp.risky and re.search(BuildAndroidApp.triggers, "build me an android app for my shop", re.I)
     ctx = SkillContext(config={"appbuilder": {"tools_dir": str(tmp_path / "none")}})
-    out = BuildAndroidApp(ctx).run("Shop", "A shop app that lists products with prices and a cart total")
-    assert "aren't installed yet" in out and "app-setup" in out
+    assert "install the app-building tools" in BuildAndroidApp(ctx).describe_call({"name": "Shop"})
     assert "NOT installed" in AppTools(ctx).run("status") and AppTools(ctx).is_risky({"action": "install"})
     assert re.search(AppTools.direct, "how is the app build going?", re.I)
 
@@ -229,3 +228,20 @@ def test_setup_walks_every_step_once_and_skips_what_is_done(tmp_path, monkeypatc
     ran.clear(); fetched.clear(); said.clear()
     ab.setup(cfg, say=said.append)                                   # run again: nothing is downloaded twice
     assert fetched == [] and "git clone --depth" not in ran and sum("already" in s for s in said) == 3
+
+
+def test_a_build_installs_the_tools_itself_when_they_are_missing(tmp_path, monkeypatch):
+    cfg = {"appbuilder": {"tools_dir": str(tmp_path / "tools"), "apps_dir": str(tmp_path / "apps")}}
+    monkeypatch.setattr(ab, "JOBS", {})
+    state = {"installed": False}
+    monkeypatch.setattr(ab, "ready", lambda c: state["installed"])
+    monkeypatch.setattr(ab, "setup", lambda c, say=print: state.update(installed=True) or True)
+    monkeypatch.setattr(ab, "build_app", lambda *a, **k: {"ok": True, "apk": "x.apk", "project": "p", "rounds": 0,
+                                                         "note": "built", "log": "l", "mb": 1})
+    told = []
+    ab.start_job("Notes", "A simple notes app with add and delete on one screen", Model([GOOD]), cfg, told.append)
+    for _ in range(100):
+        if len(told) >= 2:
+            break
+        time.sleep(0.05)
+    assert state["installed"] and "Installing the app-building tools first" in told[0] and "is built" in told[1]

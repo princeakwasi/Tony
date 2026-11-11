@@ -502,6 +502,11 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
         def say(msg: str) -> None:
             job["stage"] = msg
         try:
+            if not ready(cfg):   # install the toolkit first, then build: nobody needs to be at the computer
+                say("installing the app-building tools first (one time, 5-8 GB)")
+                notify(f"📱 Installing the app-building tools first (one time, 5-8 GB, roughly 30-90 minutes), then "
+                       f"I'll build '{name}'.")
+                setup(cfg, say=say)
             res = build_app(name, description, router, cfg, say=say)
             job["result"], job["status"] = res, "done" if res["ok"] else "failed"
             if res["ok"]:
