@@ -73,6 +73,7 @@ class Agent:
             history_char_budget=a.get("history_char_budget", 12000), facts_per_turn=a.get("facts_per_turn", 5), **kw,
         )
         agent.name = assistant_name(cfg)
+        agent.smart_routing = bool(a.get("smart_routing", True))
         agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)),
                             summary_days=float(a.get("resume_summary_days", 30)))
         agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
@@ -189,10 +190,19 @@ class Agent:
         answer: str | None = None
         t_prep = time.monotonic() - t_start
 
+        role = "chat"   # hard requests get the strongest models (reasoning chain); small talk stays fast and cheap
+        if getattr(self, "smart_routing", True) and not local_only and getattr(self.router, "chains", {}).get("reasoning"):
+            from .difficulty import assess
+            hard, why = assess(user_text)
+            if hard:
+                role = "reasoning"
+                activity.info("turn: hard request (%s): using the reasoning models", why)
+        self.last_role = role
+
         for step in range(self.max_steps):
             gate = StreamGate(stream) if stream else None
             t0 = time.monotonic()
-            msg = self.router.chat("chat", messages, tools=tools, stream_cb=gate)
+            msg = self.router.chat(role, messages, tools=tools, stream_cb=gate)
             t_llm += time.monotonic() - t0
             llm_calls += 1
             self.on_event("llm", {"provider": msg.provider, "model": msg.model, "step": step})
@@ -219,18 +229,18 @@ class Agent:
                 "what you were trying to do and quote the error, instead of saying you lack the tool.")})
             gate = StreamGate(stream) if stream else None
             t0 = time.monotonic()
-            msg = self.router.chat("chat", messages, stream_cb=gate)
+            msg = self.router.chat(role, messages, stream_cb=gate)
             t_llm += time.monotonic() - t0
             llm_calls += 1
             answer = msg.content.strip()
             if gate and not gate.emitted and answer:
                 stream(answer)
 
-        activity.info("turn: model %s, %d call(s), tools used %s, offered %s", getattr(self.router, "last_used", {}).get("chat", "?"),
+        activity.info("turn: model %s, %d call(s), tools used %s, offered %s", getattr(self.router, "last_used", {}).get(role, "?"),
                       llm_calls, used or "none", sorted(known))
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
-                                 "model": getattr(self.router, "last_used", {}).get("chat", "")})
+                                 "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role})
         self.recent_skills = list(dict.fromkeys(used))[-4:]
         self.memory.add_message(self.session_id, "assistant", answer)
         self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]

@@ -62,6 +62,19 @@ roles:
                                  # small credit balance is enough (uncapped it reserves 32k tokens and is refused)
     - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 180}   # last resort when every online model is out
                                  # (Tony then sends it a much smaller prompt: see offline_agent)
+  reasoning:                     # HARD requests (writing, plans, analysis, explanations, code): strongest models first,
+                                 # chosen automatically per message (agent.smart_routing); small talk stays on `chat`
+    - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: medium}}   # thinks longer than chat's "low"
+    - {provider: gemini, model: gemini-3.5-flash}        # smartest Gemini (~20 free requests a day: kept for hard ones)
+    - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: medium}}
+    - {provider: nvidia, model: meta/llama-3.3-70b-instruct}
+    - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 3000}}
+    - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # then the everyday chain
+    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
+    - {provider: mistral, model: mistral-small-latest}
+    - {provider: openrouter, model: openrouter/free, params: {max_tokens: 2000}}
+    - {provider: gemini, model: gemini-3.1-flash-lite}
+    - {provider: ollama, model: "qwen2.5:3b-instruct", timeout: 180}
   vision:                        # look_at_screen / describe_image (needs a multimodal model)
     - {provider: gemini, model: gemini-3.5-flash}
     - {provider: gemini, model: gemini-3.1-flash-lite}
@@ -125,6 +138,7 @@ agent:
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
+  smart_routing: true            # hard requests use the `reasoning` models, everything else `chat`
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
   resume_summary_days: 30        # ...and always bring back the last conversation's summary, incl. what was still open
 
@@ -200,6 +214,11 @@ video:                           # make_video: narrated videos for YouTube (cart
   animate_space: Lightricks/ltx-video-distilled
   music: ""                      # blank = the built-in quiet track (credit added to the description); or a path
   music_volume: 0.12             # 0 = no music
+
+selfcheck:                       # every morning Tony checks his own health and tells you only what needs attention
+  enabled: true
+  time: "08:20"                  # (if Tony starts later, the check runs when he starts, until 20:00)
+  report_ok: false               # true = also send "all good" every day
 
 appbuilder:                      # build_android_app: Tony builds Android apps himself (after  jarvis app-setup)
   tools_dir: ""                  # where Flutter/Java/Android SDK go; blank = C:/TonyTools on Windows (NO spaces allowed)

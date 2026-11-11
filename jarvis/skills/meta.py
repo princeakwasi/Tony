@@ -224,3 +224,20 @@ class RemoveCustomSkill(Skill):
         if self.ctx.registry is not None:
             self.ctx.registry.remove(name)
         return f"Removed self-written skill '{name}'."
+
+
+class HealthCheck(Skill):
+    name = "health_check"
+    description = ("Tony checks his own health right now: AI models, Google sign-in, blog drafts, Telegram, self-updates "
+                   "and disk space, and reports each as OK or what needs attention.")
+    keywords = "health check self check are you ok working properly diagnose status problems system check"
+    direct = (r"\b(health ?check|self[- ]?check|check yourself|diagnos\w*|are you (ok|okay|working|alright|healthy)|"
+              r"is (everything|all) (ok|okay|working|fine)|anything wrong with you|system (check|status))\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis.selfcheck import report, run_checks
+        app = getattr(self.ctx, "app", None)
+        if app is None:
+            return "I can only check myself while I'm running normally (start me with the Tony icon)."
+        return report(run_checks(app), only_problems=False)

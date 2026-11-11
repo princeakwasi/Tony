@@ -251,7 +251,8 @@ class Dashboard:
             with self.app.lock:
                 turn.answer = self.app.agent.run(turn.message)
             turn.took = round(_t.monotonic() - t0, 1)
-            turn.model = str(getattr(self.app.router, "last_used", {}).get("chat", ""))
+            role = getattr(self.app.agent, "last_role", "chat")
+            turn.model = str(getattr(self.app.router, "last_used", {}).get(role, "")) + (" · thinking hard" if role == "reasoning" else "")
             turn.status = "done"
         except AllProvidersFailed as e:
             from jarvis.llm.router import friendly
