@@ -306,7 +306,7 @@ class TelegramBot:
             self.send(chat_id, "I can read text and voice notes.")
             return
         from jarvis.config import find_secret
-        if find_secret(text):   # a key was sent: remove the message from the chat right away (Tony still saves the key)
+        if find_secret(text) or __import__("re").search(r"\bEAA[A-Za-z0-9]{40,}", text):   # a key: remove it from the chat
             try:
                 self.api.call("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))
             except Exception:

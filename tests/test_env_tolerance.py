@@ -92,3 +92,19 @@ def test_telegram_deletes_a_message_containing_a_key(tmp_path, monkeypatch):
     assert find_secret("my groq key is gsk_" + "x" * 40) == ("GROQ_API_KEY", "gsk_" + "x" * 40)
     assert find_secret("remind me to buy 12 eggs at 10:30") is None
     assert find_secret("call me on 0241234567") is None
+
+
+def test_a_pasted_facebook_token_is_refused_and_never_stored(memory, embedder):
+    from conftest import ScriptedLLM
+    from jarvis import channels
+    from jarvis.agent import Agent
+    from jarvis.llm.router import Router
+    from jarvis.skills import SkillContext, SkillRegistry
+    llm = ScriptedLLM(["should not be called"])
+    router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'])]})
+    agent = Agent(router, SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder), memory,
+                  channels.confirm, learn=False)
+    token = "EAAU9pnqcegEBSweTQvPyApqQdYYBQnKr1ZCeZABlnqjv7kCwtn50tqE06bL5tSIAaMJ44A"
+    out = agent.run(f"here is my page token {token}")
+    assert "jarvis facebook-setup" in out and llm.calls == []
+    assert token not in " ".join(m["content"] for m in memory.session_transcript(agent.session_id))

@@ -242,7 +242,16 @@ class Agent:
     def _intercept_secret(self, user_text: str) -> str | None:
         """If the message contains an API key of a known shape, save it to the private keys file and start using it,
         without the key ever entering the conversation memory, the logs or a request to an AI provider."""
+        import re as _re
+
         from jarvis.config import find_secret, set_env_value
+        if _re.search(r"\bEAA[A-Za-z0-9]{40,}", user_text or ""):   # a Facebook token: never into memory or a model
+            self.memory.add_message(self.session_id, "user", "(pasted a Facebook token; not stored)")
+            activity.info("blocked a pasted Facebook token (value not logged)")
+            return ("I didn't keep that: a Facebook token must not go through chat, and the one you copy from Facebook "
+                    "expires within hours. Link Facebook with this instead (it turns it into a permanent Page token and "
+                    "saves it safely):  .venv\\Scripts\\python.exe -m jarvis facebook-setup   (it asks for the App ID, the "
+                    "App Secret and that token). Then run  jarvis doctor  to check.")
         found = find_secret(user_text)
         if not found:
             return None
