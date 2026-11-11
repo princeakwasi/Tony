@@ -185,3 +185,51 @@ class OvernightJob(Skill):
                     "(it lands in Documents/Tony Reports).")
         return (f"Queued for tonight: I'll start at {st['start']} and have the report ready by {deliver_at or st['deliver']} "
                 "(in Documents/Tony Reports). Leave the laptop on and plugged in; I'll keep it awake while I work.")
+
+
+class LearnAbout(Skill):
+    name = "learn_about"
+    description = ("Add a topic for Tony to study on his own (e.g. 'Ghana entertainment news', 'YouTube growth', 'side "
+                   "businesses in Accra'). He researches it at night, keeps dated notes with sources in his knowledge "
+                   "library and refreshes them every few days, then uses them in his answers. now=true studies it right away.")
+    keywords = "learn about study research keep up with stay updated improve your knowledge teach yourself topic follow"
+    triggers = r"\b(learn|study|keep up|stay (up ?to ?date|updated)|teach yourself|read up)\b.*\b(about|on|with)\b"
+    parameters = {"type": "object", "properties": {"topic": {"type": "string"}, "now": {"type": "boolean", "default": False}},
+                  "required": ["topic"]}
+
+    def run(self, topic: str, now: bool = False) -> str:
+        import threading
+
+        from jarvis import selfstudy
+        mem = self.ctx.memory
+        added = selfstudy.add_topic(mem, topic)
+        if now:
+            item = next(i for i in selfstudy.topics(mem) if i["topic"].lower() == " ".join(topic.split()).lower())
+            threading.Thread(target=lambda: selfstudy.study(mem, self.ctx, item), daemon=True, name="study").start()
+            return (f"Studying '{topic}' now in the background; the notes go into Documents/Tony Knowledge and I'll use them "
+                    "from then on.")
+        st = selfstudy.settings(self.ctx.config or {})
+        return ((f"Added '{topic}' to my study list. " if added else f"'{topic}' is already on my study list. ")
+                + f"I study up to {st['topics_per_night']} topic(s) a night (while the laptop is on) and refresh each one "
+                f"every {st['refresh_days']} days.")
+
+
+class WhatIveLearned(Skill):
+    name = "what_have_you_learned"
+    description = "List the topics Tony studies on his own, when each was last studied, and where the notes are. Can also stop studying one."
+    keywords = "what have you learned studied topics knowledge notes study list stop learning"
+    direct = r"\bwhat (have|did) you (learn|learnt|learned|study|studied)\b|\b(your|my) study (list|topics)\b"
+    parameters = {"type": "object", "properties": {"stop": {"type": "string", "description": "words of a topic to stop studying"}}}
+
+    def run(self, stop: str = "") -> str:
+        from jarvis import selfstudy
+        mem = self.ctx.memory
+        if stop:
+            gone = selfstudy.remove_topic(mem, stop)
+            return ("Stopped studying: " + ", ".join(gone) + " (its notes are deleted).") if gone else f"No topic matches '{stop}'."
+        items = selfstudy.topics(mem)
+        if not items:
+            return "I'm not studying anything yet. Tell me 'learn about …' and I'll research it at night."
+        return "What I study on my own:\n" + "\n".join(
+            f"- {i['topic']}: " + (f"last studied {i['studied']}" if i.get("studied") else "not studied yet (tonight)")
+            for i in items) + f"\nMy notes: {selfstudy.folder()}"

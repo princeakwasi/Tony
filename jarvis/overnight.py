@@ -96,8 +96,21 @@ def _ask(router, prompt: str, json_mode: bool = False) -> str:
     raise RuntimeError(f"no AI model could do this right now ({last[:160]})")
 
 
-def run_job(job: dict, ctx, say: Callable[[str], None] = lambda m: None) -> Path:
-    """Plan -> search -> read -> write. Returns the report path."""
+NOTES = """You are building your OWN reference notes on a topic, to answer future questions accurately.
+Topic: {task}
+Today is {today}.
+Write compact Markdown notes from the research below: the key facts, numbers, names, prices, dates, how-tos and
+current state of things, grouped under short headings. Mark anything time-sensitive with the date it was true.
+Only use what's in the research; note disagreements; cite sources as [1], [2]; end with a "Sources" list.
+No introduction, no advice to the reader: just the facts.
+
+Research:
+{notes}"""
+
+
+def run_job(job: dict, ctx, say: Callable[[str], None] = lambda m: None, style: str = "report",
+            folder: Path | None = None) -> Path:
+    """Plan -> search -> read -> write. Returns the report (or, with style='notes', the study notes) path."""
     from jarvis.skills.web import FetchPage, WebSearch
     router, cfg = ctx.router, ctx.config or {}
     task = job["task"]
@@ -132,10 +145,19 @@ def run_job(job: dict, ctx, say: Callable[[str], None] = lambda m: None) -> Path
         time.sleep(1)
     say("writing the report")
     numbered = "\n".join(f"[{i}] {u}" for i, (_, u) in enumerate(sources, 1))
-    body = _ask(router, WRITE.format(task=task, notes=("\n\n".join(notes) + "\n\nNumbered sources:\n" + numbered)[:60000]))
-    folder = Path.home() / "Documents" / "Tony Reports"
+    research = ("\n\n".join(notes) + "\n\nNumbered sources:\n" + numbered)[:60000]
+    if style == "notes":
+        body = _ask(router, NOTES.format(task=task, notes=research, today=dt.date.today().isoformat()))
+    else:
+        body = _ask(router, WRITE.format(task=task, notes=research))
+    folder = folder or Path.home() / "Documents" / "Tony Reports"
     folder.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:60] or "report"
+    if style == "notes":   # one file per topic, replaced when re-studied, so the library holds the latest
+        path = folder / f"{re.sub(r'[^A-Za-z0-9]+', '-', task).strip('-')[:60].lower() or 'topic'}.md"
+        path.write_text(f"# {task}\n\n*Tony's own notes, researched {dt.date.today().isoformat()}.*\n\n{body.strip()}\n",
+                        encoding="utf-8")
+        return path
     path = folder / f"{dt.date.today().isoformat()}-{slug}.md"
     path.write_text(f"# {title}\n\n*Prepared overnight by Tony. Task: {task}*\n\n{body.strip()}\n", encoding="utf-8")
     return path
@@ -186,7 +208,10 @@ class OvernightRunner:
                     self.say(f"🌙 I couldn't finish the overnight job '{j['task'][:80]}': {j['note']}")
                 update(self.app.memory, j["id"], status=j["status"] + "-delivered")
         queued = [j for j in items if j["status"] == "queued" and (j.get("now") or in_window(now, st["start"], j.get("deliver") or st["deliver"]))]
-        if not queued or self._busy:
+        if self._busy:
+            return
+        if not queued:
+            self._study(now, st)
             return
         job = queued[0]
         self._busy = True
@@ -201,6 +226,36 @@ class OvernightRunner:
             log.exception("overnight job failed")
             update(self.app.memory, job["id"], status="failed", note=str(e)[:300])
         finally:
+            keep_awake(False)
+            self._busy = False
+
+    def _study(self, now: dt.datetime, st: dict) -> None:
+        """Night time with no jobs waiting: study one due topic (up to topics_per_night per night)."""
+        from jarvis import selfstudy
+        from jarvis.skills.base import SkillContext
+        ss = selfstudy.settings(self.app.cfg)
+        if not ss["enabled"] or not in_window(now, st["start"], st["deliver"]):
+            return
+        night = (now - dt.timedelta(hours=12)).date().isoformat()
+        done = json.loads(self.app.memory.kv_get("study:night", "{}") or "{}")
+        if done.get("night") != night:
+            done = {"night": night, "count": 0}
+        if done["count"] >= int(ss["topics_per_night"]):
+            return
+        todo = selfstudy.due(self.app.memory, self.app.cfg, today=now.date())
+        if not todo:
+            return
+        self._busy = True
+        keep_awake(True)
+        try:
+            ctx = SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            selfstudy.study(self.app.memory, ctx, todo[0])
+            log.info("self-study: learned about %s", todo[0]["topic"])
+        except Exception:
+            log.exception("self-study failed")
+        finally:
+            done["count"] += 1   # a failed topic still counts, so a broken one can't eat the whole night
+            self.app.memory.kv_set("study:night", json.dumps(done))
             keep_awake(False)
             self._busy = False
 

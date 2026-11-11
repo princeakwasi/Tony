@@ -74,6 +74,8 @@ class Agent:
         )
         agent.name = assistant_name(cfg)
         agent.smart_routing = bool(a.get("smart_routing", True))
+        ss = cfg.get("selfstudy") or {}
+        agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
         agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)),
                             summary_days=float(a.get("resume_summary_days", 30)))
         agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
@@ -151,6 +153,17 @@ class Agent:
 
     first_brief = None   # set by build_app when briefing.time is "first": a callable returning the brief text
 
+    use_learned = False   # set by from_config when selfstudy.use_in_answers is on
+
+    def _learned(self, user_text: str) -> str:
+        if not self.use_learned or len((user_text or "").split()) < 3:
+            return ""
+        try:
+            from jarvis.selfstudy import relevant_notes
+            return relevant_notes(self.memory, user_text)
+        except Exception:
+            return ""
+
     def _first_brief_of_day(self, user_text: str) -> str:
         import datetime as dt
         import re as _re
@@ -213,7 +226,8 @@ class Agent:
                 log.exception("context provider failed")
         system = SYSTEM_PROMPT.format(name=getattr(self, "name", "Jarvis"), now=now_string(),
                                       address=address_line(getattr(self, "address_as", "")),
-                                      memory_block=memory_block(facts, self.summary), schedule_block=extra)
+                                      memory_block=memory_block(facts, self.summary) + self._learned(user_text),
+                                      schedule_block=extra)
         history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}

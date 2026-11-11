@@ -222,6 +222,13 @@ overnight:                       # "tonight, research X": the job runs at night,
   deliver: "07:00"               # ...and the report is announced at this time
   max_pages: 8                   # web pages read per job
 
+selfstudy:                       # Tony studies on his own at night and keeps notes he uses in answers
+  enabled: true
+  topics_per_night: 2            # topics researched per night (each one reads up to overnight.max_pages pages)
+  refresh_days: 7                # re-study a topic after this many days, so notes stay current
+  auto_topics: []                # always-on topics, e.g. ["Ghana entertainment news", "growing a YouTube channel"]
+  use_in_answers: true           # bring matching notes into answers
+
 selfcheck:                       # every morning Tony checks his own health and tells you only what needs attention
   enabled: true
   time: "08:20"                  # (if Tony starts later, the check runs when he starts, until 20:00)
