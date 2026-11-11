@@ -391,8 +391,35 @@ def add_packages(project: Path, deps: list[str], cfg: dict, logf: Path) -> str:
     return "\n".join(problems)
 
 
+def _with_cloud(res: dict, project: Path, pkg: str, desktop: Path | None, say: Callable[[str], None],
+                ios: bool) -> dict:
+    """Add the iPhone build (and a cloud copy of the Android one) from GitHub's computers, when a token is saved."""
+    from jarvis import cloudbuild as cb
+    res.setdefault("ipa", "")
+    if not ios:
+        return res
+    if not cb.configured():
+        res["ios_note"] = ("iPhone: not built (iPhone apps can only be compiled on a Mac; save a GitHub token so I can "
+                           "build it on GitHub's cloud Macs)")
+        return res
+    try:
+        say("Building the iPhone version on GitHub's cloud Macs (10-30 minutes)…")
+        got = cb.build_in_cloud(project, pkg, desktop or _desktop(), say=say)
+    except Exception as e:
+        res["ios_note"] = f"iPhone: not built ({str(e)[:240]})"
+        return res
+    res["ipa"] = got.get("ios", "")
+    if got.get("android") and not res.get("ok"):          # the cloud managed the Android build the laptop couldn't
+        res.update(ok=True, apk=got["android"], note="built in the cloud")
+    res["ios_note"] = ("iPhone: " + (f"built, {res['ipa']} (unsigned: install it with Sideloadly using your Apple ID, "
+                                     "or sign it with an Apple Developer account for the App Store)" if res["ipa"]
+                                     else f"the cloud build failed ({', '.join(got.get('failed') or ['unknown'])}): "
+                                          f"{got.get('url', '')}"))
+    return res
+
+
 def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str], None] = print,
-              desktop: Path | None = None) -> dict:
+              desktop: Path | None = None, ios: bool = True) -> dict:
     """Description -> installable APK. Returns {"ok", "apk", "project", "rounds", "note"}; raises AppBuildError when the
     tools aren't installed or the AI can't produce code at all."""
     if not ready(cfg):
@@ -459,12 +486,13 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
                 shutil.copy(apk, dest)
             except OSError:
                 dest = apk
-            return {"ok": True, "apk": str(dest), "project": str(project), "rounds": rounds, "log": str(logf),
-                    "note": f"built in {(time.time() - t0) / 60:.0f} minutes", "mb": round(dest.stat().st_size / 1e6, 1)}
+            return _with_cloud({"ok": True, "apk": str(dest), "project": str(project), "rounds": rounds, "log": str(logf),
+                                "note": f"built in {(time.time() - t0) / 60:.0f} minutes",
+                                "mb": round(dest.stat().st_size / 1e6, 1)}, project, pkg, desktop, say, ios)
         problems = error_lines(out, 40)
         if attempt == MAX_BUILD_FIXES:
-            return {"ok": False, "apk": "", "project": str(project), "rounds": rounds, "log": str(logf),
-                    "note": "the build kept failing:\n" + problems[:600]}
+            return _with_cloud({"ok": False, "apk": "", "project": str(project), "rounds": rounds, "log": str(logf),
+                                "note": "the build kept failing:\n" + problems[:600]}, project, pkg, desktop, say, ios)
         rounds += 1
         say(f"The build failed; repairing (round {rounds})…")
         code_ = repair("flutter build apk", problems)
@@ -509,12 +537,14 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
                 setup(cfg, say=say)
             res = build_app(name, description, router, cfg, say=say)
             job["result"], job["status"] = res, "done" if res["ok"] else "failed"
+            ios_line = ("\n" + res["ios_note"]) if res.get("ios_note") else ""
             if res["ok"]:
-                notify(f"📱 Your app '{name}' is built: {res['apk']} ({res.get('mb', '?')} MB, {res['note']}). Copy it to "
-                       "your Android phone and open it to install (allow 'install unknown apps' when asked).")
+                notify(f"📱 Your app '{name}' is built.\nAndroid: {res['apk']} ({res['note']}). Copy it to your Android "
+                       "phone and open it to install (allow 'install unknown apps' when asked)." + ios_line)
             else:
                 notify(f"📱 I couldn't finish building '{name}': {res['note']}\nThe project is in {res['project']} "
-                       f"and the full log is {res['log']}. A stronger coding tool (Claude Code) can finish it from there.")
+                       f"and the full log is {res['log']}. A stronger coding tool (Claude Code) can finish it from there."
+                       + ios_line)
         except Exception as e:
             job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}
             notify(f"📱 The build of '{name}' stopped: {e}")

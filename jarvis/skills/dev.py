@@ -113,12 +113,12 @@ class DraftClaudeCodePrompt(_FileSkill):
 
 
 class BuildAndroidApp(_FileSkill):
-    name = "build_android_app"
-    description = ("Build a real Android app BY YOURSELF from a description: Tony creates the project, writes the code, "
-                   "checks it, compiles it and repairs errors, then puts the installable .apk on the Desktop. Runs in "
-                   "the background (10-40 minutes) and Tony announces the result. Needs the one-time tool install "
-                   "(app_tools). Android only: iPhone apps can't be compiled on Windows. Best for simple apps (a few "
-                   "screens, forms, lists, notes, calculators, trackers). Give a full description of what the app does.")
+    name = "build_app"
+    description = ("Build a real phone app BY YOURSELF from a description, for Android AND iPhone: Tony creates the "
+                   "project, writes the code, checks it, compiles the Android app here and repairs errors, and builds the "
+                   "iPhone version on GitHub's cloud Macs (needs a saved GitHub token). Results go to the Desktop. Runs in "
+                   "the background and Tony announces the result; it installs its own tools first if needed. Best for "
+                   "simple apps (a few screens, forms, lists, notes, calculators, trackers). Give a full description.")
     keywords = "build app android apk application make create develop mobile phone flutter compile yourself"
     triggers = BUILD
     parameters = {
@@ -134,7 +134,9 @@ class BuildAndroidApp(_FileSkill):
     def describe_call(self, args: dict) -> str:
         from jarvis import appbuilder as ab
         extra = "" if ab.ready(self.ctx.config or {}) else "install the app-building tools (5-8 GB download) and then "
-        return (f"{extra}build the Android app '{args.get('name')}' myself (in the background; uses a good part of "
+        from jarvis import cloudbuild as cb
+        where = "for Android and iPhone (iPhone on GitHub's cloud Macs)" if cb.configured() else "for Android"
+        return (f"{extra}build the app '{args.get('name')}' {where} myself (in the background; uses a good part of "
                 "today's AI allowance)")
 
     def run(self, name: str, description: str) -> str:
@@ -155,9 +157,13 @@ class BuildAndroidApp(_FileSkill):
             ab.start_job(name, description, self.ctx.router, cfg, notify)
         except ab.AppBuildError as e:
             raise SkillError(str(e)) from e
+        from jarvis import cloudbuild as cb
+        ios = ("The iPhone version is built on GitHub's cloud Macs afterwards." if cb.configured() else
+               "Only Android for now: for the iPhone version I need a GitHub token (iPhone apps can only be compiled on "
+               "a Mac, so I'd use GitHub's cloud Macs). The user can paste one to me, or run: jarvis secret GITHUB_TOKEN")
         return (first + f"Started building '{name}'. It runs in the background and takes roughly 10-40 minutes on this "
-                "computer; I'll announce it when the .apk is on the Desktop, or say exactly why if I can't finish it. "
-                "Ask 'how is the app build going?' any time. (Android only.) Nobody needs to be at the computer.")
+                "computer; I'll announce it when the app is on the Desktop, or say exactly why if I can't finish it. "
+                f"Ask 'how is the app build going?' any time. {ios} Nobody needs to be at the computer.")
 
 
 class AppTools(_FileSkill):
