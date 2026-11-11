@@ -96,6 +96,12 @@ def relevant_notes(memory, query: str, k: int = 2, min_score: float = 0.55) -> s
     """Learned notes that match this message, for the prompt (empty when nothing is close enough)."""
     from jarvis.memory.knowledge import KnowledgeBase
     from jarvis.skills.documents import extract_text
+    try:
+        with memory.lock:
+            if not memory.db.execute("SELECT 1 FROM kb_sources WHERE path LIKE ? LIMIT 1", (f"{folder()}%",)).fetchone():
+                return ""   # nothing studied yet: skip the search entirely
+    except Exception:
+        return ""
     kbase = getattr(memory, "_kb", None) or KnowledgeBase(memory, extract_text)
     memory._kb = kbase
     try:

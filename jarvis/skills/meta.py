@@ -241,3 +241,50 @@ class HealthCheck(Skill):
         if app is None:
             return "I can only check myself while I'm running normally (start me with the Tony icon)."
         return report(run_checks(app), only_problems=False)
+
+
+class SpeedReport(Skill):
+    name = "speed_report"
+    description = ("Why Tony is slow: where the time went in his recent replies (thinking, AI model, tools), how much memory "
+                   "the laptop has free, and any big local AI model hogging memory (which he unloads).")
+    keywords = "slow speed why so slow taking long performance lag fast faster memory ram"
+    direct = (r"\b(why (are|is) (you|tony|it) (so )?slow|you('re| are) (so |too )?slow|speed (check|report|test)|"
+              r"why (do|does) (you|it) take (so )?long|taking (so|too) long|why so slow)\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis.llm.router import free_local_memory, ollama_loaded
+        lines = []
+        try:
+            import psutil
+            vm = psutil.virtual_memory()
+            free_gb, total_gb = vm.available / 2**30, vm.total / 2**30
+            lines.append(f"Memory: {free_gb:.1f} GB free of {total_gb:.0f} GB"
+                         + (" (very low: everything on the laptop slows down)" if free_gb < 1.5 else
+                            " (low)" if free_gb < 3 else ""))
+            busy = sorted(psutil.process_iter(["name", "memory_info"]), key=lambda p: -(p.info["memory_info"].rss if p.info.get("memory_info") else 0))[:3]
+            lines.append("Biggest programs: " + ", ".join(f"{p.info['name']} {p.info['memory_info'].rss / 2**30:.1f} GB" for p in busy if p.info.get("memory_info")))
+        except Exception:
+            pass
+        big = [m for m in ollama_loaded() if "embed" not in m["name"]]
+        if big:
+            freed = free_local_memory()
+            lines.append("A local AI model was sitting in memory: " + ", ".join(f"{m['name']} {m['gb']} GB" for m in big)
+                         + (". I've unloaded it, which should speed things up." if freed else "."))
+        agent = getattr(getattr(self.ctx, "app", None), "agent", None)
+        recent = [t for t in list(getattr(agent, "timings", []))[-6:] if t.get("total")]
+        if recent:
+            lines.append("My last replies (total = AI model + tools + preparation):")
+            for t in recent:
+                tools = f", tools {t['tools']}s ({', '.join(t['tool_names'][:3])})" if t.get("tool_names") else ""
+                lines.append(f"- {t['at']}: {t['total']}s = AI {t['llm']}s x{t['llm_calls']} ({t['model'].split('/')[-1] or '?'}"
+                             f"{', thinking hard' if t.get('role') == 'reasoning' else ''}){tools}, prep {t['prep']}s")
+            worst = max(recent, key=lambda t: t["total"])
+            part = max(("AI model", worst["llm"]), ("tools", worst["tools"]), ("preparation", worst["prep"]), key=lambda x: x[1])
+            hint = {"AI model": "the AI service was slow or busy (free allowances slow down near their limit), or a 'thinking hard' answer",
+                    "tools": "a tool was slow (a web page, a big folder search, or a file)",
+                    "preparation": "my lookups before answering were slow: usually low memory or the local search model loading"}[part[0]]
+            lines.append(f"Slowest: {worst['total']}s, mostly {part[0]}: {hint}.")
+        else:
+            lines.append("No replies timed yet in this session.")
+        return "\n".join(lines)

@@ -101,3 +101,38 @@ def test_health_check_on_demand_shows_everything(tmp_path, monkeypatch):
     assert out.startswith("1 thing(s) need attention.") and "✅ AI models" in out and "⚠️ Disk" in out
     for q in ("are you ok?", "do a health check", "check yourself", "is everything working"):
         assert re.search(HealthCheck.direct, q, re.I), q
+
+
+def test_speed_report_explains_and_frees_memory(memory, embedder, monkeypatch):
+    import re
+
+    from jarvis.llm import router as r
+    from jarvis.skills.meta import SpeedReport
+    monkeypatch.setattr(r, "ollama_loaded", lambda base="": [{"name": "qwen2.5:14b-instruct", "gb": 9.1},
+                                                             {"name": "nomic-embed-text", "gb": 0.3}])
+    unloaded = []
+    monkeypatch.setattr(r, "ollama_unload", lambda name, base="": unloaded.append(name) or True)
+    a = _agent(memory, embedder, ScriptedLLM(["hi"], label="groq/fast"))
+    a.run("hello")
+    a.timings.append({"total": 14.0, "prep": 0.5, "llm": 2.0, "llm_calls": 2, "tools": 11.5, "tool_names": ["search_files"],
+                      "model": "groq/fast", "role": "chat", "at": "10:00"})
+    ctx = SkillContext(config={})
+    ctx.app = types.SimpleNamespace(agent=a)
+    out = SpeedReport(ctx).run()
+    assert unloaded == ["qwen2.5:14b-instruct"] and "unloaded it" in out           # the small search model stays
+    assert "Slowest: 14.0s, mostly tools" in out and "search_files" in out
+    assert re.search(SpeedReport.direct, "why are you so slow?", re.I)
+
+
+def test_file_search_skips_huge_hidden_folders(tmp_path, monkeypatch):
+    from jarvis.skills.files import SearchFiles
+    (tmp_path / "AppData" / "deep").mkdir(parents=True)
+    (tmp_path / "AppData" / "deep" / "budget.pdf").write_text("x")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "budget.pdf").write_text("x")
+    (tmp_path / "Documents").mkdir()
+    (tmp_path / "Documents" / "Budget 2026.pdf").write_text("x")
+    ctx = SkillContext(config={"files": {"allowed_dirs": [str(tmp_path)], "blocked_dirs": []}})
+    monkeypatch.setattr("jarvis.skills.blog.desktop_dir", lambda: tmp_path / "Desktop")
+    out = SearchFiles(ctx).run("budget*.pdf", path=str(tmp_path))
+    assert out.strip().endswith("Budget 2026.pdf") and "AppData" not in out and ".venv" not in out

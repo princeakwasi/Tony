@@ -94,9 +94,36 @@ class SearchFiles(_FileSkill):
     }
 
     def run(self, pattern: str, contains: str | None = None, path: str = ".") -> str:
+        import fnmatch
+        import os
+        import time
         base = self.resolve(path)
-        hits = []
-        for f in base.rglob(pattern):
+        hits, deadline, scanned = [], time.monotonic() + 15, 0
+        skip = {"appdata", "node_modules", ".git", ".venv", "venv", "__pycache__", "site-packages", "library",
+                "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", ".cache", ".jarvis",
+                "tonytools", "tonyapps", ".gradle", ".pub-cache", ".android", ".ollama"}
+        pat = pattern.lower()
+
+        def walk(d):
+            nonlocal scanned
+            try:
+                with os.scandir(d) as it:
+                    entries = sorted(it, key=lambda e: e.name.lower())
+            except OSError:
+                return
+            for e in entries:
+                if time.monotonic() > deadline or scanned > 60000:
+                    return
+                scanned += 1
+                name = e.name
+                if e.is_dir(follow_symlinks=False):
+                    if name.startswith((".", "$")) or name.lower() in skip:
+                        continue
+                    yield from walk(e.path)
+                elif fnmatch.fnmatch(name.lower(), pat):
+                    yield Path(e.path)
+
+        for f in walk(base):
             if not f.is_file():
                 continue
             if contains:
@@ -108,7 +135,8 @@ class SearchFiles(_FileSkill):
             hits.append(str(f))
             if len(hits) >= 50:
                 break
-        return "\n".join(hits) or "No matching files."
+        note = "\n(stopped after 15 s: search a smaller folder for more)" if time.monotonic() > deadline else ""
+        return ("\n".join(hits) or "No matching files.") + note
 
 
 class WriteFile(_FileSkill):

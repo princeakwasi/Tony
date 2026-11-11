@@ -252,6 +252,8 @@ class Dashboard:
                 turn.answer = self.app.agent.run(turn.message)
             turn.took = round(_t.monotonic() - t0, 1)
             role = getattr(self.app.agent, "last_role", "chat")
+            tm = (list(getattr(self.app.agent, "timings", [])) or [{}])[-1]
+            turn.parts = (f"AI {tm.get('llm', 0)}s · tools {tm.get('tools', 0)}s · prep {tm.get('prep', 0)}s") if tm else ""
             turn.model = str(getattr(self.app.router, "last_used", {}).get(role, "")) + (" · thinking hard" if role == "reasoning" else "")
             turn.status = "done"
         except AllProvidersFailed as e:
@@ -268,7 +270,7 @@ class Dashboard:
         if not t:
             return None
         return {"status": t.status, "answer": t.answer, "pending": t.pending,
-                "took": getattr(t, "took", None), "model": getattr(t, "model", "")}
+                "took": getattr(t, "took", None), "model": getattr(t, "model", ""), "parts": getattr(t, "parts", "")}
 
     def respond(self, turn_id: str, value) -> bool:
         t = self.turns.get(turn_id)

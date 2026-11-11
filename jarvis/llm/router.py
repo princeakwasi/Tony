@@ -85,6 +85,15 @@ def classify(e: Exception) -> tuple[str, float | None]:
     return "transient", None  # timeouts, connection errors, 5xx, anything unexpected
 
 
+def _unload_later(b, after: float = 120) -> None:
+    import threading
+    model = getattr(b, "model", "")
+    if model and "embed" not in model:
+        t = threading.Timer(after, lambda: ollama_unload(model))
+        t.daemon = True
+        t.start()
+
+
 def trim_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The system prompt plus everything from the latest user message on (keeps tool call/result pairs intact)."""
     last_user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=None)
@@ -194,6 +203,8 @@ class Router:
                         msg = b.chat(send, **kwargs)
                         self.last_used[role] = b.label
                         st.reason = ""
+                        if self._provider(b) == "ollama" and role != "embed":
+                            _unload_later(b)   # don't let a big local model sit in memory slowing the laptop
                         return msg
                     except Exception as e:
                         st.failures += 1
@@ -360,3 +371,32 @@ def build_embedder(cfg: dict[str, Any]) -> LLMClient | None:
     if not e:
         return None
     return LLMClient.from_config(e["provider"], e["model"], cfg["providers"])
+
+
+def ollama_loaded(base: str = "http://127.0.0.1:11434") -> list[dict]:
+    """Models Ollama currently holds in memory: [{"name", "gb"}] (empty if Ollama isn't running)."""
+    import httpx
+    try:
+        r = httpx.get(f"{base}/api/ps", timeout=3)
+        return [{"name": m.get("name", ""), "gb": round((m.get("size") or 0) / 2**30, 1)} for m in r.json().get("models", [])]
+    except Exception:
+        return []
+
+
+def ollama_unload(name: str, base: str = "http://127.0.0.1:11434") -> bool:
+    """Free the memory a local model is using (it reloads by itself next time it's needed)."""
+    import httpx
+    try:
+        httpx.post(f"{base}/api/generate", json={"model": name, "keep_alive": 0}, timeout=10)
+        return True
+    except Exception:
+        return False
+
+
+def free_local_memory(keep: tuple[str, ...] = ("embed",)) -> list[str]:
+    """Unload local chat models (not the small memory/search model): they can fill a 12 GB laptop's RAM."""
+    freed = []
+    for m in ollama_loaded():
+        if not any(k in m["name"] for k in keep) and ollama_unload(m["name"]):
+            freed.append(f"{m['name']} ({m['gb']} GB)")
+    return freed

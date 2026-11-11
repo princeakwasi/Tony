@@ -54,6 +54,8 @@ class Agent:
         self.context_provider = context_provider
         from jarvis.approval import ApprovalPolicy
         self.approval = ApprovalPolicy()  # default: confirm risky actions; from_config overrides from `approval:`
+        from collections import deque
+        self.timings: deque = deque(maxlen=20)   # where the time went in recent replies (speed_report)
         self._inbox: list[str] = []          # messages Jarvis said on its own (greeting, alerts, follow-ups)
         self._inbox_lock = threading.Lock()
         self._bg: list[threading.Thread] = []
@@ -283,6 +285,10 @@ class Agent:
 
         activity.info("turn: model %s, %d call(s), tools used %s, offered %s", getattr(self.router, "last_used", {}).get(role, "?"),
                       llm_calls, used or "none", sorted(known))
+        self.timings.append({"total": round(time.monotonic() - t_start, 1), "prep": round(t_prep, 1), "llm": round(t_llm, 1),
+                             "llm_calls": llm_calls, "tools": round(t_tools, 1), "tool_names": list(used),
+                             "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role,
+                             "at": time.strftime("%H:%M")})
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
                                  "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role})

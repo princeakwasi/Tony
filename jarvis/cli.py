@@ -300,6 +300,8 @@ def _doctor(config_path: str | None = None) -> int:
 
 def _doctor_earning(cfg: dict) -> None:
     from jarvis.integrations.earn_check import earning_checks
+    from jarvis.llm.router import free_local_memory
+    free_local_memory()   # the model test loaded the local model: give the memory back
 
     console.print("\n[bold]Earning pipeline[/bold] (blog, sharing, AdSense)")
     style = {"OK": "green", "FAIL": "red", "TODO": "yellow", "INFO": "dim"}
