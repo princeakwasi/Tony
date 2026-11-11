@@ -136,11 +136,12 @@ def test_publish_to_blogger_and_share(ctx, signed_in, monkeypatch):
     monkeypatch.setattr(blog.httpx, "request", fake_request)
     monkeypatch.setattr(social, "post_to_facebook_page", lambda m, l, page, v: f"https://www.facebook.com/{page}_1")
     monkeypatch.setattr(social, "post_to_x", lambda t, l: (_ for _ in ()).throw(social.SocialError("X not set up")))
+    ctx.config["blog"]["facebook_share"] = "page"      # a Page someone chose explicitly
     p = blog.BlogPublish(ctx)
     desc = p.describe_call({"draft_id": pid})
     assert p.risky and "Blogger, Facebook Page, X" in desc and "Cedi story" in desc and "draft-1.html" in desc
     out = p.run(draft_id=pid)
-    assert "Published: https://myblog.blogspot.com" in out and "Facebook: https://www.facebook.com/999_1" in out and "X: not shared" in out
+    assert "Published: https://myblog.blogspot.com" in out and "Facebook Page: https://www.facebook.com/999_1" in out and "X: not shared" in out
     m, url, headers, body = calls[0]
     assert m == "POST" and url.endswith("/blogs/123/posts/") and headers["Authorization"] == "Bearer AT" and body["labels"] == ["Ghana"]
     assert personal(ctx.memory).get_blog_post(pid)["status"] == "published"
@@ -726,3 +727,20 @@ def test_draft_limit_questions_get_the_truth_not_the_model(ctx, signed_in):
     for q in ("why can you only send 5 drafts a day to blogger?", "how many drafts are waiting", "what's the blogger limit"):
         assert re.search(blog.BlogQueueStatus.direct, q, re.I), q
     assert not re.search(blog.BlogQueueStatus.direct, "write a blog draft about the Black Stars", re.I)
+
+
+def test_publishing_shares_to_your_own_profile_by_default(ctx, signed_in, monkeypatch):
+    import webbrowser
+    pid = personal(ctx.memory).add_blog_draft(topic="t", title="Cedi story", html="<p>x</p>", labels="[]", social="Teaser", warnings="")
+    monkeypatch.setattr(blog.httpx, "request", lambda method, url, **kw: httpx.Response(
+        200, json={"id": "p1", "url": "https://myblog.blogspot.com/cedi.html"}, request=httpx.Request(method, url)))
+    monkeypatch.setattr(social, "post_to_facebook_page", lambda *a: (_ for _ in ()).throw(AssertionError("no Page posts")))
+    monkeypatch.setattr(social, "post_to_x", lambda t, l: (_ for _ in ()).throw(social.SocialError("X not set up")))
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda u: opened.append(u) or True)
+    ctx.config["blog"].pop("facebook_share", None)
+    out = blog.BlogPublish(ctx).run(draft_id=pid)
+    assert opened == ["https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fmyblog.blogspot.com%2Fcedi.html"]
+    assert "Facebook (your profile): opened Facebook's share page" in out and "Click Post" in out
+    with pytest.raises(blog.SkillError, match="own profile"):
+        blog.ShareToFacebook(ctx).run(message="hi")

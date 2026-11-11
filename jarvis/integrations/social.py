@@ -72,3 +72,30 @@ def post_to_facebook_page(message: str, link: str, page_id: str, api_version: st
         raise SocialError(f"Facebook rejected the post ({r.status_code}): {r.text[:300]}")
     pid = r.json().get("id", "")
     return f"https://www.facebook.com/{pid}" if pid else "posted"
+
+
+def facebook_share_link(url: str) -> str:
+    """Facebook's own share page for a link: opened while signed in, the user just clicks Post (their own profile)."""
+    return "https://www.facebook.com/sharer/sharer.php?u=" + quote(url, safe="")
+
+
+def share_to_own_profile(teaser: str, url: str, open_browser: bool = True) -> str:
+    """Apps can't post to a personal Facebook profile (Meta removed that in 2018). Instead: copy the teaser, open
+    Facebook's share page for the link in the user's own browser, and let them click Post."""
+    link = facebook_share_link(url)
+    copied = False
+    try:
+        import pyperclip
+        pyperclip.copy(f"{teaser} {url}".strip())
+        copied = True
+    except Exception:
+        pass
+    opened = False
+    if open_browser:
+        try:
+            import webbrowser
+            opened = webbrowser.open(link)
+        except Exception:
+            pass
+    return (("opened Facebook's share page in your browser" if opened else f"share it here: {link}")
+            + (" (the teaser is copied: paste it as the caption)" if copied else "") + ". Click Post to share it on your profile.")

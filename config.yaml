@@ -166,6 +166,9 @@ blog:
   post_by_email: ""              # Blogger > Settings > Email > 'Post using email' address (secret; set with jarvis set)
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording
   min_originality: 97            # blog_publish refuses drafts below this % original
+  facebook_share: personal       # personal = your own profile: Tony opens Facebook's share page and you click Post
+                                 #   (Facebook lets no app post to a profile by itself) | page = post to a Page you
+                                 #   manage (jarvis facebook-setup) | off
   facebook_page_id: ""           # token goes in env FACEBOOK_PAGE_TOKEN
   facebook_api_version: v27.0
   adsense_account: ""            # optional, e.g. accounts/pub-1234567890; auto-detected if empty

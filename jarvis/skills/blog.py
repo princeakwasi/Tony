@@ -1014,11 +1014,16 @@ class BlogPublish(Skill):
         lines = [f"Already published in Blogger: {url}" if already_live else f"Published: {url}"]
         shares = {}
         teaser = p["social"] or p["title"]
-        if share_facebook:
+        fb_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower()
+        if share_facebook and fb_mode == "personal":
+            link = social.facebook_share_link(url)
+            shares["facebook"] = link
+            lines.append("Facebook (your profile): " + social.share_to_own_profile(teaser, url))
+        elif share_facebook and fb_mode == "page":
             try:
                 shares["facebook"] = social.post_to_facebook_page(teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
                                                                   blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
-                lines.append(f"Facebook: {shares['facebook']}")
+                lines.append(f"Facebook Page: {shares['facebook']}")
             except social.SocialError as e:
                 lines.append(f"Facebook: not shared ({e})")
         if share_x:
@@ -1057,6 +1062,9 @@ class ShareToFacebook(Skill):
         return f"post to your Facebook Page: {args.get('message')} {args.get('link', '')}"
 
     def run(self, message: str, link: str = "") -> str:
+        if str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower() != "page":
+            raise SkillError("Facebook is set to share on the user's own profile, not a Page (apps can't post to a "
+                             "profile: blog_publish opens Facebook's share page for them to click Post)")
         try:
             return "Posted: " + social.post_to_facebook_page(message, link, blog_cfg(self.ctx).get("facebook_page_id", ""),
                                                              blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))

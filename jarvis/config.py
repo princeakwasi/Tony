@@ -159,6 +159,20 @@ def set_env_value(name: str, value: str, path: str | Path | None = None) -> Path
     return p
 
 
+def remove_env_value(name: str, path: str | Path | None = None) -> bool:
+    """Delete NAME from ~/.jarvis/env (and this process). -> whether it was there."""
+    p = Path(path).expanduser() if path else env_file_path()
+    os.environ.pop(name, None)
+    if not p.is_file():
+        return False
+    lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    keep = [ln for ln in lines if ln.split("=", 1)[0].strip().removeprefix("export ").strip() != name]
+    if len(keep) == len(lines):
+        return False
+    p.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    return True
+
+
 def user_config_path() -> Path:
     """Personal settings, kept out of the code folder so `git pull` never conflicts with them."""
     return Path(os.environ.get("JARVIS_USER_CONFIG", "~/.jarvis/config.yaml")).expanduser()

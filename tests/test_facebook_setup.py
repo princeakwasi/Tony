@@ -48,7 +48,7 @@ def test_single_page_is_saved(monkeypatch, tmp_path):
     http = FakeHTTP({EXCHANGE: (200, {"access_token": "LONG"}),
                      ACCOUNTS: (200, {"data": [{"id": "555", "name": "Story Hub", "access_token": "PAGE_TOKEN",
                                                 "tasks": ["CREATE_CONTENT", "MANAGE"]}]})})
-    code, out = _run(http, ["123"], ["secret", "SHORT"], monkeypatch, tmp_path)
+    code, out = _run(http, ["123", "y"], ["secret", "SHORT"], monkeypatch, tmp_path)
     assert code == 0 and "share to the Page 'Story Hub'" in out
     assert "FACEBOOK_PAGE_TOKEN=PAGE_TOKEN" in (tmp_path / "env").read_text()
     assert load_config()["blog"]["facebook_page_id"] == "555"
@@ -86,12 +86,12 @@ APP = "https://graph.facebook.com/v27.0/app"
 def test_app_id_is_taken_from_the_token_when_typed_wrong(monkeypatch, tmp_path):
     http = FakeHTTP({APP: (200, {"id": "1234567890", "name": "Tony"}), EXCHANGE: (200, {"access_token": "LONG"}),
                      ACCOUNTS: (200, {"data": [{"id": "555", "name": "Story Hub", "access_token": "PAGE_TOKEN"}]})})
-    code, out = _run(http, ["abc-secret-pasted-here"], ["secret", "SHORT"], monkeypatch, tmp_path)
+    code, out = _run(http, ["abc-secret-pasted-here", "y"], ["secret", "SHORT"], monkeypatch, tmp_path)
     assert code == 0 and "isn't the app this token belongs to" in out
     assert http.calls[1][1]["client_id"] == "1234567890"
     http2 = FakeHTTP({APP: (200, {"id": "1234567890", "name": "Tony"}), EXCHANGE: (200, {"access_token": "LONG"}),
                       ACCOUNTS: (200, {"data": [{"id": "555", "name": "Story Hub", "access_token": "PAGE_TOKEN"}]})})
-    code, out = _run(http2, [""], ["secret", "SHORT"], monkeypatch, tmp_path)     # Enter = work it out
+    code, out = _run(http2, ["", "y"], ["secret", "SHORT"], monkeypatch, tmp_path)     # Enter = work it out
     assert code == 0 and http2.calls[1][1]["client_id"] == "1234567890"
 
 
@@ -106,3 +106,15 @@ def test_wrong_secret_says_which_field(monkeypatch, tmp_path):
                      EXCHANGE: (400, {"error": {"message": "Error validating client secret."}})})
     code, out = _run(http, ["123"], ["bad", "SHORT"], monkeypatch, tmp_path)
     assert code == 1 and "App Secret doesn't match" in out
+
+
+def test_the_only_page_must_be_confirmed_and_can_be_disconnected(monkeypatch, tmp_path):
+    http = FakeHTTP({EXCHANGE: (200, {"access_token": "LONG"}),
+                     ACCOUNTS: (200, {"data": [{"id": "9", "name": "PCG Congregation", "access_token": "CHURCH"}]})})
+    code, out = _run(http, ["123", "n"], ["secret", "SHORT"], monkeypatch, tmp_path)
+    assert code == 1 and "Not linked" in out and not (tmp_path / "env").exists()
+    (tmp_path / "env").write_text("GROQ_API_KEY=g\nFACEBOOK_PAGE_TOKEN=CHURCH\n")
+    said = []
+    assert fb.disconnect(say=said.append) == 0
+    assert (tmp_path / "env").read_text() == "GROQ_API_KEY=g\n" and "Disconnected" in said[0]
+    assert load_config()["blog"]["facebook_share"] == "personal" and load_config()["blog"]["facebook_page_id"] == ""

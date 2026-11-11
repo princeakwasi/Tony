@@ -78,7 +78,7 @@ def test_nothing_set_up_gives_clear_next_steps(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     cfg = {"google": {"client_secret": str(tmp_path / "none.json"), "token": str(tmp_path / "none2.json")}}
     checks = earn_check.earning_checks(cfg, FakeHTTP({}))
-    assert _statuses(checks) == [("TODO", "google"), ("TODO", "facebook"), ("TODO", "x")]
+    assert _statuses(checks) == [("TODO", "google"), ("OK", "facebook"), ("TODO", "x")]   # own profile needs no setup
 
 
 def test_signed_in_lists_blogs_and_suggests_set_command(tmp_path, monkeypatch):
@@ -146,7 +146,7 @@ def test_blogger_api_disabled_explains_fix(tmp_path):
 def test_facebook_token_without_page_id_suggests_it(monkeypatch):
     monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "tok")
     http = FakeHTTP({"https://graph.facebook.com/v27.0/me": (200, {"id": "555", "name": "Akwasi News Page"})})
-    (status, _, detail), = earn_check.facebook_checks({"blog": {}}, http)
+    (status, _, detail), = earn_check.facebook_checks({"blog": {"facebook_share": "page"}}, http)
     assert status == "TODO" and "jarvis set blog.facebook_page_id 555" in detail
 
 

@@ -94,6 +94,9 @@ def run(ask: Callable[[str], str], ask_secret: Callable[[str], str], say: Callab
         return 1
     if len(found) == 1:
         page = found[0]
+        if ask(f"Share to the Page '{page['name']}'? (y/n): ").strip().lower() not in ("y", "yes"):
+            say("Not linked. Nothing was saved.")
+            return 1
     else:
         for i, p in enumerate(found, 1):
             say(f"  {i}. {p['name']}")
@@ -106,6 +109,18 @@ def run(ask: Callable[[str], str], ask_secret: Callable[[str], str], say: Callab
         say(f"Warning: your role on '{page['name']}' may not allow posting (tasks: {page.get('tasks')}).")
     env = set_env_value("FACEBOOK_PAGE_TOKEN", page["access_token"])
     set_user_setting("blog.facebook_page_id", str(page["id"]))
+    set_user_setting("blog.facebook_share", "page")
     say(f"Saved. Tony will share to the Page '{page['name']}'. The Page token is in {env} and doesn't expire.")
     say("Check with:  jarvis doctor   (Earning pipeline -> facebook)")
+    return 0
+
+
+def disconnect(say: Callable[[str], None] = print) -> int:
+    """`jarvis facebook-setup off`: forget the Page and go back to sharing on your own profile."""
+    from jarvis.config import remove_env_value, set_user_setting
+    had = remove_env_value("FACEBOOK_PAGE_TOKEN")
+    set_user_setting("blog.facebook_page_id", "")
+    set_user_setting("blog.facebook_share", "personal")
+    say(("Disconnected the Facebook Page (its token is deleted). " if had else "No Page was linked. ")
+        + "When you publish, Tony now opens Facebook's share page so you can post it on your own profile.")
     return 0

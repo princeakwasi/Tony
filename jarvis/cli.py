@@ -622,6 +622,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         console.print(f"[green]Saved[/green] {argv[1]} in {path}. Restart Tony to use it.")
         return 0
+    if argv[:2] == ["facebook-setup", "off"]:
+        from jarvis.integrations.facebook_setup import disconnect
+        return disconnect()
     if argv[:1] == ["facebook-setup"]:
         import getpass
 

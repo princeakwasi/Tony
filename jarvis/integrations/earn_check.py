@@ -122,6 +122,12 @@ def facebook_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:
     b = cfg.get("blog", {}) or {}
     page_id = str(b.get("facebook_page_id") or "").strip()
     ver = b.get("facebook_api_version", "v27.0")
+    mode = str(b.get("facebook_share", "personal")).lower()
+    if mode == "personal":
+        return [("OK", "facebook", "shares go to your own profile: Tony opens Facebook's share page, you click Post"
+                 + (" (a Page token is still saved: remove it with  jarvis facebook-setup off)" if token else ""))]
+    if mode == "off":
+        return [("OK", "facebook", "sharing is off")]
     if not token:
         return [("TODO", "facebook", "not linked yet: run  jarvis facebook-setup  (optional: only for sharing to a Page)")]
     r = http.get(f"https://graph.facebook.com/{ver}/{page_id or 'me'}", params={"fields": "id,name", "access_token": token},
