@@ -336,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
                "audio/mpeg": "mp3"}.get(ctype, "webm")
         from jarvis.speech import TranscriptionError, transcribe
         try:
-            text = transcribe(audio, f"voice.{ext}", self.dash.app.cfg)
+            text = transcribe(audio, f"voice.{ext}", self.dash.app.cfg, timeout=15, allow_local=False)   # live: fail fast
         except TranscriptionError as e:
             log.warning("dashboard transcription failed: %s", e)
             return self._json({"error": str(e)}, 502)

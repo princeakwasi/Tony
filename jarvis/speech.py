@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -14,7 +15,9 @@ class TranscriptionError(RuntimeError):
     pass
 
 
-def transcribe(audio: bytes, filename: str, cfg: dict[str, Any]) -> str:
+def transcribe(audio: bytes, filename: str, cfg: dict[str, Any], timeout: float = 60, allow_local: bool = True) -> str:
+    """`timeout`/`allow_local=False` are for live talking (the dashboard): answer fast or fail fast, never sit for
+    minutes loading a local model on the CPU."""
     sp = {"provider": "groq", "model": "whisper-large-v3-turbo", "local_model": "base", "language": None, "prompt": "", **cfg.get("speech", {})}
     errors = []
     prov = cfg.get("providers", {}).get(sp["provider"])
@@ -25,19 +28,30 @@ def transcribe(audio: bytes, filename: str, cfg: dict[str, Any]) -> str:
             try:
                 from openai import OpenAI
 
-                client = OpenAI(base_url=prov["base_url"], api_key=key, timeout=60, max_retries=1)
+                client = OpenAI(base_url=prov["base_url"], api_key=key, timeout=timeout, max_retries=0 if timeout < 60 else 1)
                 kw = {"language": sp["language"]} if sp["language"] else {}
                 if sp["prompt"]:
                     kw["prompt"] = sp["prompt"]   # spelling hints for names Whisper tends to get wrong
-                r = client.audio.transcriptions.create(model=sp["model"], file=(filename, audio), **kw)
-                text = (getattr(r, "text", "") or "").strip()
-                if text:
-                    return text
-                errors.append(f"{sp['provider']}: empty transcript")
+                models = [sp["model"]] + [m for m in sp.get("backup_models", ["whisper-large-v3"]) if m != sp["model"]]
+                for model in models:   # a busy/limited model: the other one has its own allowance
+                    try:
+                        r = client.audio.transcriptions.create(model=model, file=(filename, audio), **kw)
+                    except Exception as e:
+                        errors.append(f"{sp['provider']}/{model}: {e}")
+                        if not re.search(r"429|rate|limit|503|overloaded|timed? ?out", str(e), re.I):
+                            break   # a bad key or bad audio won't get better with another model
+                        continue
+                    text = (getattr(r, "text", "") or "").strip()
+                    if text:
+                        return text
+                    errors.append(f"{sp['provider']}/{model}: empty transcript")
+                    break
             except Exception as e:
                 errors.append(f"{sp['provider']}: {e}")
         else:
             errors.append(f"{sp['provider']}: {env} not set")
+    if not allow_local:
+        raise TranscriptionError("couldn't transcribe (" + "; ".join(errors)[:300] + ")")
     try:
         from faster_whisper import WhisperModel  # optional dependency
 

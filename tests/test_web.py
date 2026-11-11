@@ -253,7 +253,7 @@ def test_transcribe_endpoint_for_hold_space_talk(server, monkeypatch):
     import jarvis.speech as speech
     seen = {}
 
-    def fake(audio, filename, cfg):
+    def fake(audio, filename, cfg, **kw):
         seen.update(n=len(audio), filename=filename)
         return "What's the weather in Kumasi?"
 
@@ -262,7 +262,7 @@ def test_transcribe_endpoint_for_hold_space_talk(server, monkeypatch):
                    headers={"Content-Type": "audio/webm;codecs=opus"}, timeout=5)
     assert r.json() == {"text": "What's the weather in Kumasi?"} and seen == {"n": 2000, "filename": "voice.webm"}
 
-    def broken(audio, filename, cfg):
+    def broken(audio, filename, cfg, **kw):
         raise speech.TranscriptionError("groq: GROQ_API_KEY not set")
 
     monkeypatch.setattr(speech, "transcribe", broken)
@@ -283,3 +283,37 @@ def test_dashboard_task_buttons_tick_and_remove_without_the_model(server):
     assert post({"id": "x", "action": "delete"}).status_code == 400 and post({"id": a, "action": "boom"}).status_code == 400
     hud = httpx.get(srv.url + "/?theme=hud", timeout=5).text
     assert 'data-act="delete"' in hud and "/api/task" in hud
+
+
+def test_live_transcription_fails_fast_and_tries_the_backup_model(monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from jarvis import speech
+    tried = []
+
+    class Transcriptions:
+        def create(self, model, file, **kw):
+            tried.append(model)
+            if model == "whisper-large-v3-turbo":
+                raise RuntimeError("Error code: 429 - rate limit reached")
+            return types.SimpleNamespace(text="what's the weather")
+
+    class OpenAI:
+        def __init__(self, timeout, max_retries, **k):
+            assert timeout == 15 and max_retries == 0
+            self.audio = types.SimpleNamespace(transcriptions=Transcriptions())
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=OpenAI))
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    cfg = {"providers": {"groq": {"base_url": "u", "api_key_env": "GROQ_API_KEY"}}}
+    assert speech.transcribe(b"a", "v.webm", cfg, timeout=15, allow_local=False) == "what's the weather"
+    assert tried == ["whisper-large-v3-turbo", "whisper-large-v3"]
+
+    class Down(Transcriptions):
+        def create(self, model, file, **kw):
+            raise RuntimeError("Error code: 401 - invalid api key")
+    OpenAI.__init__ = lambda self, timeout, max_retries, **k: setattr(self, "audio", types.SimpleNamespace(transcriptions=Down()))
+    with pytest.raises(speech.TranscriptionError, match="401"):
+        speech.transcribe(b"a", "v.webm", cfg, timeout=15, allow_local=False)   # no slow local fallback while talking

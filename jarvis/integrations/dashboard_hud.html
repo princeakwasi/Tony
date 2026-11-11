@@ -464,12 +464,15 @@ async function pttSend(me){
   if(PTT!==me)return;pttMicLater();
   const live=(me.final+" "+me.interim).trim();
   if(Date.now()-me.t0<700&&!live){pttDone(me,"");return;}   // just a tap
-  $("prompt").textContent="Transcribing…";
   const blob=new Blob(me.chunks,{type:(me.rec&&me.rec.mimeType)||"audio/webm"});
-  let text="";
-  try{const r=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":blob.type},body:blob});
+  let text="";const t0=Date.now();
+  const tick=setInterval(()=>{$("prompt").textContent="Transcribing… "+Math.round((Date.now()-t0)/1000)+"s";},500);
+  $("prompt").textContent="Transcribing…";
+  const stop=new AbortController();const guard=setTimeout(()=>stop.abort(),35000);   // never wait forever
+  try{const r=await fetch("/api/transcribe",{method:"POST",headers:{"Content-Type":blob.type},body:blob,signal:stop.signal});
     const j=await r.json();text=(j.text||"").trim();if(!text)me.err=j.error||"empty";}
-  catch(e){me.err="offline";}
+  catch(e){me.err=(e&&e.name==="AbortError")?"Transcription took too long (the speech service is busy). Try again, or type.":"offline";}
+  finally{clearInterval(tick);clearTimeout(guard);}
   if(!text&&live)text=live;   // Whisper unavailable: use what Edge heard
   pttDone(me,text);}
 function pttDone(me,text){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
