@@ -158,8 +158,10 @@ blog:
   drafts_per_day: 1
   export_folder: Blogger         # every draft is also saved as a .txt file in this folder on your Desktop ("" = off)
   save_to_blogger: true           # also save each draft privately in Blogger, so you can review/edit it there
-  blogger_saves_per_day: 5       # max drafts sent into Blogger per 24h (a burst got the new blog flagged by Google)
-  blogger_save_spacing_seconds: 120   # pause between drafts sent into Blogger
+  auto_sync: true                # drafts waiting on this computer go into Blogger by themselves, at the pace below
+  blogger_saves_per_day: 12      # max drafts sent into Blogger per 24h (a BURST got the new blog flagged by Google;
+                                 #   a steady drip is far safer. Raise carefully: jarvis set blog.blogger_saves_per_day 20)
+  blogger_save_spacing_seconds: 1200  # at least 20 minutes between drafts sent into Blogger
   save_method: auto              # auto = Blogger API, falling back to email if Google refuses | api | email
   post_by_email: ""              # Blogger > Settings > Email > 'Post using email' address (secret; set with jarvis set)
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording

@@ -636,7 +636,7 @@ def test_sync_sends_local_drafts_to_blogger(ctx, signed_in, monkeypatch):
     b = pd.add_blog_draft(topic="b", title="Newer", html="<p>b</p>", social="", warnings="")
     pd.update_blog_post(b, remote_id="already")  # already in Blogger: skipped
     c = pd.add_blog_draft(topic="c", title="Newest", html="<p>c</p>", social="", warnings="")
-    monkeypatch.setattr(blog, "pace_blogger_saves", lambda ctx: None)
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=10, blogger_save_spacing_seconds=0)
     sent = []
     monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
     out = blog.BlogSyncDrafts(ctx).run()
@@ -669,3 +669,50 @@ def test_export_existing_drafts(ctx, tmp_path):
     names = sorted(p.name for p in (tmp_path / "Desktop" / "Blogger").glob("*.txt"))
     assert names == ["001 - Sarkodie New album.txt", "002 - Second.txt"]  # unsafe filename characters removed
     assert "Saved 2 draft(s)" in out
+
+
+def test_sync_never_blocks_and_tells_the_real_schedule(ctx, signed_in, monkeypatch):
+    pd = personal(ctx.memory)
+    for i in range(4):
+        pd.add_blog_draft(topic=str(i), title=f"Story {i}", html="<p>x</p>", social="", warnings="")
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=3, blogger_save_spacing_seconds=1200)
+    sent = []
+    monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
+    monkeypatch.setattr(blog.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("must not wait")))
+    out = blog.BlogSyncDrafts(ctx).run()
+    assert sent == ["Story 3"] and "Sent 1 draft(s)" in out            # one now; the spacing holds the rest
+    assert "3 draft(s) are waiting" in out and "automatically" in out and "in about 20 minutes" in out
+    assert blog.sync_next_draft(ctx) is None                           # not time yet: nothing sent, nothing raised
+
+
+def test_drafts_drip_into_blogger_by_themselves(ctx, signed_in, monkeypatch):
+    from jarvis.runtime import Runtime
+    pd = personal(ctx.memory)
+    for i in range(3):
+        pd.add_blog_draft(topic=str(i), title=f"Story {i}", html="<p>x</p>", social="", warnings="")
+    clock = {"t": 1_000_000.0}
+    monkeypatch.setattr(blog.time, "time", lambda: clock["t"])
+    ctx.config.setdefault("blog", {}).update(blogger_blog_id="1", blogger_saves_per_day=2, blogger_save_spacing_seconds=1200)
+    sent = []
+    monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
+
+    class App:
+        cfg, memory, router = ctx.config, ctx.memory, None
+    said = []
+    rt = Runtime(App(), [])
+    rt.say = lambda text, **k: said.append(text)
+    rt._start_blog_drip(interval=3600)
+    rt._blog_drip_tick()
+    assert sent == ["Story 2"]
+    rt._blog_drip_tick()                                               # a minute later: too soon
+    assert sent == ["Story 2"]
+    clock["t"] += 1300
+    rt._blog_drip_tick()
+    assert sent == ["Story 2", "Story 1"]
+    clock["t"] += 1300
+    rt._blog_drip_tick()                                               # daily cap of 2 reached
+    assert len(sent) == 2
+    clock["t"] += 86400
+    rt._blog_drip_tick()
+    assert sent == ["Story 2", "Story 1", "Story 0"] and any("All your blog drafts are now in Blogger" in s for s in said)
+    rt.stop()

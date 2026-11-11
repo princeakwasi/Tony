@@ -707,34 +707,30 @@ class BlogDraftBatch(Skill):
 
 class BlogSyncDrafts(Skill):
     name = "blog_sync_drafts"
-    description = ("Send drafts that are only saved on this computer into Blogger as private drafts (e.g. ones kept "
-                   "locally while Blogger was refusing, or over the daily limit), newest first, respecting the pacing "
-                   "limits. Set oldest_first to send the oldest instead.")
+    description = ("Send drafts that are only saved on this computer into Blogger as private drafts, newest first, and "
+                   "report how many are waiting and when the next goes. Tony ALSO does this automatically in the "
+                   "background at a steady pace; this tool's reply says the real schedule, so repeat that, never "
+                   "invent one. Set oldest_first to send the oldest instead.")
     keywords = "send save sync upload push drafts to blogger local drafts not saved"
     parameters = {"type": "object", "properties": {"max": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
                                                    "oldest_first": {"type": "boolean", "default": False}}}
 
     def run(self, max: int = 5, oldest_first: bool = False) -> str:
-        pd = personal(self.ctx.memory)
-        local = [p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")]  # newest first: news goes stale
-        local = (local[::-1] if oldest_first else local)[:max]
-        if not local:
+        if not local_only_drafts(self.ctx):
             return "Every draft is already in Blogger (or there are no drafts)."
         done, notes = [], []
-        for p in local:
+        for _ in range(max):
             try:
-                saved = save_blogger_draft(self.ctx, p["title"], p["html"], json.loads(p["labels"] or "[]"))
+                r = sync_next_draft(self.ctx, oldest_first)   # never waits: sends only if the pacing allows it now
             except SkillError as e:
-                notes.append(f"Stopped at draft #{p['id']}: {e}")
+                notes.append(f"Blogger refused: {e}")
                 break
-            if saved["id"]:
-                pd.update_blog_post(p["id"], remote_id=saved["id"])
-                done.append(f"- #{p['id']} {p['title']}: {blogger_edit_url(self.ctx, saved['id'])}")
-            else:
-                done.append(f"- #{p['id']} {p['title']}: sent by email, appears in Blogger drafts shortly")
-        left = len([p for p in pd.blog_posts("draft", limit=50) if not p.get("remote_id")])
-        return "\n".join(([f"Sent {len(done)} draft(s) to Blogger:"] + done if done else ["No drafts sent."]) + notes
-                         + ([f"{left} draft(s) still only on this computer."] if left else []))
+            if r is None:
+                break
+            where = blogger_edit_url(self.ctx, r["remote"]) if r["remote"] else "sent by email, appears in Blogger drafts shortly"
+            done.append(f"- #{r['id']} {r['title']}: {where}")
+        head = [f"Sent {len(done)} draft(s) to Blogger:"] + done if done else ["No draft sent just now."]
+        return "\n".join(head + notes + [sync_schedule_text(self.ctx)])
 
 
 # ------------------------------------------------------------------- publishing
@@ -826,9 +822,10 @@ def _save_log(ctx) -> list[float]:
         return []
 
 
-def pace_blogger_saves(ctx, now=time.time, sleep=time.sleep) -> None:
+def pace_blogger_saves(ctx, now=None, sleep=None) -> None:
     """Google flags a new blog that gets many posts quickly ("Verify your info", then 403 for every app). Keep to
     blog.blogger_saves_per_day per 24h and blog.blogger_save_spacing_seconds between saves."""
+    now, sleep = now or time.time, sleep or time.sleep
     if not getattr(ctx, "memory", None):
         return
     cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 5))
@@ -837,12 +834,67 @@ def pace_blogger_saves(ctx, now=time.time, sleep=time.sleep) -> None:
     if cap and len(log_) >= cap:
         wait_h = (min(log_) + 86400 - now()) / 3600
         raise SkillError(f"daily Blogger limit reached ({cap} drafts per 24 hours, to avoid Google's anti-spam block). "
-                         f"Kept on this computer; in about {wait_h:.0f}h ask me to send my drafts to Blogger")
+                         f"Kept on this computer; it goes into Blogger automatically in about {wait_h:.0f}h "
+                         "(raise the limit with: jarvis set blog.blogger_saves_per_day 20)")
     if log_ and now() - max(log_) < gap:
         sleep(gap - (now() - max(log_)))
 
 
-def record_blogger_save(ctx, now=time.time) -> None:
+def next_save_in(ctx, now=None) -> float:
+    """Seconds until another draft may go into Blogger under the pacing rules (0 = now)."""
+    now = now or time.time
+    if not getattr(ctx, "memory", None):
+        return 0.0
+    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 5))
+    gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
+    log_ = [t for t in _save_log(ctx) if t > now() - 86400]
+    wait = 0.0
+    if cap and len(log_) >= cap:
+        wait = sorted(log_)[len(log_) - cap] + 86400 - now()
+    if log_:
+        wait = max(wait, max(log_) + gap - now())
+    return max(0.0, wait)
+
+
+def local_only_drafts(ctx, oldest_first: bool = False) -> list[dict]:
+    drafts = [p for p in personal(ctx.memory).blog_posts("draft", limit=200) if not p.get("remote_id")]   # newest first
+    return drafts[::-1] if oldest_first else drafts
+
+
+def sync_next_draft(ctx, oldest_first: bool = False) -> dict | None:
+    """Send ONE waiting draft into Blogger if the pacing allows it right now. -> {"id", "title", "left", "via"} or None
+    when there is nothing to send or it isn't time yet. Raises SkillError when Blogger refuses."""
+    waiting = local_only_drafts(ctx, oldest_first)
+    if not waiting or next_save_in(ctx) > 0:
+        return None
+    p = waiting[0]
+    saved = save_blogger_draft(ctx, p["title"], p["html"], json.loads(p["labels"] or "[]"))
+    if saved["id"]:
+        personal(ctx.memory).update_blog_post(p["id"], remote_id=saved["id"])
+    else:   # sent by email: Blogger shows it shortly; don't send it twice
+        personal(ctx.memory).update_blog_post(p["id"], remote_id="emailed")
+    return {"id": p["id"], "title": p["title"], "left": len(waiting) - 1, "via": saved["via"], "remote": saved["id"]}
+
+
+def sync_schedule_text(ctx) -> str:
+    """Plain words: how many drafts are waiting and how the automatic sending works."""
+    b = blog_cfg(ctx)
+    left = len(local_only_drafts(ctx))
+    if not left:
+        return "Every draft is already in Blogger."
+    cap, gap = int(b.get("blogger_saves_per_day", 5)), float(b.get("blogger_save_spacing_seconds", 120))
+    wait = next_save_in(ctx)
+    when = "now" if wait <= 0 else (f"in about {wait / 60:.0f} minutes" if wait < 5400 else f"in about {wait / 3600:.1f} hours")
+    auto = b.get("auto_sync", True)
+    pace = f"one every {gap / 60:.0f} minutes, up to {cap} a day" if gap >= 60 else f"up to {cap} a day"
+    return (f"{left} draft(s) are waiting on this computer. " +
+            (f"I send them into Blogger automatically while I'm running ({pace}, so Google doesn't see a burst); the "
+             f"next one goes {when}." if auto else f"Automatic sending is off; the next one can go {when}.")
+            + f" At this pace that's about {max(1, -(-left // max(1, cap)))} day(s).")
+
+
+def record_blogger_save(ctx, now=None) -> None:
+    now = now or time.time
     if getattr(ctx, "memory", None):
         log_ = [t for t in _save_log(ctx) if t > now() - 86400] + [now()]
         ctx.memory.kv_set("blog:blogger_saves", json.dumps(log_))

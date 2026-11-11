@@ -53,6 +53,8 @@ class Runtime:
             job = DailyJob(b["time"], self.brief_now, "~/.jarvis/brief_last", until=b.get("until") or None)
             job.start()
             self._stoppers.append(job.stop)
+        if self.app.cfg.get("blog", {}).get("auto_sync", True):
+            self._start_blog_drip()
         blog_at = self.app.cfg.get("blog", {}).get("daily_draft_time")
         if blog_at:
             job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")
@@ -71,6 +73,49 @@ class Runtime:
         self.app.memory.kv_set("brief:today", json.dumps({"date": dt.date.today().isoformat(), "text": b["text"],
                                                          "speech": b["speech"]}))
         self.say(b["text"], alert=True, speech=b["speech"])
+
+    def _start_blog_drip(self, interval: float = 60) -> None:
+        """Drafts waiting on this computer go into Blogger by themselves, one at a time at the configured pace
+        (a steady drip looks nothing like the burst that got the blog flagged)."""
+        import threading
+
+        stop = threading.Event()
+        state = {"backoff_until": 0.0, "told": False}
+
+        def tick() -> None:
+            import time
+
+            from jarvis.skills.base import SkillContext, SkillError
+            from jarvis.skills.blog import blog_cfg, local_only_drafts, sync_next_draft
+            ctx = SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            if not blog_cfg(ctx).get("blogger_blog_id") or time.time() < state["backoff_until"]:
+                return
+            try:
+                r = sync_next_draft(ctx)
+            except SkillError as e:
+                state["backoff_until"] = time.time() + 6 * 3600   # Blogger said no: don't hammer it
+                if not state["told"]:
+                    state["told"] = True
+                    self.say(f"📤 I couldn't send a draft into Blogger ({str(e)[:160]}). I'll try again in a few hours.",
+                             alert=False, remember=False)
+                return
+            if r is None:
+                return
+            state["told"] = False
+            log.info("blog drip: draft #%s sent to Blogger, %s left", r["id"], r["left"])
+            if r["left"] == 0 and not local_only_drafts(ctx):
+                self.say("📤 All your blog drafts are now in Blogger, ready for you to review.", alert=False, remember=False)
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    tick()
+                except Exception:
+                    log.exception("blog drip failed")
+
+        self._blog_drip_tick = tick
+        threading.Thread(target=loop, daemon=True, name="blog-drip").start()
+        self._stoppers.append(stop.set)
 
     def _blog_job(self) -> None:
         from jarvis.blog_daily import run_daily
