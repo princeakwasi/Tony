@@ -112,3 +112,68 @@ class ReplaceMemory(Skill):
             raise SkillError(f"no memory with id {missing}")
         new_id = m.supersede_facts(old_ids, new_fact, source="explicit")
         return f"Updated: replaced {', '.join(f'#{i}' for i in old_ids)} with #{new_id} \"{new_fact}\"."
+
+
+def _drop_from_open(summary: str, words: list[str]) -> tuple[str, int]:
+    """Remove items mentioning all `words` from a summary's 'Still open:' part. -> (new summary, items removed)."""
+    import re
+    m = re.search(r"(Still open:)(.*)$", summary or "", re.S | re.I)
+    if not m:
+        return summary, 0
+    items = [i.strip() for i in re.split(r";|\n|•|(?<=\.)\s+(?=[A-Z])", m.group(2)) if i.strip(" .-")]
+    keep = [i for i in items if not all(w in i.lower() for w in words)] if words else []
+    removed = len(items) - len(keep)
+    if not removed:
+        return summary, 0
+    rest = "; ".join(i.strip(" .") for i in keep if i.strip(" .").lower() != "nothing") or "nothing"
+    return summary[:m.start()] + f"Still open: {rest}.", removed
+
+
+class ClosePending(Skill):
+    name = "close_pending"
+    description = ("Drop something Tony keeps bringing up as unfinished or pending (an old goal, a reminder of a problem, "
+                   "a 'still open' item) because the user says it's done, fixed or no longer needed. Removes it from "
+                   "the open items of past conversations and from long-term memory. Give words that describe it, "
+                   "e.g. 'file path'. Use all=true to clear every open item.")
+    keywords = "done fixed resolved drop forget stop mentioning pending open item goal no longer needed close it"
+    triggers = (r"\b(stop|don'?t|quit)\b.*\b(mention|asking|bringing|remind)|\b(already|is|was|it'?s) (done|fixed|resolved|sorted)\b"
+                r"|\b(forget|drop|close|clear)\b.*\b(goal|issue|item|pending|problem|that)\b")
+    parameters = {"type": "object", "properties": {
+        "about": {"type": "string", "description": "words describing the item, e.g. 'file path'"},
+        "all": {"type": "boolean", "default": False}}}
+
+    def run(self, about: str = "", all: bool = False) -> str:
+        import re
+
+        from .base import SkillError
+        mem = self.ctx.memory
+        words = [w for w in re.findall(r"[a-z0-9]+", (about or "").lower()) if len(w) > 2 and w not in
+                 ("the", "and", "that", "this", "issue", "problem", "goal", "item", "pending", "fix", "resolve")]
+        if not words and not all:
+            raise SkillError("say what to drop (e.g. 'file path'), or use all=true to clear every open item")
+        removed = 0
+        for s in mem.recent_summaries(limit=30):
+            new, n = _drop_from_open(s["summary"], [] if all else words)
+            if n:
+                mem.set_summary(s["id"], new)
+                removed += n
+        agent = getattr(getattr(self.ctx, "app", None), "agent", None)
+        if agent is not None and getattr(agent, "summary", ""):
+            agent.summary, n = _drop_from_open(agent.summary, [] if all else words)
+            removed += n
+        facts = 0
+        if words:
+            for f in mem.list_facts():
+                if all_words(f["text"], words) and re.search(r"goal|want|plan|need|issue|problem|fix|resolve|pending|todo",
+                                                             f["text"], re.I):
+                    facts += bool(mem.delete_fact(f["id"]))
+        if not removed and not facts:
+            return ("I didn't find that among the open items or my memory. Tell me the words I've been using for it, "
+                    "or say 'clear all open items'.")
+        return (f"Done: dropped {removed} open item(s)" + (f" and {facts} memory note(s)" if facts else "")
+                + ". I won't bring it up again.")
+
+
+def all_words(text: str, words: list[str]) -> bool:
+    t = (text or "").lower()
+    return all(w in t for w in words)

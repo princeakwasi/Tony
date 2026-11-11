@@ -50,3 +50,21 @@ def test_resume_can_be_turned_off(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder)
     a = Agent.from_config({"agent": {"resume_hours": 0, "resume_summary_days": 0}}, router, reg, memory, channels.confirm, learn=False)
     assert a.history == [] and a.summary == ""
+
+
+def test_old_open_items_can_be_dropped_for_good(memory, embedder):
+    from jarvis.skills.base import SkillContext
+    from jarvis.skills.memory_skills import ClosePending
+    first, _ = build(memory, embedder, ["ok"])
+    first.run("hello")
+    memory.set_summary(first.session_id, "Talked about the blog. Still open: resolve the file-path problem; "
+                                         "finish the Story Hub video script.")
+    memory.upsert_fact("The user's goal is to resolve file-path problems in Tony", "auto")
+    memory.upsert_fact("The user lives in Kumasi", "auto")
+    out = ClosePending(SkillContext(memory=memory)).run(about="file path")
+    assert "dropped 1 open item(s) and 1 memory note(s)" in out
+    s = memory.recent_summaries(limit=1)[0]["summary"]
+    assert "file-path" not in s and "Still open: finish the Story Hub video script." in s
+    assert [f["text"] for f in memory.list_facts()] == ["The user lives in Kumasi"]
+    ClosePending(SkillContext(memory=memory)).run(all=True)
+    assert memory.recent_summaries(limit=1)[0]["summary"].endswith("Still open: nothing.")
