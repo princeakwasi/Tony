@@ -52,7 +52,9 @@ def test_single_page_is_saved(monkeypatch, tmp_path):
     assert code == 0 and "share to the Page 'Story Hub'" in out
     assert "FACEBOOK_PAGE_TOKEN=PAGE_TOKEN" in (tmp_path / "env").read_text()
     assert load_config()["blog"]["facebook_page_id"] == "555"
-    assert http.calls[0][1]["fb_exchange_token"] == "SHORT" and http.calls[1][1]["access_token"] == "LONG"
+    exchange = next(p for u, p in http.calls if u == EXCHANGE)
+    accounts = next(p for u, p in http.calls if u == ACCOUNTS)
+    assert exchange["fb_exchange_token"] == "SHORT" and exchange["client_id"] == "123" and accounts["access_token"] == "LONG"
 
 
 def test_choose_between_pages(monkeypatch, tmp_path):
@@ -76,3 +78,31 @@ def test_secret_command_saves_hidden_value(monkeypatch, tmp_path, capsys):
     assert main(["secret", "JARVIS_EMAIL_PASSWORD"]) == 0
     assert "JARVIS_EMAIL_PASSWORD=abcd efgh ijkl mnop" in (tmp_path / "env").read_text()
     assert "abcd" not in capsys.readouterr().out  # never echoed
+
+
+APP = "https://graph.facebook.com/v27.0/app"
+
+
+def test_app_id_is_taken_from_the_token_when_typed_wrong(monkeypatch, tmp_path):
+    http = FakeHTTP({APP: (200, {"id": "1234567890", "name": "Tony"}), EXCHANGE: (200, {"access_token": "LONG"}),
+                     ACCOUNTS: (200, {"data": [{"id": "555", "name": "Story Hub", "access_token": "PAGE_TOKEN"}]})})
+    code, out = _run(http, ["abc-secret-pasted-here"], ["secret", "SHORT"], monkeypatch, tmp_path)
+    assert code == 0 and "isn't the app this token belongs to" in out
+    assert http.calls[1][1]["client_id"] == "1234567890"
+    http2 = FakeHTTP({APP: (200, {"id": "1234567890", "name": "Tony"}), EXCHANGE: (200, {"access_token": "LONG"}),
+                      ACCOUNTS: (200, {"data": [{"id": "555", "name": "Story Hub", "access_token": "PAGE_TOKEN"}]})})
+    code, out = _run(http2, [""], ["secret", "SHORT"], monkeypatch, tmp_path)     # Enter = work it out
+    assert code == 0 and http2.calls[1][1]["client_id"] == "1234567890"
+
+
+def test_a_non_number_app_id_is_explained(monkeypatch, tmp_path):
+    http = FakeHTTP({APP: (400, {"error": {"message": "x"}})})
+    code, out = _run(http, ["my page"], ["secret", "SHORT"], monkeypatch, tmp_path)
+    assert code == 1 and "isn't an App ID" in out and not (tmp_path / "env").exists()
+
+
+def test_wrong_secret_says_which_field(monkeypatch, tmp_path):
+    http = FakeHTTP({APP: (200, {"id": "123", "name": "Tony"}),
+                     EXCHANGE: (400, {"error": {"message": "Error validating client secret."}})})
+    code, out = _run(http, ["123"], ["bad", "SHORT"], monkeypatch, tmp_path)
+    assert code == 1 and "App Secret doesn't match" in out

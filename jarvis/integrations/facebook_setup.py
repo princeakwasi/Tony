@@ -27,9 +27,24 @@ def long_lived_user_token(app_id: str, app_secret: str, short_token: str, ver: s
         "grant_type": "fb_exchange_token", "client_id": app_id, "client_secret": app_secret,
         "fb_exchange_token": short_token}, timeout=20)
     if r.status_code != 200:
-        raise FacebookSetupError(f"Facebook refused the token exchange: {_err(r)} "
-                                 "(check the App ID/Secret, and that the token came from this same app)")
+        msg = _err(r)
+        hint = ("the App Secret doesn't match this app: copy it again from App settings > Basic (click Show)"
+                if "secret" in msg.lower() or "client" in msg.lower() else
+                "the token has probably expired: click Generate Access Token again, copy the new one, and rerun this"
+                if "expired" in msg.lower() or "session" in msg.lower() or "oauth" in msg.lower() else
+                "check the App Secret, and that the token came from this same app")
+        raise FacebookSetupError(f"Facebook refused the token exchange: {msg} ({hint})")
     return r.json()["access_token"]
+
+
+def app_of_token(token: str, ver: str = "v27.0", http=httpx) -> dict | None:
+    """Which Meta app a token was made for: {"id", "name"}, or None if Facebook won't say."""
+    try:
+        r = http.get(f"https://graph.facebook.com/{ver}/app", params={"access_token": token, "fields": "id,name"}, timeout=20)
+        d = r.json() if r.status_code == 200 else {}
+    except Exception:
+        return None
+    return {"id": str(d["id"]), "name": d.get("name", "")} if d.get("id") else None
 
 
 def pages(user_token: str, ver: str = "v27.0", http=httpx) -> list[dict[str, Any]]:
@@ -44,12 +59,28 @@ def run(ask: Callable[[str], str], ask_secret: Callable[[str], str], say: Callab
         ver: str = "v27.0", http=httpx) -> int:
     from jarvis.config import set_env_value, set_user_setting
 
+    import re
+
     say("Paste from developers.facebook.com (nothing is sent anywhere except to Facebook).")
-    app_id = ask("App ID: ").strip()
+    app_id = re.sub(r"\s+", "", ask("App ID (just press Enter to work it out from the token): "))
     app_secret = ask_secret("App Secret (hidden as you paste): ").strip()
     short = ask_secret("User access token from Graph API Explorer (hidden): ").strip()
-    if not (app_id and app_secret and short):
-        say("All three are needed. Nothing was saved.")
+    if not (app_secret and short):
+        say("The App Secret and the token are both needed. Nothing was saved.")
+        return 1
+    owner = app_of_token(short, ver, http)
+    if owner and owner["id"] != app_id:
+        if app_id:
+            say(f"Note: the App ID you typed ({app_id[:20]}) isn't the app this token belongs to. Using the token's app: "
+                f"'{owner['name']}' (App ID {owner['id']}).")
+        app_id = owner["id"]
+    if not app_id:
+        say("Couldn't work out the App ID from the token. Type it in: My Apps > your app > App settings > Basic "
+            "(a long number). Nothing was saved.")
+        return 1
+    if not app_id.isdigit():
+        say(f"'{app_id[:20]}' isn't an App ID: an App ID is only digits, on My Apps > your app > App settings > Basic "
+            "(not the App Secret, not a Page ID). Nothing was saved.")
         return 1
     try:
         long_token = long_lived_user_token(app_id, app_secret, short, ver, http)
