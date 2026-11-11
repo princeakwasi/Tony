@@ -162,3 +162,19 @@ def test_replayed_brief_greets_for_the_current_time(memory, embedder, monkeypatc
     web._show_todays_brief(app, inbox)
     m = inbox.recent()["messages"][0]
     assert m["text"] == "Good evening! Here's your brief." and m["speech"] == "Good evening. Two tasks."
+
+
+def test_asking_what_we_have_today_gives_the_full_brief_directly(memory, embedder, monkeypatch):
+    import re
+
+    from jarvis.skills.briefing import DailyBriefing
+    for q in ("what do we have today", "What do we have today?", "Good morning Tony", "brief me", "what's on today",
+              "what does my day look like", "what's my plan for today", "what do I have today, Tony?"):
+        assert re.search(DailyBriefing.direct, q, re.I), q
+    for q in ("what do we have to do to fix the blog", "good morning, can you write a blog post about the cedi"):
+        assert not re.search(DailyBriefing.direct, q, re.I), q
+    from test_web import make_app
+    app = make_app(memory, embedder, ["the model should not be asked"])
+    monkeypatch.setattr("jarvis.morning_brief.build_brief", lambda ctx, **k: {"text": "Good morning, Sir! Here's your brief.\n📅 Today\n- Meeting with Kofi", "speech": "x"})
+    out = app.agent.run("what do we have today")
+    assert out.startswith("Good morning, Sir! Here's your brief.") and "Meeting with Kofi" in out and "Relay" not in out

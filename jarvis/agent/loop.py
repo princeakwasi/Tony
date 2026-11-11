@@ -294,7 +294,7 @@ class Agent:
             if not pat or s.is_risky({}) or not re.search(pat, user_text, re.I):
                 continue
             try:
-                out = s.run()
+                out = re.sub(r"\n*\(Relay this[^)]*\)\s*$", "", s.run())   # notes meant for the model, not the user
             except Exception as e:
                 out = f"I tried to check that but hit a problem: {e}"
             activity.info("turn: answered directly by %s", s.name)
