@@ -828,12 +828,13 @@ def pace_blogger_saves(ctx, now=None, sleep=None) -> None:
     now, sleep = now or time.time, sleep or time.sleep
     if not getattr(ctx, "memory", None):
         return
-    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 5))
+    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 12))
     gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
     log_ = [t for t in _save_log(ctx) if t > now() - 86400]
     if cap and len(log_) >= cap:
         wait_h = (min(log_) + 86400 - now()) / 3600
-        raise SkillError(f"daily Blogger limit reached ({cap} drafts per 24 hours, to avoid Google's anti-spam block). "
+        raise SkillError(f"my own daily safety limit is reached ({cap} drafts per 24 hours; this is Tony's setting, not a "
+                         "Blogger rule: it avoids Google's anti-spam block). "
                          f"Kept on this computer; it goes into Blogger automatically in about {wait_h:.0f}h "
                          "(raise the limit with: jarvis set blog.blogger_saves_per_day 20)")
     if log_ and now() - max(log_) < gap:
@@ -845,7 +846,7 @@ def next_save_in(ctx, now=None) -> float:
     now = now or time.time
     if not getattr(ctx, "memory", None):
         return 0.0
-    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 5))
+    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 12))
     gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
     log_ = [t for t in _save_log(ctx) if t > now() - 86400]
     wait = 0.0
@@ -882,7 +883,7 @@ def sync_schedule_text(ctx) -> str:
     left = len(local_only_drafts(ctx))
     if not left:
         return "Every draft is already in Blogger."
-    cap, gap = int(b.get("blogger_saves_per_day", 5)), float(b.get("blogger_save_spacing_seconds", 120))
+    cap, gap = int(b.get("blogger_saves_per_day", 12)), float(b.get("blogger_save_spacing_seconds", 120))
     wait = next_save_in(ctx)
     when = "now" if wait <= 0 else (f"in about {wait / 60:.0f} minutes" if wait < 5400 else f"in about {wait / 3600:.1f} hours")
     auto = b.get("auto_sync", True)
@@ -891,6 +892,31 @@ def sync_schedule_text(ctx) -> str:
             (f"I send them into Blogger automatically while I'm running ({pace}, so Google doesn't see a burst); the "
              f"next one goes {when}." if auto else f"Automatic sending is off; the next one can go {when}.")
             + f" At this pace that's about {max(1, -(-left // max(1, cap)))} day(s).")
+
+
+def blog_queue_status(ctx) -> str:
+    """The truth about sending drafts to Blogger: the limit (Tony's own setting), what's been sent, what's waiting."""
+    b = blog_cfg(ctx)
+    cap, gap = int(b.get("blogger_saves_per_day", 12)), float(b.get("blogger_save_spacing_seconds", 1200))
+    sent = len([t for t in _save_log(ctx) if t > time.time() - 86400])
+    head = (f"Blogger itself has no 5-a-day rule. The limit is MY OWN safety setting: {cap} drafts per 24 hours, at least "
+            f"{gap / 60:.0f} minutes apart, so Google never sees a burst (a burst got the blog flagged before). "
+            f"Sent in the last 24 hours: {sent} of {cap}. ")
+    return head + sync_schedule_text(ctx) + (" To allow more: jarvis set blog.blogger_saves_per_day 20 (I'd stay at 20 "
+                                             "or below)." if cap < 20 else "")
+
+
+class BlogQueueStatus(Skill):
+    name = "blog_queue_status"
+    description = ("How many blog drafts Tony can send to Blogger per day, how many went today, how many are waiting and "
+                   "when the next goes. Use for ANY question about the draft limit or the drafts waiting to go to Blogger.")
+    keywords = "blogger limit drafts per day how many waiting queue sync pending daily limit"
+    direct = (r"\b(limit|how many|per day|a day|daily|quota|waiting|pending|left|queue)\b.*\b(drafts?|blogger|blog posts?)\b"
+              r"|\b(drafts?|blogger)\b.*\b(limit|per day|a day|daily|quota|waiting|pending|left|queue)\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        return blog_queue_status(self.ctx)
 
 
 def record_blogger_save(ctx, now=None) -> None:

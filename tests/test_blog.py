@@ -624,7 +624,7 @@ def test_blogger_saves_are_paced_and_capped(ctx):
     blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)  # 30s after the last one: waits the other 90s
     assert slept == [90.0]
     blog.record_blogger_save(ctx, now=now)
-    with pytest.raises(SkillError, match="daily Blogger limit reached \\(2 drafts per 24 hours"):
+    with pytest.raises(SkillError, match="daily safety limit is reached \\(2 drafts per 24 hours"):
         blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)
     t[0] += 86400  # a day later the limit has reset
     blog.pace_blogger_saves(ctx, now=now, sleep=slept.append)
@@ -716,3 +716,13 @@ def test_drafts_drip_into_blogger_by_themselves(ctx, signed_in, monkeypatch):
     rt._blog_drip_tick()
     assert sent == ["Story 2", "Story 1", "Story 0"] and any("All your blog drafts are now in Blogger" in s for s in said)
     rt.stop()
+
+
+def test_draft_limit_questions_get_the_truth_not_the_model(ctx, signed_in):
+    import re
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=12, blogger_save_spacing_seconds=1200)
+    out = blog.BlogQueueStatus(ctx).run()
+    assert "no 5-a-day rule" in out and "12 drafts per 24 hours" in out and "MY OWN safety setting" in out
+    for q in ("why can you only send 5 drafts a day to blogger?", "how many drafts are waiting", "what's the blogger limit"):
+        assert re.search(blog.BlogQueueStatus.direct, q, re.I), q
+    assert not re.search(blog.BlogQueueStatus.direct, "write a blog draft about the Black Stars", re.I)

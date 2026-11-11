@@ -1,6 +1,7 @@
 """Wires config -> router, embedder, memory, skills, agent. Shared by the CLI and evals."""
 from __future__ import annotations
 
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +47,12 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     agent = Agent.from_config(cfg, router, registry, memory, confirm or (lambda _: False), on_event=on_event, learn=learn,
                               context_provider=proactive.prompt_context)
     agent.proactive = proactive
+    try:   # facts learned from an old, wrong explanation would keep the model repeating it
+        for f in memory.list_facts():
+            if re.search(r"blogger.*\b5\b.*drafts?|\b5\b.*drafts?.*(per|a|each) (day|24)", f["text"], re.I):
+                memory.delete_fact(f["id"])
+    except Exception:
+        pass
     app = App(cfg, router, embedder, memory, registry, agent)
     ctx.app = app   # skills that manage Tony's own services (Telegram) need the running app
     return app
