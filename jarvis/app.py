@@ -1,6 +1,7 @@
 """Wires config -> router, embedder, memory, skills, agent. Shared by the CLI and evals."""
 from __future__ import annotations
 
+import json
 import re
 import threading
 from dataclasses import dataclass, field
@@ -54,7 +55,18 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     except Exception:
         pass
     app = App(cfg, router, embedder, memory, registry, agent)
-    ctx.app = app   # skills that manage Tony's own services (Telegram) need the running app
+    ctx.app = app
+    b = cfg.get("briefing") or {}
+    if b.get("enabled", True) and str(b.get("time", "")).lower() == "first":
+        def first_brief() -> str:
+            import datetime as dt
+
+            from jarvis.morning_brief import build_brief
+            out = build_brief(SkillContext(config=cfg, memory=memory, router=router), ask_plan=True)
+            memory.kv_set("brief:today", json.dumps({"date": dt.date.today().isoformat(), "text": out["text"],
+                                                     "speech": out["speech"]}))
+            return out["text"]
+        agent.first_brief = first_brief   # skills that manage Tony's own services (Telegram) need the running app
     return app
 
 

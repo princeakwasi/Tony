@@ -49,7 +49,7 @@ class Runtime:
         loop.start()
         self._stoppers.append(loop.stop)
         b = self.app.cfg.get("briefing", {}) or {}
-        if b.get("enabled", True) and b.get("time"):
+        if b.get("enabled", True) and b.get("time") and str(b.get("time")).lower() != "first":
             job = DailyJob(b["time"], self.brief_now, "~/.jarvis/brief_last", until=b.get("until") or None)
             job.start()
             self._stoppers.append(job.stop)

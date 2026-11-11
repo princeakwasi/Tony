@@ -142,6 +142,37 @@ class Agent:
 
     # ------------------------------------------------------------------------
     def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
+        """One turn. With the 'first message of the day' brief on, the day's first message gets the brief first."""
+        brief = self._first_brief_of_day(user_text)
+        if brief and stream:
+            stream(brief + "\n\n")
+        answer = self._run(user_text, stream)
+        return (brief + "\n\n" + answer) if brief else answer
+
+    first_brief = None   # set by build_app when briefing.time is "first": a callable returning the brief text
+
+    def _first_brief_of_day(self, user_text: str) -> str:
+        import datetime as dt
+        import re as _re
+
+        from jarvis.config import find_secret
+        if self.first_brief is None or find_secret(user_text) or _re.search(r"\bEAA[A-Za-z0-9]{40,}", user_text or ""):
+            return ""
+        day = (dt.datetime.now().astimezone() - dt.timedelta(hours=4)).date().isoformat()   # a 'day' starts at 04:00
+        if self.memory.kv_get("brief:first_day") == day:
+            return ""
+        self.memory.kv_set("brief:first_day", day)
+        for s in getattr(self.registry, "skills", {}).values():   # they asked for the brief itself: give it once
+            pat = getattr(s, "direct", "")
+            if s.name == "daily_briefing" and pat and _re.search(pat, user_text, _re.I):
+                return ""
+        try:
+            return self.first_brief() or ""
+        except Exception:
+            log.exception("first-message brief failed")
+            return ""
+
+    def _run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         t_start = time.monotonic()
         t_llm = t_tools = 0.0
         llm_calls = 0

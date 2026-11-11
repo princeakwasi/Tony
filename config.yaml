@@ -189,9 +189,10 @@ blog:
   adsense_currency: USD
   # feeds: {ghana: [...], world: [...]}   # override the default news feeds
 
-briefing:                        # morning brief: arrives by itself each morning (dashboard, Telegram, terminal, voice)
+briefing:                        # the morning brief
   enabled: true
-  time: "07:00"                  # when it's delivered (if Tony starts later, it arrives when he starts...)
+  time: first                    # first = with your FIRST message of the day (whenever you wake up) | "07:00" = at a
+                                 #   fixed time (if Tony starts later, it arrives when he starts...)
   until: "13:00"                 # ...unless that's after this time: then today's brief is skipped
   sections: [weather, schedule, deadlines, tasks, reminders, birthdays, email, blog, money, news]
   news_count: 4                  # headlines to include (0 = none)

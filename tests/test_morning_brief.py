@@ -178,3 +178,26 @@ def test_asking_what_we_have_today_gives_the_full_brief_directly(memory, embedde
     monkeypatch.setattr("jarvis.morning_brief.build_brief", lambda ctx, **k: {"text": "Good morning, Sir! Here's your brief.\n📅 Today\n- Meeting with Kofi", "speech": "x"})
     out = app.agent.run("what do we have today")
     assert out.startswith("Good morning, Sir! Here's your brief.") and "Meeting with Kofi" in out and "Relay" not in out
+
+
+def test_brief_comes_with_the_first_message_of_the_day(memory, embedder, monkeypatch):
+    import datetime as dt
+
+    from test_web import make_app
+    app = make_app(memory, embedder, ["Sure, here's a joke.", "Here's another.", "Yesterday's thing.", "ok"])
+    calls = []
+    app.agent.first_brief = lambda: calls.append(1) or "Good morning, Sir! Here's your brief.\n📅 Today\n- Meeting with Kofi"
+    out = app.agent.run("tell me a joke")
+    assert out.startswith("Good morning, Sir! Here's your brief.") and out.endswith("Sure, here's a joke.")
+    assert app.agent.run("another one") == "Here's another."           # only the first message of the day
+    assert calls == [1]
+    memory.kv_set("brief:first_day", "2000-01-01")                   # a new day
+    app.agent.run("what do we have today")                           # asking for the brief: given once, not twice
+    assert calls == [1]                                               # the brief itself answered it, once
+
+
+def test_fixed_time_and_first_message_modes(memory, embedder):
+    from jarvis.app import build_app  # noqa: F401  (build_app wires first_brief only when time is 'first')
+    from test_web import make_app
+    app = make_app(memory, embedder, ["ok"])
+    assert app.agent.first_brief is None and app.agent.run("hi") == "ok"
