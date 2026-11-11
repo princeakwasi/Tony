@@ -110,3 +110,82 @@ class DraftClaudeCodePrompt(_FileSkill):
                 + " Tell the user: open Claude Code in the project folder and paste it; Claude Code installs what's "
                   "needed and builds the app. An iPhone build needs a Mac (or a cloud build); Android builds anywhere."
                 + f"\n\n--- prompt ---\n{text[:1500]}")
+
+
+class BuildAndroidApp(_FileSkill):
+    name = "build_android_app"
+    description = ("Build a real Android app BY YOURSELF from a description: Tony creates the project, writes the code, "
+                   "checks it, compiles it and repairs errors, then puts the installable .apk on the Desktop. Runs in "
+                   "the background (10-40 minutes) and Tony announces the result. Needs the one-time tool install "
+                   "(app_tools). Android only: iPhone apps can't be compiled on Windows. Best for simple apps (a few "
+                   "screens, forms, lists, notes, calculators, trackers). Give a full description of what the app does.")
+    keywords = "build app android apk application make create develop mobile phone flutter compile yourself"
+    triggers = BUILD
+    parameters = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "short app name, e.g. 'Expense Tracker'"},
+            "description": {"type": "string", "description": "everything the app should do, screen by screen"},
+        },
+        "required": ["name", "description"],
+    }
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        return (f"build the Android app '{args.get('name')}' myself (10-40 minutes in the background; uses a good part "
+                "of today's AI allowance)")
+
+    def run(self, name: str, description: str) -> str:
+        from jarvis import appbuilder as ab
+        cfg = self.ctx.config or {}
+        if len((description or "").split()) < 8:
+            raise SkillError("the description is too short to build from: say what the app does, screen by screen")
+        if not ab.ready(cfg):
+            return ("The app-building tools aren't installed yet (missing: " + ", ".join(ab.missing(cfg)) + "). They need "
+                    "installing once, about 5-8 GB: use app_tools with action install, or the user runs  jarvis app-setup . "
+                    "After that I can build apps myself.")
+        app = getattr(self.ctx, "app", None)
+        rt = getattr(app, "runtime", None)
+
+        def notify(msg: str) -> None:
+            if rt is not None:
+                rt.say(msg, alert=True, remember=True)
+
+        try:
+            ab.start_job(name, description, self.ctx.router, cfg, notify)
+        except ab.AppBuildError as e:
+            raise SkillError(str(e)) from e
+        return (f"Started building '{name}'. It runs in the background and takes roughly 10-40 minutes on this "
+                "computer; I'll announce it when the .apk is on the Desktop, or say exactly why if I can't finish it. "
+                "Ask 'how is the app build going?' any time. (Android only.)")
+
+
+class AppTools(_FileSkill):
+    name = "app_tools"
+    description = ("Tony's own app-building tools. action 'status': are the tools installed, and how any current build is "
+                   "going. action 'install': install the Android build tools once (Flutter, Java, Android SDK: 5-8 GB, "
+                   "30-90 minutes, runs in its own window).")
+    keywords = "app build tools install setup flutter android sdk status progress how is the build going"
+    triggers = r"\b(app|apk|build)\b.*\b(tools?|set ?up|install|status|progress|going|ready|done)\b|\bhow is (the|my) (app|build)\b"
+    direct = r"\bhow('s| is) (the|my) (app )?build\b|\bapp build (status|progress)\b"
+    parameters = {"type": "object", "properties": {"action": {"type": "string", "enum": ["status", "install"], "default": "status"}}}
+
+    def is_risky(self, args: dict) -> bool:
+        return args.get("action") == "install"
+
+    def describe_call(self, args: dict) -> str:
+        return "install the Android app-building tools (5-8 GB download) in a new window"
+
+    def run(self, action: str = "status") -> str:
+        from jarvis import appbuilder as ab
+        cfg = self.ctx.config or {}
+        if action == "install":
+            import subprocess
+            import sys
+            kw = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if sys.platform == "win32" else {}
+            subprocess.Popen([sys.executable, "-m", "jarvis", "app-setup"], **kw)
+            return ("Started installing the app-building tools in a new window (5-8 GB; 30-90 minutes on Wi-Fi). Keep "
+                    "that window open until it says Done. It can be run again safely if it stops.")
+        left = ab.missing(cfg)
+        tools = "App-building tools: installed." if not left else "App-building tools: NOT installed (missing " + ", ".join(left) + ")."
+        return tools + "\n" + ab.job_status()

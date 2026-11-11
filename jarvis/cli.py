@@ -627,6 +627,29 @@ def main(argv: list[str] | None = None) -> int:
 
         from jarvis.integrations.facebook_setup import run as fb_setup
         return fb_setup(ask=input, ask_secret=getpass.getpass, say=print)
+    if argv[:1] == ["app-setup"]:
+        from jarvis import appbuilder as ab
+        from jarvis.config import load_config
+        try:
+            ab.setup(load_config())
+        except ab.AppBuildError as e:
+            print(f"Setup stopped: {e}\nFix that, then run  jarvis app-setup  again (finished steps are skipped).")
+            return 1
+        return 0
+    if argv[:1] == ["app-build"]:
+        from jarvis import appbuilder as ab
+        if len(argv) < 3:
+            print('Usage:  jarvis app-build "App Name" "what the app does, screen by screen"')
+            return 1
+        app = build_app()
+        try:
+            res = ab.build_app(argv[1], " ".join(argv[2:]), app.router, app.cfg)
+        except ab.AppBuildError as e:
+            print(f"Not built: {e}")
+            return 1
+        print(("BUILT: " + res["apk"]) if res["ok"] else ("NOT BUILT: " + res["note"]))
+        print(f"Project: {res['project']}   Log: {res['log']}")
+        return 0 if res["ok"] else 1
     if argv[:1] == ["local-model"]:
         return _local_model(argv[1:])
     if argv[:1] == ["telegram-code"]:

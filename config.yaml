@@ -198,6 +198,10 @@ video:                           # make_video: narrated videos for YouTube (cart
   music: ""                      # blank = the built-in quiet track (credit added to the description); or a path
   music_volume: 0.12             # 0 = no music
 
+appbuilder:                      # build_android_app: Tony builds Android apps himself (after  jarvis app-setup)
+  tools_dir: ""                  # where Flutter/Java/Android SDK go; blank = C:/TonyTools on Windows (NO spaces allowed)
+  apps_dir: ""                   # where app projects go; blank = C:/TonyApps on Windows (no spaces)
+
 updates:                         # Tony keeps himself up to date while he runs
   auto: true                     # check GitHub, update and restart by himself when idle (and after your own git pull)
   check_minutes: 5               # how often to check
