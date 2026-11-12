@@ -359,8 +359,8 @@ def test_entertainment_focus_uses_entertainment_feeds(ctx, monkeypatch):
 
 
 def test_draft_prompt_follows_focus(ctx):
-    ent = blog.DRAFT_PROMPT.format(topic="t", sources="s", **blog.FOCUS_STYLE["entertainment"])
-    news = blog.DRAFT_PROMPT.format(topic="t", sources="s", **blog.FOCUS_STYLE["news"])
+    ent = blog.DRAFT_PROMPT.format(topic="t", sources="s", user_rules="", **blog.FOCUS_STYLE["entertainment"])
+    news = blog.DRAFT_PROMPT.format(topic="t", sources="s", user_rules="", **blog.FOCUS_STYLE["news"])
     assert "entertainment blog" in ent and "rumours" in ent and "Entertainment" in ent
     assert "news-and-analysis" in news and "prices, jobs" in news
     assert blog.blog_focus(ctx) == "news"  # default

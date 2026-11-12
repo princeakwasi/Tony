@@ -130,7 +130,26 @@ def promises_without_doing(text: str) -> bool:
     return len(t) < 400 and bool(_PROMISE.search(t))
 
 
+_WHEN = r"(from now on|going forward|moving forward|in (the )?future|next time|each time|every time)"
+_FUTURE = re.compile(
+    rf"\bI(?:'ll| will| am going to|'m going to)\b[^.!?\n]{{0,90}}\b{_WHEN}\b"
+    rf"|\b{_WHEN}\b,?\s+I(?:'ll| will)\b"
+    r"|\bI(?:'ll| will) (make sure|be sure|always|never|remember to|stick to)\b", re.I)
+
+
+def promises_future(text: str) -> bool:
+    """'I'll make sure to keep each article focused from now on': a promise about how Tony will work, which nothing
+    keeps unless it's saved (remember) or changed in a tool."""
+    return len(text or "") < 1500 and bool(_FUTURE.search(text or ""))
+
+
 def nudge_note(answer: str, more: list[str]) -> str:
+    if promises_future(answer) and not says_cant(answer):
+        return ("(System note, not from the user: you promised to work differently from now on, but a promise alone "
+                "changes nothing: you forget it. Call remember NOW with the rule as one short sentence starting 'User "
+                "wants...' (e.g. 'User wants each blog post to cover one story only, no unrelated news'). If a tool can "
+                "do what they asked right now (fix a draft, redo something), do that too. Then say in one sentence what "
+                "you saved and did.)")
     what = ("You said you can't, but you have many tools; more are offered now" if says_cant(answer)
             else "You said you'd do it but called no tool, so nothing happened")
     return (f"(System note, not from the user: {what}" + (f" (new: {', '.join(more)})" if more else "") + ". "
@@ -438,11 +457,14 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if not nudged and not used and (says_cant(answer) or promises_without_doing(answer)):
+                if not nudged and not used and (says_cant(answer) or promises_without_doing(answer)
+                                                or promises_future(answer)):
                     # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
                     # the few offered. Offer many more and make it act, once.
                     nudged = True
                     extra = [sk for sk in self.registry.select(user_text, 12 if lean else 18) if sk.name not in known]
+                    if self.registry.get("remember") and "remember" not in known and promises_future(answer):
+                        extra.insert(0, self.registry.get("remember"))
                     for sk in extra:
                         tools.append(sk.schema())
                         known.add(sk.name)

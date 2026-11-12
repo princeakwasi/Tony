@@ -232,6 +232,9 @@ class BlogFindTopics(Skill):
 DRAFT_PROMPT = """You are {editor}. Write an ORIGINAL post about: {topic}
 
 Use the source reports below for facts only. Hard rules:
+- ONE story only: this post is about "{topic}" and nothing else. The source pages may also mention other stories
+  (related news, sidebars, other headlines): ignore them completely. No roundups, no "other news" sections, no lists
+  of unrelated headlines. The title names this one story.
 - Do not copy sentences or near-copies from the sources. Explain in your own structure and words.
 - Every key fact must be attributed and linked, e.g. <a href="URL">according to Citi Newsroom</a>.
 - At most one short direct quote per source (under 25 words), in quotation marks, attributed.
@@ -248,8 +251,51 @@ SOCIAL: <a 1-2 sentence teaser for Facebook/X, max 200 chars, no hashtag spam (m
 BODY:
 <HTML using only <h2>, <p>, <ul>, <li>, <a>, <strong>, <em>, <blockquote>; end with a "Sources" <ul> of the links>
 
-Source reports:
+{user_rules}Source reports:
 {sources}"""
+
+ROUNDUP_WORDS = re.compile(r"\b(round-?up|digest|recap|top (stories|news|headlines)|news (today|this week|update|in brief)|"
+                           r"trending (news|stories|topics)|headlines|what you missed|catch up on|in brief|news briefs?)\b", re.I)
+
+
+def multi_story(text: str) -> bool:
+    """A topic or title that bundles several unrelated stories ("News Roundup: U-17 World Cup, Media Fund, Sky Train,
+    Kumasi Airport"): the user's rule is ONE story per post. Lists of names in one story ("Sarkodie, Stonebwoy and
+    Shatta Wale to perform at Afronation") are fine."""
+    t = (text or "").strip()
+    if ROUNDUP_WORDS.search(t):
+        return True
+    part = t.split(":", 1)[1] if ":" in t else t
+    if len([x for x in part.split(";") if len(x.split()) >= 2]) >= 3:
+        return True
+    items = [x.strip() for x in re.split(r",|\s+&\s+|\s+and\s+(?=[^,]*$)", part) if x.strip()]
+    return len(items) >= 3 and all(len(x.split()) <= 4 for x in items)
+
+
+TOPIC_STOP = {"about", "after", "from", "with", "this", "that", "their", "there", "what", "when", "where", "which",
+              "will", "would", "says", "said", "over", "into", "news", "latest", "today", "ghana", "ghanaian", "year"}
+
+
+def about_the_story(topic: str, text: str) -> bool:
+    """Does an article actually cover this story? (search results and 'related news' pages often don't)"""
+    words = {w for w in re.findall(r"[a-z0-9']{4,}", (topic or "").lower()) if w not in TOPIC_STOP}
+    if len(words) < 2:                       # too little to judge by: don't throw a source away
+        return True
+    body = (text or "").lower()
+    return any(w in body for w in words)     # shares no key word at all: it's about another story
+
+
+def user_post_rules(ctx, limit: int = 8) -> str:
+    """What the user has told Tony about how posts should be written (saved with `remember`), for the writer."""
+    mem = getattr(ctx, "memory", None)
+    try:
+        facts = mem.list_facts() if mem else []
+    except Exception:
+        facts = []
+    rules = [f["text"] for f in reversed(facts)
+             if re.search(r"\b(posts?|articles?|blog|drafts?|headlines?|titles?|writ(e|ing)|stor(y|ies))\b", f["text"], re.I)]
+    return "\n".join(f"- {r}" for r in rules[:limit])
+
 
 ALLOWED_TAGS = {"h2", "h3", "p", "ul", "ol", "li", "a", "strong", "em", "b", "i", "blockquote", "br"}
 QUOTE_RE = re.compile(r"[\"“”][^\"“”]{0,300}[\"“”]")
@@ -577,6 +623,10 @@ class BlogDraftPost(Skill):
     def run(self, topic: str, source_urls: list[str] | None = None, focus: str = "") -> str:
         router = _need_router(self.ctx)
         topic = clean_topic(topic)
+        if multi_story(topic):
+            raise SkillError(f"'{topic}' bundles several stories, and the user's rule is ONE story per post. Pick one "
+                             "story and draft it; for several, call blog_draft_batch with topics=[one story each] so "
+                             "each gets its own post.")
         urls = list(source_urls or []) + [u for u in recall_topic_links(self.ctx, topic) if u not in (source_urls or [])]
         urls = [u for u in urls if not is_redirect_link(u)]  # Google News redirect pages can't be read
         found = [{"url": u, "title": "", "source": u.split("/")[2] if "//" in u else u} for u in urls]
@@ -598,7 +648,13 @@ class BlogDraftPost(Skill):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             texts = list(pool.map(read, picked))
-        usable = [(s, t) for s, t in zip(picked, texts) if len(t) > 300]
+        readable = [(s, t) for s, t in zip(picked, texts) if len(t) > 300]
+        chosen = set(urls)                       # links given for this story, or remembered from its headline
+        usable = [(s, t) for s, t in readable
+                  if s["url"] in chosen or about_the_story(topic, f"{s.get('title', '')} {t}")]
+        if readable and not usable:
+            raise SkillError(f"the articles found aren't about '{topic}' itself (they cover other stories); give "
+                             "source_urls for this story, or pick another one")
         if not usable:
             why = ""
             if not picked:
@@ -609,7 +665,10 @@ class BlogDraftPost(Skill):
             raise SkillError(f"couldn't read any source articles about '{topic}'{why}; pick another topic, "
                              "or give source_urls (links to articles about it)")
         src_block = "\n\n".join(f"[{s['source'] or s['domain']}] {s['url']}\n{t}" for s, t in usable)
-        prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)])
+        rules = user_post_rules(self.ctx)
+        prompt = DRAFT_PROMPT.format(topic=topic, sources=src_block, **FOCUS_STYLE[blog_focus(self.ctx, focus)],
+                                     user_rules=(f"The user's own rules for their posts (follow them):\n{rules}\n\n"
+                                                 if rules else ""))
         src_texts = [t for _, t in usable]
         draft = parse_draft(router.chat(writer_role(router), [{"role": "user", "content": prompt}], temperature=0.5, **HEAVY).content)
         copied, score = copy_check(draft["html"], src_texts)
@@ -627,8 +686,20 @@ class BlogDraftPost(Skill):
             c_copied, c_score = copy_check(candidate["html"], src_texts)
             if c_score >= score:
                 draft, copied, score = candidate, c_copied, c_score
+        if multi_story(draft["title"]):
+            try:
+                again = parse_draft(router.chat(writer_role(router), [{"role": "user", "content": prompt + (
+                    "\n\nYour previous draft mixed several stories (title: " + draft["title"] + "). Rewrite it about "
+                    f"'{topic}' ONLY, with a title naming just that story.")}], temperature=0.5, **HEAVY).content)
+                c_copied, c_score = copy_check(again["html"], src_texts)
+                if not multi_story(again["title"]):
+                    draft, copied, score = again, c_copied, c_score
+            except SkillError:
+                pass
         warnings = (f"{score}% original; {len(copied)} passage(s) still match a source word-for-word, edit them before publishing"
                     if copied else "")
+        if multi_story(draft["title"]):
+            warnings = (warnings + "; " if warnings else "") + MIXED
         pd = personal(self.ctx.memory)
         pid = pd.add_blog_draft(topic=topic, title=draft["title"], html=draft["html"], labels=json.dumps(draft["labels"]),
                                 summary=draft["meta"], social=draft["social"], warnings=warnings, originality=score,
@@ -1018,6 +1089,7 @@ class BlogPublish(Skill):
     }
     risky = True
     MAX_BATCH = 10
+    skipped_mixed: list = []
 
     def _targets(self, draft_id=None, draft_ids=None, count=None) -> list[dict]:
         pd = personal(self.ctx.memory)
@@ -1032,7 +1104,8 @@ class BlogPublish(Skill):
             return posts
         if count:
             waiting = sorted(pd.blog_posts("draft", limit=500), key=lambda p: p["id"])
-            return waiting[: min(int(count), self.MAX_BATCH)]
+            self.skipped_mixed = [p for p in waiting if multi_story(p["title"])]     # one story per post: not these
+            return [p for p in waiting if not multi_story(p["title"])][: min(int(count), self.MAX_BATCH)]
         raise SkillError("say which draft to publish (draft_id), several (draft_ids), or how many (count)")
 
     def _where(self, share_facebook: bool, share_x: bool) -> list[str]:
@@ -1084,6 +1157,9 @@ class BlogPublish(Skill):
             live = blogger_request(self.ctx, "GET", f"/posts/{remote}", params={"view": "ADMIN"})
         minimum = float(blog_cfg(self.ctx).get("min_originality", 97))
         already_live = bool(live and live.get("status") == "LIVE")
+        if not already_live and multi_story(p["title"]):
+            raise SkillError(f"draft #{draft_id} (“{p['title'][:70]}”) mixes several unrelated stories ({MIXED}). "
+                             "Redraft each story as its own post (blog_draft_batch with one topic each), then publish those.")
         if not already_live and p.get("originality") is not None and p["originality"] < minimum:
             where = (" (or publish it yourself in Blogger after editing: " + blogger_edit_url(self.ctx, remote) + ")"
                      if remote else "")
@@ -1195,6 +1271,10 @@ class BlogPublish(Skill):
         body = "\n".join(rows) + ("\n\nWhat needs you:\n" + "\n".join(f"• {n}" for n in uniq) if uniq else "")
         if stopped:
             body += f"\n• {stopped}."
+        mixed = getattr(self, "skipped_mixed", [])
+        if mixed:
+            body += (f"\n\nSkipped {len(mixed)} waiting draft(s) that mix several stories (one story per post): "
+                     + ", ".join(f"#{p['id']}" for p in mixed[:10]) + ". Ask me to redraft them as separate posts.")
         return report(f"{head}\n{body}\n\n{NEXT}")
 
     @staticmethod
@@ -1203,6 +1283,7 @@ class BlogPublish(Skill):
 
 
 NEXT = "Ready for your next instruction."
+MIXED = "mixes several unrelated stories: the user's rule is one story per post"
 
 
 NETWORK_NAMES = {"facebook": "Facebook", "x": "X"}

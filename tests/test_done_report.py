@@ -75,7 +75,7 @@ def test_telegram_publish_button_shows_no_markers(memory, monkeypatch):
 def test_publish_and_share_produce_the_report(memory, monkeypatch):
     import httpx
     ctx = SkillContext(config={"blog": {"blogger_blog_id": "9"}}, memory=memory, router=None)
-    pid = personal(memory).add_blog_draft(topic="t", title="Ghana Roundup", html="<p>x</p>", labels="[]",
+    pid = personal(memory).add_blog_draft(topic="t", title="Ghana Story", html="<p>x</p>", labels="[]",
                                           social="Teaser", warnings="")
     monkeypatch.setattr(blog, "google_auth", lambda cfg: type("G", (), {"headers": lambda self: {}})())
     monkeypatch.setattr(blog.httpx, "request", lambda method, url, **kw: httpx.Response(
@@ -84,4 +84,4 @@ def test_publish_and_share_produce_the_report(memory, monkeypatch):
                         ["Facebook: posted on your own account ✅", "X: posted on your own account ✅"])
     out = blog.BlogPublish(ctx).run(draft_id=pid)
     text = take_reports(out)[1][0]
-    assert text.startswith("✅ Done: “Ghana Roundup” is published on Blogger and shared on Facebook and X.")
+    assert text.startswith("✅ Done: “Ghana Story” is published on Blogger and shared on Facebook and X.")
