@@ -314,6 +314,10 @@ def test_publish_refuses_low_originality(ctx, signed_in, monkeypatch):
     monkeypatch.setattr(blog.httpx, "request", lambda *a, **k: pytest.fail("must not call Blogger"))
     with pytest.raises(SkillError, match="only 91.5% original"):
         p.run(draft_id=pid)
+
+    def offline(*a, **k):
+        raise blog.httpx.ConnectError("offline")
+    monkeypatch.setattr(blog.httpx, "request", offline)          # the listing still works with Blogger unreachable
     assert "(91.5% original)" in blog.BlogPosts(ctx).run()
 
 

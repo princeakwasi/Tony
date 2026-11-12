@@ -12,6 +12,7 @@ import smtplib
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
@@ -745,7 +746,11 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
         headers = google_auth(ctx.config).headers()
     except GoogleAuthError as e:
         raise SkillError(str(e)) from e
-    r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers, timeout=30, **kw)
+    try:
+        r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers,
+                          timeout=30, **kw)
+    except httpx.HTTPError as e:     # no internet / timeout: a plain error, not a crash
+        raise SkillError(f"couldn't reach Blogger ({type(e).__name__}: {e})") from e
     if r.status_code >= 300:
         if r.status_code == 403 and "Verify your info" in r.text:
             raise SkillError("Google wants you to verify your account before apps can create posts (an anti-spam "
@@ -756,6 +761,39 @@ def blogger_request(ctx, method: str, path: str, **kw) -> dict:
                 "email route, blog.post_by_email)" if r.status_code == 403 else "")
         raise SkillError(f"Blogger API error {r.status_code}{hint}: {' '.join(r.text.split())[:1500]}")
     return r.json() if r.content else {}
+
+
+def blogger_live_posts(ctx, since: dt.datetime | None = None, limit: int = 500) -> list[dict]:
+    """Posts that are LIVE on the blog right now, newest first, straight from Blogger (including ones the user
+    published by hand). -> [{"id", "title", "published", "url"}]"""
+    params: dict[str, Any] = {"status": "live", "fetchBodies": "false", "maxResults": 50, "orderBy": "published",
+                              "view": "ADMIN"}
+    if since is not None:
+        params["startDate"] = since.isoformat(timespec="seconds")
+    out: list[dict] = []
+    while len(out) < limit:
+        res = blogger_request(ctx, "GET", "/posts", params=params)
+        for it in res.get("items") or []:
+            out.append({"id": str(it.get("id", "")), "title": it.get("title") or "(untitled)",
+                        "published": it.get("published") or "", "url": it.get("url") or ""})
+        token = res.get("nextPageToken")
+        if not token:
+            break
+        params["pageToken"] = token
+    return out[:limit]
+
+
+def sync_published(ctx, live: list[dict]) -> int:
+    """Drafts the user published in Blogger themselves: mark them published in Tony's own records too."""
+    pd = personal(ctx.memory)
+    by_remote = {p.get("remote_id"): p for p in pd.blog_posts("draft", limit=500) if p.get("remote_id")}
+    n = 0
+    for it in live:
+        local = by_remote.get(it["id"])
+        if local:
+            pd.update_blog_post(local["id"], status="published", url=it["url"], published=it["published"])
+            n += 1
+    return n
 
 
 def blogger_edit_url(ctx, remote_id: str) -> str:
@@ -1044,6 +1082,10 @@ class BlogPosts(Skill):
     parameters = {"type": "object", "properties": {"status": {"type": "string", "enum": ["draft", "published", "all"], "default": "all"}}}
 
     def run(self, status: str = "all") -> str:
+        try:
+            sync_published(self.ctx, blogger_live_posts(self.ctx, since=dt.datetime.now().astimezone() - dt.timedelta(days=60)))
+        except Exception:
+            pass                        # offline / not linked: the local list is still useful
         ps = personal(self.ctx.memory).blog_posts("" if status == "all" else status)
         return "\n".join(f"#{p['id']} [{p['status']}] {p['title']}"
                          + (f" ({p['originality']}% original)" if p.get("originality") is not None else "") + (f" - {p['url']}" if p["url"] else "")
@@ -1144,8 +1186,11 @@ class AdsenseEarnings(Skill):
 
 class BlogStats(Skill):
     name = "blog_stats"
-    description = "Blog performance report: page views (7 days, 30 days, all time), posts published this week, and AdSense earnings if set up."
-    keywords = "blog stats views viewers traffic visitors readers report performance blogger how many"
+    description = ("Blog performance report, read live from Blogger: page views (7 days, 30 days, all time), posts "
+                   "published in the last 7 days (with titles, including ones the user published by hand) and in total, "
+                   "and AdSense earnings if set up. Use it to re-check whenever the user doubts a number.")
+    keywords = ("blog stats views viewers traffic visitors readers report performance blogger how many posts published "
+                "this week total live")
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
@@ -1156,11 +1201,25 @@ class BlogStats(Skill):
             lines.append("Blog views: " + ", ".join(f"{label.get(c['timeRange'], c['timeRange'])} {int(c['count']):,}" for c in pv.get("counts", [])))
         except SkillError as e:
             lines.append(f"Blog views: unavailable ({e})")
-        week_ago = (dt.datetime.now().astimezone() - dt.timedelta(days=7)).isoformat()
-        posts = personal(self.ctx.memory).blog_posts("published", limit=100)
-        recent = [p for p in posts if (p["published"] or "") >= week_ago]
-        drafts = personal(self.ctx.memory).blog_posts("draft", limit=100)
-        lines.append(f"Published this week: {len(recent)} (total {len(posts)}); drafts awaiting approval: {len(drafts)}")
+        now = dt.datetime.now().astimezone()
+        week_ago = now - dt.timedelta(days=7)
+        try:   # Blogger itself: counts posts the user published by hand too, not just the ones Tony published
+            live_week = blogger_live_posts(self.ctx, since=week_ago)
+            try:
+                total = int(((blogger_request(self.ctx, "GET", "") or {}).get("posts") or {}).get("totalItems"))
+            except (SkillError, TypeError, ValueError):
+                total = None
+            sync_published(self.ctx, live_week)
+            names = "; ".join(f"{p['title']} ({p['published'][:10]})" for p in live_week[:10])
+            lines.append(f"Published on Blogger in the last 7 days: {len(live_week)}" + (f" ({names})" if names else "")
+                         + (f". Live posts in total: {total}" if total is not None else "") + " [from Blogger]")
+        except SkillError as e:
+            posts = personal(self.ctx.memory).blog_posts("published", limit=100)
+            recent = [p for p in posts if (p["published"] or "") >= week_ago.isoformat()]
+            lines.append(f"Published in the last 7 days: at least {len(recent)} (only the ones I published myself: "
+                         f"Blogger didn't answer, {e}). Say so if the user published others by hand.")
+        drafts = personal(self.ctx.memory).blog_posts("draft", limit=500)
+        lines.append(f"Drafts not yet published (my records): {len(drafts)}")
         try:
             lines.append(format_adsense(adsense_report(self.ctx, "LAST_7_DAYS")))
         except SkillError as e:

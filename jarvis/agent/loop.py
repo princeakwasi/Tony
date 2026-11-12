@@ -97,6 +97,18 @@ _PROMISE = re.compile(
     r"saving|checking|starting|doing|working))\b(?! know\b)", re.I)
 
 
+_FACT_QUESTION = re.compile(
+    r"^\W*(how (many|much)\b.*\b(have|has|had|did|were|was|is|are)\b|what (is|are|was|were) (the|your) "
+    r"(total|number|count|views|status)\b|when did\b)", re.I)
+_PREFERENCE = re.compile(r"\b(want|like|need|prefer|should|would|wish)\b", re.I)
+
+
+def asks_user_for_facts(question: str) -> bool:
+    """'How many posts have you published this week?': the kind of thing Tony must check himself, not ask."""
+    q = question or ""
+    return bool(_FACT_QUESTION.search(q)) and not _PREFERENCE.search(q)
+
+
 def says_cant(text: str) -> bool:
     """The reply refuses on grounds of ability ("I can't", "I don't have access", "as an AI")."""
     return bool(_CANT.search(text or ""))
@@ -565,6 +577,12 @@ class Agent:
         if problems:
             activity.info("tool %s: invalid arguments: %s", name, "; ".join(problems)[:300])
             return f"ERROR: invalid arguments for {name}: {'; '.join(problems)}. Fix them and call again."
+
+        if name == "ask_user" and asks_user_for_facts(str(args.get("question", ""))):
+            activity.info("tool ask_user: blocked a question about facts a tool can check: %s", args.get("question"))
+            return ("ERROR: don't ask the user for facts you can look up (counts, stats, statuses, dates). Check with "
+                    "the right tool (e.g. blog_stats, blog_queue_status, calendar_events, list_tasks) and answer from "
+                    "what it returns. If the user disputes a number, re-check with that tool and say what it shows.")
 
         key = f"{name}:{json.dumps(args, sort_keys=True)}"
         if key in seen:
