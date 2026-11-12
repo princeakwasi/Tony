@@ -503,6 +503,7 @@ def run_service(app, open_browser: bool | None = None) -> int:
             print(f"Telegram not started: {e}")
             bot = None
     rt = Runtime(app, outputs)
+    app.say = rt.say          # background jobs (a coloring book...) report back when they finish
     done = updater.take_marker()
     if done:   # we just restarted into a new version
         what = done.get("subject") or "the latest version"
