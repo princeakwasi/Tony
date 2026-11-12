@@ -718,7 +718,8 @@ class BlogDraftPost(Skill):
         except OSError as e:
             exported = f"(couldn't write the Desktop text file: {e})\n"
         remote = ""
-        if blog_cfg(self.ctx).get("save_to_blogger", True) and blog_cfg(self.ctx).get("blogger_blog_id"):
+        if (getattr(self, "save_remote", True) and blog_cfg(self.ctx).get("save_to_blogger", True)
+                and blog_cfg(self.ctx).get("blogger_blog_id")):
             try:
                 saved = save_blogger_draft(self.ctx, draft["title"], draft["html"], draft["labels"])
                 how = " (sent by email; labels need adding in Blogger)" if saved["via"] == "email" else ""
@@ -795,6 +796,155 @@ class BlogDraftBatch(Skill):
         if skipped:
             lines += ["Skipped (not one single story, sources unreadable, or failed):"] + skipped
         return "\n".join(lines) + "\nAsk the user to review each draft; publish with blog_publish only after they approve."
+
+
+SPLIT_PROMPT = """This blog draft mixes several unrelated news stories into one article, but every post must cover
+ONE story. List the separate stories in it (at most {most}), each as a specific, factual news headline (like a
+newspaper headline: who did what), and which of these source links belong to it (only links from this list).
+Reply with JSON only: {{"stories": [{{"headline": "...", "links": ["..."]}}]}}
+
+Title: {title}
+Source links:
+{links}
+
+Draft:
+{text}"""
+
+
+def split_stories(router, post: dict, most: int = 4) -> list[dict]:
+    """The separate stories inside a mixed draft: [{"headline", "links"}]."""
+    try:
+        links = json.loads(post.get("sources") or "[]")
+    except ValueError:
+        links = []
+    text = BeautifulSoup(post.get("html") or "", "html.parser").get_text(" ")[:6000]
+    prompt = SPLIT_PROMPT.format(most=most, title=post["title"], links="\n".join(links) or "(none)", text=text)
+    raw = router.chat(writer_role(router), [{"role": "user", "content": prompt}], json_mode=True, temperature=0.2,
+                      **HEAVY).content
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    try:
+        stories = json.loads(m.group(0)).get("stories") if m else []
+    except ValueError:
+        stories = []
+    out = []
+    for st in stories or []:
+        head = clean_topic(str((st or {}).get("headline") or ""))
+        if head and not multi_story(head):
+            out.append({"headline": head, "links": [u for u in (st.get("links") or []) if u in links][:3]})
+    return out[:most]
+
+
+class BlogFixDrafts(Skill):
+    name = "blog_fix_drafts"
+    description = ("FIX existing blog drafts yourself (never hand the user files to edit): a draft that mixes several "
+                   "stories is split into separate one-story drafts (each researched and written properly) and the "
+                   "mixed one is removed, from Blogger too; a single-story draft is rewritten to stay on its story. "
+                   "Give draft_ids, or nothing to fix the mixed drafts waiting in the queue (a few per run).")
+    keywords = ("fix edit correct redo rewrite redraft split drafts posts articles focused one story unrelated news "
+                "mixed roundup clean up drafts")
+    triggers = (r"\b(fix|edit|correct|redo|rewrite|redraft|split|clean)\b.*\b(drafts?|posts?|articles?)\b"
+                r"|\b(drafts?|posts?|articles?)\b.*\b(fix|edit|correct|redo|rewrite|redraft|split|focused)\b")
+    parameters = {"type": "object", "properties": {
+        "draft_ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 5,
+                      "description": "the drafts to fix; empty = the mixed drafts in the queue"},
+        "max_drafts": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3,
+                       "description": "how many queued mixed drafts to fix in this run"}}}
+    risky = True
+
+    def _targets(self, draft_ids=None, max_drafts: int = 3) -> tuple[list[dict], int]:
+        pd = personal(self.ctx.memory)
+        if draft_ids:
+            posts = []
+            for i in draft_ids[:5]:
+                p = pd.get_blog_post(int(i))
+                if not p or p["status"] != "draft":
+                    raise SkillError(f"#{i} isn't a draft waiting to be published")
+                posts.append(p)
+            return posts, 0
+        mixed = sorted([p for p in pd.blog_posts("draft", limit=500)
+                        if multi_story(p["title"]) or multi_story(p.get("topic") or "")], key=lambda p: p["id"])
+        return mixed[:max_drafts], max(0, len(mixed) - max_drafts)
+
+    def describe_call(self, args: dict) -> str:
+        try:
+            posts, left = self._targets(args.get("draft_ids"), int(args.get("max_drafts") or 3))
+        except SkillError:
+            posts, left = [], 0
+        if not posts:
+            return "fix your blog drafts"
+        lines = "\n".join(f"  #{p['id']} {p['title'][:90]} -> "
+                           + ("split into separate one-story drafts, then remove this one (also from Blogger)"
+                              if multi_story(p["title"]) or multi_story(p.get("topic") or "")
+                              else "rewrite it on its one story and replace it")
+                           for p in posts)
+        return f"fix these drafts:\n{lines}" + (f"\n  ({left} more mixed draft(s) left for next time)" if left else "")
+
+    def _remove(self, p: dict) -> str:
+        """Take a replaced draft out of the queue, and out of Blogger if it was saved there."""
+        personal(self.ctx.memory).update_blog_post(p["id"], status="replaced")
+        if not p.get("remote_id"):
+            return ""
+        try:
+            blogger_request(self.ctx, "DELETE", f"/posts/{p['remote_id']}")
+            return ""
+        except SkillError as e:
+            return (f"couldn't delete the old Blogger draft ({str(e)[:80]}); delete it there: "
+                    f"{blogger_edit_url(self.ctx, p['remote_id'])}")
+
+    def run(self, draft_ids: list[int] | None = None, max_drafts: int = 3) -> str:
+        from jarvis import channels
+        router = _need_router(self.ctx)
+        posts, left = self._targets(draft_ids, max_drafts)
+        if not posts:
+            return report("✅ None of your waiting drafts mixes several stories: nothing to fix.\n\n" + NEXT)
+        drafter = BlogDraftPost(self.ctx)
+        drafter.save_remote = False            # the background sync puts them into Blogger at the safe pace
+        rows, notes = [], []
+        for n, p in enumerate(posts, 1):
+            mixed = multi_story(p["title"]) or multi_story(p.get("topic") or "")
+            channels.progress(f"fixing draft {n} of {len(posts)}: {p['title'][:50]}")
+            if mixed:
+                try:
+                    stories = split_stories(router, p)
+                except Exception as e:
+                    stories, why = [], str(e)[:120]
+                else:
+                    why = "couldn't tell its stories apart"
+                if not stories:
+                    rows.append(f"#{p['id']} “{p['title'][:60]}”: ❌ not fixed ({why}); kept as it was")
+                    continue
+                todo = [(st["headline"], st["links"]) for st in stories]
+            else:
+                try:
+                    links = json.loads(p.get("sources") or "[]")
+                except ValueError:
+                    links = []
+                todo = [(p.get("topic") or p["title"], links[:3])]
+            made, failed = [], []
+            for head, links in todo:
+                try:
+                    out = drafter.run(topic=head, source_urls=links)
+                    made.append(re.search(r"Draft #(\d+) ready: \"(.*?)\"", out).groups())
+                except Exception as e:
+                    failed.append(f"“{head[:60]}”: {str(e)[:100]}")
+            if not made:
+                rows.append(f"#{p['id']} “{p['title'][:60]}”: ❌ not fixed (no new draft could be written); kept as it was")
+                notes += failed
+                continue
+            gone = self._remove(p)
+            what = "split into" if mixed else "rewritten as"
+            rows.append(f"#{p['id']} “{p['title'][:60]}” {what}: " + "; ".join(f"#{i} “{t[:60]}”" for i, t in made))
+            notes += failed + ([gone] if gone else [])
+        fixed = sum("❌" not in r for r in rows)
+        head = (f"✅ Done: fixed {fixed} draft(s); every new draft covers one story." if fixed == len(rows)
+                else f"⚠️ Fixed {fixed} of {len(rows)} draft(s):")
+        body = "\n".join(f"• {r}" for r in rows)
+        if notes:
+            body += "\n\nWhat needs you:\n" + "\n".join(f"• {x}" for x in dict.fromkeys(notes))
+        body += "\n\nThe new drafts go into Blogger automatically, a few at a time (to stay clear of Google's spam check)."
+        if left:
+            body += f"\n{left} more mixed draft(s) are waiting: say 'fix my drafts' again to do the next ones."
+        return report(f"{head}\n{body}\n\n{NEXT}")
 
 
 class BlogSyncDrafts(Skill):
@@ -1279,7 +1429,8 @@ class BlogPublish(Skill):
         mixed = getattr(self, "skipped_mixed", [])
         if mixed:
             body += (f"\n\nSkipped {len(mixed)} waiting draft(s) that mix several stories (one story per post): "
-                     + ", ".join(f"#{p['id']}" for p in mixed[:10]) + ". Ask me to redraft them as separate posts.")
+                     + ", ".join(f"#{p['id']}" for p in mixed[:10]) + ". Say 'fix my drafts' and I'll split them into "
+                     "separate posts.")
         return report(f"{head}\n{body}\n\n{NEXT}")
 
     @staticmethod
