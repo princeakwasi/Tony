@@ -152,6 +152,20 @@ def promises_retry(text: str) -> bool:
     return bool(_RETRY.search(text or ""))
 
 
+_DONE = re.compile(r"\bI(?:'ve| have)\s+(?:now |already |just |also |successfully )?(?:set up|scheduled|set|created|"
+                   r"saved|added|arranged|turned on|enabled|configured|booked|put (?:it|that|them) (?:in|on))\b", re.I)
+_WATCH = re.compile(r"\bI(?:'ll| will)\s+(?:keep an eye on|keep track of|monitor|watch (?:the|for)|prompt you|ping you|"
+                    r"remind you|nudge you|alert you|check back|come back to you|message you when|let you know when)\b",
+                    re.I)
+
+
+def claims_done(text: str) -> bool:
+    """'I have set up the schedule...' / 'I'll keep an eye on the time and prompt you': with no tool called, nothing
+    was saved and nothing will run later, so the user is told something false."""
+    t = text or ""
+    return len(t) < 1500 and bool(_DONE.search(t) or _WATCH.search(t))
+
+
 def nudge_note(answer: str, more: list[str]) -> str:
     if promises_retry(answer):
         return ("(System note, not from the user: you said you'd try again or asked them to wait, but nothing happens "
@@ -161,6 +175,15 @@ def nudge_note(answer: str, more: list[str]) -> str:
         return ("(System note, not from the user: your reply was EMPTY, so the user got nothing. Do what they asked "
                 "now with the right tool" + (f" (more are offered now: {', '.join(more)})" if more else "")
                 + ", then answer in words. Never reply with nothing.)")
+    if claims_done(answer) and not promises_future(answer) and not says_cant(answer):
+        return ("(System note, not from the user: your reply says something was set up/scheduled/saved, or that you'll "
+                "watch the time and come back to them, but you called no tool in this reply. Nothing is saved and "
+                "nothing runs after you reply unless a tool does it (blog_publish_plan for publishing schedules, "
+                "add_reminder / schedule_followup for reminders, remember for rules)"
+                + (f"; more tools are offered now: {', '.join(more)}" if more else "") + ". If the user asked for it "
+                "now, call the tool NOW and report what it returned. If it's about something from earlier, check with "
+                "the tool that shows it (don't redo things like sending or publishing); if it isn't there, say plainly "
+                "it was never saved, and set it up now if they agreed to it. Never claim it's done without a tool.)")
     if promises_future(answer) and not says_cant(answer):
         return ("(System note, not from the user: you promised to work differently from now on, but a promise alone "
                 "changes nothing: you forget it. Call remember NOW with the rule as one short sentence starting 'User "
@@ -476,7 +499,7 @@ class Agent:
                     continue
                 if not nudged and (promises_retry(answer) or not used and (
                         not answer.strip() or says_cant(answer) or promises_without_doing(answer)
-                        or promises_future(answer))):
+                        or promises_future(answer) or claims_done(answer))):
                     # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
                     # the few offered. Offer many more and make it act, once.
                     nudged = True

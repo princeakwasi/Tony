@@ -63,8 +63,14 @@ class Proactive:
                                                     for o in deadlines))
         if tasks:
             lines.append("Tasks with due dates: " + "; ".join(f"{t['title']} due {t['due']}" for t in tasks))
-        return ("\nThe user's schedule (use it naturally: connect requests to it, notice clashes, ask about progress "
-                "on near deadlines when relevant, but don't recite it unprompted):\n" + "\n".join(lines)) if lines else ""
+        try:
+            from jarvis.publish_plan import prompt_line
+            plan = prompt_line(self.memory)
+        except Exception:
+            plan = ""
+        return (("\nThe user's schedule (use it naturally: connect requests to it, notice clashes, ask about progress "
+                 "on near deadlines when relevant, but don't recite it unprompted):\n" + "\n".join(lines))
+                if lines else "") + plan
 
     # ---- greeting -------------------------------------------------------------------
     def greeting(self, now: dt.datetime | None = None) -> str:

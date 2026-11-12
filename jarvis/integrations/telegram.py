@@ -221,6 +221,8 @@ def fetch_pending_photo(memory) -> Path | None:
 
 
 class TelegramBot:
+    publish_buttons = True      # blog_draft() sends Publish + share / Skip buttons (the publishing plan uses them)
+
     def __init__(self, app, api: TelegramAPI, state_path: str = "~/.jarvis/telegram.json",
                  transcriber: Callable[[bytes, str], str] | None = None):
         self.app = app
@@ -460,6 +462,11 @@ class TelegramBot:
                 self._close_buttons(chat_id, msg_id, "⏳ Publishing…")
                 self.jobs.put((chat_id, lambda: self._publish(chat_id, int(pid))))
             else:
+                try:
+                    from jarvis import publish_plan
+                    publish_plan.note_skipped(self.app.memory, int(pid))   # the plan won't offer it again
+                except Exception:
+                    pass
                 self._close_buttons(chat_id, msg_id, "⏭ Skipped (still saved as a draft)")
 
     def _close_buttons(self, chat_id: int, msg_id: int | None, label: str) -> None:

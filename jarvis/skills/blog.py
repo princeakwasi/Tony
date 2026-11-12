@@ -27,6 +27,7 @@ from jarvis.llm.embed import stems
 from jarvis.memory.personal import personal
 
 from ._http import get_text
+from jarvis import publish_plan as pp
 from .base import Skill, SkillError, report
 from .research import _need_router, writer_role
 from .web import FetchPage
@@ -1201,8 +1202,8 @@ def sync_schedule_text(ctx) -> str:
     auto = b.get("auto_sync", True)
     pace = f"one every {gap / 60:.0f} minutes, up to {cap} a day" if gap >= 60 else f"up to {cap} a day"
     return (f"{left} draft(s) are waiting on this computer. " +
-            (f"I send them into Blogger automatically while I'm running ({pace}, so Google doesn't see a burst); the "
-             f"next one goes {when}." if auto else f"Automatic sending is off; the next one can go {when}.")
+            (f"I send them into Blogger automatically, as private drafts, while I'm running ({pace}, so Google doesn't "
+             f"see a burst; this never publishes them); the next one goes {when}." if auto else f"Automatic sending is off; the next one can go {when}.")
             + f" At this pace that's about {max(1, -(-left // max(1, cap)))} day(s).")
 
 
@@ -1237,8 +1238,8 @@ def blog_counts_text(ctx) -> str:
         return head + " Every draft I've written is already in Blogger."
     wait = next_save_in(ctx)
     when = "now" if wait <= 0 else (f"in about {wait / 60:.0f} minutes" if wait < 5400 else f"in about {wait / 3600:.0f} hours")
-    return (head + f" On this computer: {waiting} more draft{'' if waiting == 1 else 's'} not in Blogger yet; I send "
-            f"them in automatically, the next one {when}.")
+    return (head + f" On this computer: {waiting} more draft{'' if waiting == 1 else 's'} not in Blogger yet; I copy "
+            f"them in automatically as private drafts (that doesn't publish them), the next one {when}.")
 
 
 def blog_queue_status(ctx) -> str:
@@ -1282,6 +1283,88 @@ class BlogQueueStatus(Skill):
 
     def run(self) -> str:
         return blog_queue_status(self.ctx)
+
+
+PLAN_TRIGGERS = (r"\b(publish\w*|posting|post)\b.{0,40}\b(schedule|plan|every \d+|every (one|two|three|four|six|"
+                 r"eight|twelve) hours?|per day|a day|times a day|intervals?)\b"
+                 r"|\b(schedule|plan)\b.{0,30}\b(publish\w*|posting|posts?)\b"
+                 r"|\bwhen\b.{0,30}\b(publish\w*|posting)\b|\bpost(s)? every\b")
+PLAN_DIRECT = (r"^(?!.*\b(set|make|create|change|every|stop|cancel|pause|resume|start|turn|save|agreed|said|we said|"
+               r"want|instead|from now)\b)(?=.*\b(when|what|have|is there|any|again|next)\b)"
+               r".*(\b(publishing|posting|publish) (schedule|plan|times?)\b|\bschedule (for|to) (publish\w*|post\w*)\b"
+               r"|\bwhen\b.{0,30}\b(publish\w*|posting)\b)")
+
+
+class BlogPublishPlan(Skill):
+    name = "blog_publish_plan"
+    description = ("The user's blog PUBLISHING PLAN, saved for real (e.g. one post every 3 hours, asking them before "
+                   "each one): set it, show it, pause, resume or stop it. Use whenever they agree a publishing schedule, "
+                   "remind you of one, or ask when posts go out. mode=ask (default) offers each draft for their yes; "
+                   "mode=auto publishes and shares by itself. Never claim a schedule exists unless this tool saved it.")
+    keywords = ("publishing schedule plan every hours posts per day when publish again next post interval auto publish "
+                "ask before each post agreed schedule")
+    triggers = PLAN_TRIGGERS
+    direct = PLAN_DIRECT
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["show", "set", "pause", "resume", "stop"], "default": "show"},
+        "every_hours": {"type": "number", "description": "hours between posts (3 = every 3 hours)"},
+        "per_day": {"type": "integer", "description": "posts per day, if they said it that way instead (8 a day = every 3 h)"},
+        "mode": {"type": "string", "enum": ["ask", "auto"], "default": "ask",
+                 "description": "ask = ask the user before each post (what they agreed unless they said otherwise); "
+                                "auto = publish and share by itself"},
+        "start": {"type": "string", "description": "first post time, e.g. '17:42' or 'now'; empty = one gap from now"},
+        "hours": {"type": "string", "description": "only post between these hours, e.g. '07:00-22:00'; empty = any time"},
+    }}
+
+    def is_risky(self, args: dict) -> bool:          # publishing with nobody asked first needs their OK, once
+        return args.get("action") in ("set", "resume") and (
+            args.get("mode") == "auto" or (args.get("action") == "resume" and
+                                          (pp.get_plan(self.ctx.memory) or {}).get("mode") == "auto"))
+
+    def describe_call(self, args: dict) -> str:
+        every = args.get("every_hours") or (24 / args["per_day"] if args.get("per_day") else "?")
+        return (f"save a publishing plan that PUBLISHES a draft and shares it on Facebook and X every {every} hour(s) "
+                "by itself, without asking you each time")
+
+    def run(self, action: str = "show", every_hours: float | None = None, per_day: int | None = None,
+            mode: str = "ask", start: str = "", hours: str = "") -> str:
+        mem = self.ctx.memory
+        if mem is None:
+            raise SkillError("no memory to save the plan in")
+        if action == "show":
+            return pp.status_text(self.ctx)
+        plan = pp.get_plan(mem)
+        if action in ("pause", "stop"):
+            if not plan:
+                return "There's no publishing plan saved, so there's nothing to stop."
+            if action == "stop":
+                mem.kv_set(pp.KEY, "")
+                return "Done: the publishing plan is deleted. Nothing will be published unless you tell me to."
+            plan["active"] = False
+            pp.save_plan(mem, plan)
+            return "Paused. " + pp.describe(plan)
+        if action == "resume":
+            if not plan:
+                raise SkillError("there's no saved plan to resume: set one (action=set, every_hours=...)")
+            import datetime as _dt
+            plan["active"] = True
+            plan["next_at"] = pp.next_slot(plan, _dt.datetime.now().astimezone()).isoformat()
+            pp.save_plan(mem, plan)
+            return "Resumed. " + pp.describe(plan)
+        if not every_hours and per_day:
+            if int(per_day) < 1:
+                raise SkillError("per_day must be at least 1")
+            every_hours = 24 / int(per_day)
+        if not every_hours:
+            raise SkillError("say how often: every_hours (e.g. 3) or per_day (e.g. 8)")
+        try:
+            new = pp.make_plan(float(every_hours), mode or "ask", start, hours)
+        except ValueError as e:
+            raise SkillError(str(e)) from e
+        if plan:
+            new["skipped"] = plan.get("skipped") or []
+        pp.save_plan(mem, new)
+        return "Saved. " + pp.describe(new) + (" (This replaces the plan you had before.)" if plan else "")
 
 
 def record_blogger_save(ctx, now=None) -> None:

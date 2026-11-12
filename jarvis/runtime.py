@@ -67,6 +67,7 @@ class Runtime:
             self._stoppers.append(job.stop)
         if self.app.cfg.get("blog", {}).get("auto_sync", True):
             self._start_blog_drip()
+        self._start_publish_plan()
         blog_at = self.app.cfg.get("blog", {}).get("daily_draft_time")
         if blog_at:
             job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")
@@ -127,6 +128,29 @@ class Runtime:
 
         self._blog_drip_tick = tick
         threading.Thread(target=loop, daemon=True, name="blog-drip").start()
+        self._stoppers.append(stop.set)
+
+    def _start_publish_plan(self, interval: float = 60) -> None:
+        """The user's saved publishing plan (blog_publish_plan): at each slot, offer the next draft (or, in auto mode,
+        publish and share it). Checked every minute; a slot missed while Tony was closed happens once, not as a burst."""
+        import threading
+
+        from jarvis import publish_plan
+
+        stop = threading.Event()
+
+        def tick() -> None:
+            publish_plan.run_slot(self.app, lambda m: self.say(m, alert=True), self.outputs)
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    tick()
+                except Exception:
+                    log.exception("publishing plan failed")
+
+        self._publish_plan_tick = tick
+        threading.Thread(target=loop, daemon=True, name="publish-plan").start()
         self._stoppers.append(stop.set)
 
     def _blog_job(self) -> None:
