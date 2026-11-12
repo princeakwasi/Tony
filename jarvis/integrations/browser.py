@@ -731,6 +731,16 @@ def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
                        "already open without it, close that window and try again.")
 
 
+LOST = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|refused|"
+                  r"reset|lost)|econnrefused|websocket|browser unavailable|took too long to answer|pipe (closed|broken)|"
+                  r"not connected|browser closed|couldn't start the browser|crashed", re.I)
+
+
+def lost_connection(e: Exception) -> bool:
+    """The connection to the browser broke (as opposed to a page problem like 'no button 12')."""
+    return bool(LOST.search(str(e)))
+
+
 class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
                  mode: str = "private", port: int = 9222, exe: str = ""):
@@ -745,21 +755,65 @@ class Browser:
         self._ready = threading.Event()
         self._err: Exception | None = None
         self._ctx = None
-        self._pw = None
+        self._gen = 0                     # bumped by reset(): an older browser thread's results are ignored
+        self.last_url = ""                # the page Tony was last on (reopened if Edge had to be restarted)
+        self.reconnected = False
         self.started = False
 
     # submit a page-op to whichever execution model is in use, block for its result
-    def _call(self, fn: Callable[[Any], Any], timeout: float = 180) -> Any:
+    def _call(self, fn: Callable[[Any], Any], timeout: float = 180, retry: bool = True) -> Any:
+        """Run fn(page) on the browser thread. If the connection to the browser broke (Edge closed, crashed or
+        updated, the page hung), reconnect (reopening Edge if needed) and, for steps that are safe to repeat, try
+        once more. Clicks/typing/downloads aren't repeated blindly: the error says to check the page first."""
         if self._direct is not None:
             return self._direct(lambda: fn(self._page))
+        try:
+            return self._call_once(fn, timeout)
+        except BrowserError as e:
+            if not lost_connection(e):
+                raise
+            first = e
+        log.warning("browser connection lost (%s); reconnecting", str(first)[:200])
+        self.reset()
+        if not retry:
+            raise BrowserError(f"the browser connection broke ({str(first)[:160]}). I've reconnected now, but that step "
+                               "may not have happened: read the page (browser_read / browser_tabs) and do it again if "
+                               "needed") from first
+        try:
+            result = self._call_once(fn, timeout)
+        except BrowserError as e:
+            raise BrowserError(f"the browser connection broke and reconnecting didn't fix it: {e}. Fix: close every "
+                               "Edge window that Tony opened, then ask me again (I reopen it myself); if it keeps "
+                               "happening, restart me") from e
+        self.reconnected = True
+        return result
+
+    def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()
         box: dict = {"done": threading.Event()}
         self._q.put((fn, box))
         if not box["done"].wait(timeout):
-            raise BrowserError("the browser took too long to answer (the page may be stuck); try again")
+            raise BrowserError("the browser took too long to answer (the page may be stuck)")
         if "error" in box:
             raise BrowserError(str(box["error"]))
         return box.get("result")
+
+    def reset(self) -> None:
+        """Let go of the current browser connection (a stuck one is simply abandoned) so the next step starts fresh.
+        In Edge mode the user's Edge window and its sign-ins are untouched."""
+        if self._direct is not None:
+            return
+        old_q, old_thread = self._q, self._thread
+        if old_thread is not None and old_thread.is_alive():
+            old_q.put(None)                      # exits if it's idle; a stuck one is left behind (daemon thread)
+        self._gen += 1
+        self._q = queue.Queue()
+        self._ready = threading.Event()
+        self._err = None
+        self._ctx = None
+        self._page = None
+        self._thread = None
+        self.started = False
 
     def _ensure(self) -> None:
         if self.started:
@@ -767,7 +821,8 @@ class Browser:
                 raise BrowserError(f"browser unavailable: {self._err}")
             return
         self.started = True
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="browser")
+        self._thread = threading.Thread(target=self._loop, args=(self._q, self._ready, self._gen), daemon=True,
+                                        name="browser")
         self._thread.start()
         self._ready.wait(60)
         if self._err:
@@ -776,55 +831,79 @@ class Browser:
             raise BrowserError("couldn't start the browser: " + str(self._err).rstrip(".") + ". "
                                + (hint if "playwright" in str(self._err).lower() else ""))
 
-    def _loop(self) -> None:
+    def _loop(self, q: "queue.Queue", ready: threading.Event, gen: int) -> None:
+        """The browser thread. Everything it owns is local, so an abandoned thread can't touch a newer one's state."""
+        pw = ctx = cdp = None
         try:
             from playwright.sync_api import sync_playwright
 
-            self._pw = sync_playwright().start()
+            pw = sync_playwright().start()
             if self.mode == "edge":
+                relaunched = False
                 if not debug_port_up(self.port):
                     exe = edge_path(self.exe)
                     if not exe:
                         raise BrowserError("Microsoft Edge isn't installed where I can find it; set browser.edge_path")
                     launch_edge(exe, self.port, self.profile_dir)
-                self._cdp = self._pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}")
-                self._ctx = self._cdp.contexts[0] if self._cdp.contexts else self._cdp.new_context()
-                self._page = self._ctx.pages[-1] if self._ctx.pages else self._ctx.new_page()
+                    relaunched = True
+                cdp = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}")
+                ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
+                page = ctx.pages[-1] if ctx.pages else ctx.new_page()
+                if relaunched and self.last_url and gen > 0:     # Edge had closed: bring back the page they were on
+                    try:
+                        page.goto(self.last_url, wait_until="domcontentloaded", timeout=45000)
+                    except Exception:
+                        log.warning("couldn't reopen %s after relaunching Edge", self.last_url)
             else:
                 Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
-                self._ctx = self._pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless,
-                                                                             accept_downloads=True)
-                self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+                ctx = pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless,
+                                                            accept_downloads=True)
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
         except Exception as e:  # playwright missing, chromium missing, launch failed
-            self._err = e
-            self._ready.set()
+            if gen == self._gen:
+                self._err = e
+            ready.set()
             return
-        self._ready.set()
+        if gen == self._gen:
+            self._ctx, self._page = ctx, page
+        ready.set()
         while True:
-            item = self._q.get()
+            item = q.get()
             if item is None:
                 break
             fn, box = item
             try:
-                if self.mode == "edge" and (self._page is None or self._page.is_closed()):
-                    self._page = self._ctx.pages[-1] if self._ctx.pages else self._ctx.new_page()
+                if cdp is not None and not cdp.is_connected():
+                    raise BrowserError("the browser has been disconnected")
+                pages = ctx.pages
+                if self._page is None or self._page not in pages or self._page.is_closed():
+                    self._page = pages[-1] if pages else ctx.new_page()   # only ever a page of THIS connection
                 box["result"] = fn(self._page)
+                self._remember_url()
             except Exception as e:
                 box["error"] = e
             finally:
                 box["done"].set()
         try:
             if self.mode != "edge":
-                self._ctx.close()    # in Edge mode never close YOUR browser: just let go of it
-            self._pw.stop()
+                ctx.close()    # in Edge mode never close YOUR browser: just let go of it
+            pw.stop()
         except Exception:
             pass
 
-    def _ctx_call(self, fn: Callable[[Any], Any]) -> Any:
+    def _remember_url(self) -> None:
+        try:
+            url = self._page.url if self._page is not None else ""
+        except Exception:
+            return
+        if url and url.startswith("http"):
+            self.last_url = url
+
+    def _ctx_call(self, fn: Callable[[Any], Any], retry: bool = True) -> Any:
         """Run fn(context) on the browser thread (tab operations)."""
         if self._direct is not None:
             return self._direct(lambda: fn(self._fake_ctx))
-        return self._call(lambda p: fn(self._ctx))
+        return self._call(lambda p: fn(self._ctx), retry=retry)
 
     _fake_ctx = None
 
@@ -861,10 +940,10 @@ class Browser:
         return self._call(op_read)
 
     def click(self, target: str) -> dict:
-        return self._call(lambda p: op_click(p, target))
+        return self._call(lambda p: op_click(p, target), retry=False)
 
     def type(self, target: str, text: str, submit: bool = False) -> dict:
-        return self._call(lambda p: op_type(p, target, text, submit))
+        return self._call(lambda p: op_type(p, target, text, submit), retry=False)
 
     def back(self) -> dict:
         return self._call(op_back)
@@ -907,10 +986,10 @@ class Browser:
                 except Exception:
                     pass
             return r
-        return self._ctx_call(go)
+        return self._ctx_call(go, retry=False)
 
     def download(self, target: str, audio_dir: Path, other_dir: Path) -> dict:
-        return self._call(lambda p: op_download(p, target, audio_dir, other_dir))
+        return self._call(lambda p: op_download(p, target, audio_dir, other_dir), retry=False)
 
     def screenshot(self, path: str) -> str:
         return self._call(lambda p: op_screenshot(p, path))

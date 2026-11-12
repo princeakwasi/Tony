@@ -166,6 +166,20 @@ def claims_done(text: str) -> bool:
     return len(t) < 1500 and bool(_DONE.search(t) or _WATCH.search(t))
 
 
+_HAND_BACK = re.compile(
+    r"\b(check|look at|read|open|view) (it|them|that|this|the [\w ]{1,25}?) (yourself|for me)\b"
+    r"|\b(could|can|would|will) you (please )?(check|look at|read|look up|copy|paste|send me|type out|tell me|"
+    r"let me know)\b[^.?!\n]{0,80}\b(schedule|shifts?|rota|roster|dates?|page|window|tab|site|screen|what (they|it) "
+    r"(are|is|says?))\b"
+    r"|\b(just )?(let me know|tell me) what (they|it|the [\w ]{1,20}) (are|is|says?|shows?)\b", re.I)
+
+
+def hands_back(text: str) -> bool:
+    """'Could you please check the schedule yourself and let me know what the shifts are?': Tony giving the user the
+    job his browser tools do."""
+    return bool(_HAND_BACK.search(text or ""))
+
+
 _OFFER = re.compile(r"\b(if you'?d like|would you like me to|shall i|do you want me to|want me to|just (let me know|say "
                     r"the word|tell me)|let me know (if|and|when)|i can (do|set|run|save) (that|it|this) (now|for you))\b",
                     re.I)
@@ -512,6 +526,26 @@ class Agent:
                                  {"role": "user", "content": self._credential_note()}]
                     if gate and gate.emitted:
                         stream("\n\n(Correction, ignore that: I don't need any cookie or password. Trying properly…)\n\n")
+                    answer = None
+                    step += 1
+                    continue
+                browsing = any(u in BROWSER_TOOLS or u.startswith("browser_") for u in used)
+                if not nudged and (browsing or schedule_turn) and hands_back(answer):
+                    nudged = True
+                    activity.info("turn: reply handed the page back to the user; retrying with the browser")
+                    for name in BROWSER_TOOLS:
+                        sk = self.registry.get(name)
+                        if sk is not None and name not in known:
+                            tools.append(sk.schema())
+                            known.add(name)
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: don't hand the page back to the user to read for you. The "
+                        "browser now reconnects by itself, and reopens Tony's Edge window (same sign-ins, last page) "
+                        "if it was closed. Try again now: browser_tabs, then browser_switch_tab to their page (or "
+                        "browse_web to its address), then browser_read / browser_look. Only if it still fails: tell "
+                        "them the exact error and the one fix, in plain words; don't ask them to read it to you.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…let me try the page again myself.\n\n")
                     answer = None
                     step += 1
                     continue

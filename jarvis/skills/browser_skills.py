@@ -333,6 +333,9 @@ class OpenEdgeWindow(Skill):
         if not exe:
             raise SkillError("Microsoft Edge wasn't found on this computer (set its path with: jarvis set "
                              "browser.edge_path \"C:\\...\\msedge.exe\")")
+        old = getattr(self.ctx, "_browser", None)
+        if old is not None:          # it was connected to an Edge window that's gone: let go of it, connect afresh
+            old.reset()
         try:
             launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))), url or "about:blank")
         except BrowserError as e:
