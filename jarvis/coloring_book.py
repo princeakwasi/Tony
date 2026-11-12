@@ -590,3 +590,49 @@ def printable(plan: dict, pages: list, answers: list, answer_pages_: list, art: 
     return {"letter": str(letter), "a4": str(a4), "listing": str(listing), "images": imgs, "zip": str(bundle),
             "pages": 1 + count + len(answer_pages_), "price": price, "too_big": big,
             "files": [str(letter), str(a4), str(listing), str(bundle)] + imgs}
+
+
+# ---- one sample page, to look at now ---------------------------------------------------------------------------
+
+SAMPLE_SUBJECTS = ["a happy lion cub standing in a jungle with palm trees, big leaves and hanging vines",
+                   "a smiling baby elephant splashing in a river with reeds, lily pads and a rainbow",
+                   "a cheerful giraffe eating leaves from a tall acacia tree on the savanna, with a sun and clouds",
+                   "a friendly turtle on a sandy beach with seashells, palm trees and waves",
+                   "a playful monkey swinging on a vine in a rainforest with big flowers and leaves"]
+
+
+def make_sample(subject: str, cfg: dict, folder: Path, kind: str = "coloring", age: str = "4-8",
+                style_image: str = "", draw_fn=None, tries: int = 3) -> dict:
+    """ONE page in the house style, to look at before making a whole book. -> {"page", "answer", "subject"}"""
+    import random
+    from jarvis import activity_pages as ap
+    hit = trademark_in(subject or "")
+    if hit:
+        raise BookError(f"'{hit}' is a trademarked character: books with it get removed from Etsy/Amazon. Pick an "
+                        "original subject")
+    subject = (subject or "").strip() or random.choice(SAMPLE_SUBJECTS)
+    vcfg = {**(cfg.get("video") or {}), "_detail": detail_for(age)}
+    if style_image:
+        try:
+            vcfg["_style_ref"] = Path(style_image).expanduser().read_bytes()
+        except OSError:
+            pass
+    draw_fn = draw_fn or draw
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    why = ""
+    for attempt in range(tries):
+        try:
+            if kind == "color_by_number":
+                page, answer, _ = ap.color_by_number(draw_fn(subject, 500 + attempt, vcfg, "colour"))
+                p, a = folder / f"sample-{stamp}.png", folder / f"sample-{stamp}-answer.png"
+                page.save(p, dpi=(DPI, DPI))
+                answer.save(a)
+                return {"page": str(p), "answer": str(a), "subject": subject}
+            page, _ = to_line_art(draw_fn(subject, 500 + attempt, vcfg))
+            p = folder / f"sample-{stamp}.png"
+            page.save(p, dpi=(DPI, DPI))
+            return {"page": str(p), "answer": None, "subject": subject}
+        except Exception as e:
+            why = str(e)[:160]
+    raise BookError(f"the picture didn't come out clean after {tries} tries ({why})")

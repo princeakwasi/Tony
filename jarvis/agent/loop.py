@@ -144,6 +144,10 @@ def promises_future(text: str) -> bool:
 
 
 def nudge_note(answer: str, more: list[str]) -> str:
+    if not (answer or "").strip():
+        return ("(System note, not from the user: your reply was EMPTY, so the user got nothing. Do what they asked "
+                "now with the right tool" + (f" (more are offered now: {', '.join(more)})" if more else "")
+                + ", then answer in words. Never reply with nothing.)")
     if promises_future(answer) and not says_cant(answer):
         return ("(System note, not from the user: you promised to work differently from now on, but a promise alone "
                 "changes nothing: you forget it. Call remember NOW with the rule as one short sentence starting 'User "
@@ -457,7 +461,7 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if not nudged and not used and (says_cant(answer) or promises_without_doing(answer)
+                if not nudged and not used and (not answer.strip() or says_cant(answer) or promises_without_doing(answer)
                                                 or promises_future(answer)):
                     # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
                     # the few offered. Offer many more and make it act, once.
@@ -509,6 +513,8 @@ class Agent:
             if gate and not gate.emitted and answer:
                 stream(answer)
 
+        if not (answer or "").strip() and not reports:
+            answer = self._empty_fallback(messages)
         if reports:   # what a tool says must reach the user word for word ("published and shared on ...")
             head = "\n\n".join(reports)
             own = keep_own_words(answer or "")
@@ -531,6 +537,17 @@ class Agent:
         if lean.get("learn", self.learn):
             self._background(self._learn, user_text, answer)
         return answer
+
+    @staticmethod
+    def _empty_fallback(messages: list) -> str:
+        """The model said nothing at all: pass on what the last tool returned, or say plainly that nothing came."""
+        last = next((m.get("content") or "" for m in reversed(messages) if m.get("role") == "tool"), "")
+        last = re.sub(r"\n\(The user gets this summary.*", "", last, flags=re.S).strip()
+        if last and not last.startswith("ERROR"):
+            return "Here's what I got:\n" + last[:1500]
+        if last:
+            return "That didn't work: " + last[len("ERROR: "):][:600]
+        return "Sorry, I didn't manage to answer that. Could you say it again, maybe a bit differently?"
 
     def _credential_note(self) -> str:
         sk = self.registry.get("browse_web")

@@ -11,6 +11,11 @@ from jarvis import channels
 from .base import Skill, SkillError
 
 
+# Anything about coloring: these tools are only offered when the request talks about it (see trigger_only)
+TRIGGERS = (r"\bcolou?r(ing|ed)?[- ]?(book|pages?|sheets?|pictures?|in)\b|\bcolou?ring\b|\bcolou?r[- ]by[- ]numbers?\b"
+            r"|\bactivity (book|pages?)\b|\bkdp\b|\bmazes?\b.*\b(book|pages?|kids)\b|\bprintables?\b|\betsy\b")
+
+
 class MakeColoringBook(Skill):
     name = "make_coloring_book"
     description = ("MAKE a kids' coloring / color-by-number / activity book, start to finish, in the background (10-25 "
@@ -20,8 +25,7 @@ class MakeColoringBook(Skill):
                    "with 13 tags, zip) | paperback (Amazon KDP interior + cover PDFs). Do it; don't list steps.")
     keywords = ("coloring colouring book kids children kdp amazon print on demand activity book pages passive income "
                 "make create design publish")
-    triggers = (r"\bcolou?ring (book|pages?)\b|\bactivity (book|pages?)\b|\bkdp\b|\bcolou?r[- ]by[- ]numbers?\b"
-                r"|\bmazes?\b.*\b(book|pages?|kids)\b|\bprintables?\b|\betsy\b")
+    triggers = TRIGGERS
     parameters = {"type": "object", "properties": {
         "theme": {"type": "string", "description": "e.g. 'farm animals', 'cute dinosaurs', 'African animals'"},
         "pictures": {"type": "integer", "minimum": 10, "maximum": 50, "default": 25},
@@ -140,3 +144,42 @@ def printable_message(info: dict) -> str:
             f"• Title, description, 13 tags, price and the AI note: {info['listing']}{skipped}{big}\n"
             "Next: look through the PDF, then create a digital listing on Etsy (or Gumroad), add the pictures and "
             "the two PDFs, and paste in the listing text.")
+
+
+class MakeColoringPage(Skill):
+    name = "make_coloring_page"
+    description = ("DESIGN ONE coloring page (or one colour-by-number page) right now so the user can SEE it: about a "
+                   "minute, in their chosen style, and the picture is sent to them. Use for 'design one', 'show me a "
+                   "sample', 'let me see one'. For a whole book use make_coloring_book.")
+    keywords = "design one coloring page sample show me let me see example picture draw colour by number one page"
+    triggers = TRIGGERS
+    trigger_only = True
+    parameters = {"type": "object", "properties": {
+        "subject": {"type": "string", "description": "what to draw, e.g. 'a happy lion cub in a jungle'; empty = Tony picks"},
+        "kind": {"type": "string", "enum": ["coloring", "color_by_number"], "default": "coloring"},
+        "age": {"type": "string", "default": "4-8"}}}
+
+    def run(self, subject: str = "", kind: str = "coloring", age: str = "4-8") -> str:
+        from jarvis.coloring_book import BookError, make_sample
+
+        from .base import report
+        channels.progress("drawing your sample page (about a minute)")
+        style = MakeColoringBook(self.ctx)._style()
+        try:
+            out = make_sample(subject, self.ctx.config or {}, Path.home() / "Documents" / "Tony Books" / "samples",
+                              kind=kind, age=age, style_image=style)
+        except BookError as e:
+            raise SkillError(str(e)) from e
+        where = None
+        try:
+            where = channels.send_file(out["page"], f"Sample page: {out['subject'][:80]}")
+            if out["answer"]:
+                channels.send_file(out["answer"], "Answer key (how it looks coloured in)")
+        except Exception:
+            where = None
+        what = "colour-by-number page" if kind == "color_by_number" else "coloring page"
+        sent = f"I've sent it to you on {where}." if where else f"It's saved at {out['page']}."
+        styled = " in the style of your example picture" if style else ""
+        return report(f"🎨 Here's a sample {what}{styled}: {out['subject']}. {sent}\n"
+                      "Tell me what to change (more or less detail, thicker lines, another animal), or say 'make the "
+                      "whole book' and I'll make it in this style.")
