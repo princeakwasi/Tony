@@ -385,6 +385,85 @@ def op_snapshots(page, max_parts: int = 3) -> list[bytes]:
         return [data]
 
 
+# ---- playing music/video in a visible browser --------------------------------------------------
+
+VIDEO_STATE_JS = """() => { const v = document.querySelector('video'); if (!v) return null;
+  return {paused: v.paused, ended: v.ended, t: v.currentTime, ready: v.readyState, muted: v.muted}; }"""
+REJECT_JS = r"""(() => {
+  const want = /^(reject all|alle ablehnen|tout refuser|rechazar todo|rifiuta tutto|alles afwijzen|odrzuć wszystko)$/i;
+  for (const b of document.querySelectorAll('button, [role=button], input[type=submit]')) {
+    const t = (b.innerText || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    if (want.test(t)) { b.click(); return true; }
+  }
+  return false;
+})()"""
+
+
+def _reject_cookie_screen(page) -> None:
+    """YouTube's 'Before you continue' screen (EU): always choose 'Reject all' (never accept anything)."""
+    try:
+        if page.evaluate(REJECT_JS):
+            page.wait_for_load_state("domcontentloaded", timeout=15000)
+            page.wait_for_timeout(1500)
+    except Exception:
+        pass
+
+
+def _state(page) -> dict | None:
+    try:
+        return page.evaluate(VIDEO_STATE_JS)
+    except Exception:
+        return None
+
+
+def op_play_video(page, url: str) -> dict:
+    """Open a YouTube video (or a search-results page, then its first video) and make sure it's really playing:
+    the video isn't paused and its time moves. -> {"playing", "title", "url", "why"}"""
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    _reject_cookie_screen(page)
+    if "/results" in page.url:
+        try:
+            page.wait_for_selector("ytd-video-renderer a#video-title, a#video-title", timeout=15000)
+            page.locator("ytd-video-renderer a#video-title, a#video-title").first.click(timeout=10000)
+            page.wait_for_url("**/watch**", timeout=15000)
+        except Exception as e:
+            return {"playing": False, "title": page.title(), "url": page.url, "why": f"couldn't open a result ({e})"[:200]}
+    try:
+        page.wait_for_selector("video", timeout=15000)
+    except Exception:
+        return {"playing": False, "title": page.title(), "url": page.url, "why": "no video on the page"}
+    page.wait_for_timeout(1500)
+    playing = False
+    for attempt in range(4):
+        st = _state(page)
+        if st and not st["paused"] and not st["ended"]:
+            t0 = st["t"]
+            page.wait_for_timeout(1500)
+            st2 = _state(page)
+            if st2 and not st2["paused"] and st2["t"] > t0:
+                playing = True
+                break
+            continue
+        try:     # nudge it: big play button, then play(), then a real click on the player (counts as the user's tap)
+            if attempt == 0:
+                page.locator(".ytp-large-play-button").first.click(timeout=3000)
+            elif attempt == 1:
+                page.evaluate("() => { const v = document.querySelector('video'); if (v) v.play(); }")
+            else:
+                page.locator("video").first.click(timeout=3000)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+    if playing:
+        try:
+            page.evaluate("() => { const v = document.querySelector('video'); if (v) { v.muted = false; "
+                          "if (v.volume < 0.2) v.volume = 0.6; } }")
+        except Exception:
+            pass
+    title = (page.title() or "").removesuffix(" - YouTube").strip()
+    return {"playing": playing, "title": title, "url": page.url, "why": "" if playing else "it stayed paused"}
+
+
 # ---- threaded owner of the real browser ----------------------------------------------------
 
 def edge_path(configured: str = "") -> str | None:
@@ -424,7 +503,8 @@ def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
 
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
     args = [exe, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
-            f"--user-data-dir={profile_dir}", "--no-first-run", "--no-default-browser-check"] + ([url] if url else [])
+            f"--user-data-dir={profile_dir}", "--no-first-run", "--no-default-browser-check",
+            "--autoplay-policy=no-user-gesture-required"] + ([url] if url else [])
     subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(40):
         if debug_port_up(port):
@@ -575,6 +655,26 @@ class Browser:
 
     def links(self, limit: int = 40) -> list[dict]:
         return self._call(lambda p: op_links(p, limit))
+
+    def play(self, url: str) -> dict:
+        """Play a video in a visible tab: reuses Tony's YouTube tab if there is one, else opens a new tab."""
+        def go(ctx):
+            page = None
+            for p in getattr(ctx, "pages", []):
+                try:
+                    if "youtube.com/" in p.url and not p.is_closed():
+                        page = p
+                        break
+                except Exception:
+                    continue
+            page = page or ctx.new_page()
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
+            self._page = page
+            return op_play_video(page, url)
+        return self._ctx_call(go)
 
     def screenshot(self, path: str) -> str:
         return self._call(lambda p: op_screenshot(p, path))

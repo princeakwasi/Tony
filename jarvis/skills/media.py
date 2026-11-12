@@ -54,7 +54,8 @@ def _win_key(vk: int, times: int = 1) -> None:
 
 class MediaControl(Skill):
     name = "media_control"
-    description = "Control music/media playback (play, pause, next, previous) and system volume (up, down, mute, set to a level)."
+    description = ("Control media that is ALREADY playing (pause, resume, next, previous) and the system volume (up, down, "
+                   "mute, set a level). It can't start music by itself: to play a song, artist or any music use play_music.")
     keywords = "music song spotify pause play skip next track volume louder quieter mute sound"
     parameters = {
         "type": "object",
@@ -91,6 +92,9 @@ class MediaControl(Skill):
                     _win_key(WIN_VK["volume_up"], round(level / 2))
                 else:
                     _win_key(WIN_VK[action], 5 if action.startswith("volume_") else 1)
+                if action in ("play_pause", "next", "previous"):
+                    return (f"Pressed the {action.replace('_', '/')} media key. It only affects something already loaded "
+                            "in a player; it can't tell whether anything is playing.")
                 return f"Done: {action.replace('_', ' ')}."
         except (OSError, subprocess.SubprocessError) as e:
             raise SkillError(str(e)) from e

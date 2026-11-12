@@ -40,7 +40,8 @@ COMMANDS = [
  ("remember that my wife's birthday is 3 june", "remember"), ("what do you know about me", "list_memories"),
  ("forget my old address", "forget_memory"), ("save John's number 0244123456", "save_contact"), ("what is John's number", "find_contact"),
  ("take a note: buy cement", "add_note"), ("show my notes", "search_notes"),
- ("play music", "media_control"), ("pause the music", "media_control"), ("turn the volume up", "media_control"),
+ ("play music", "play_music"), ("open youtube and play any music", "play_music"), ("play any music you see", "play_music"),
+ ("play some gospel songs", "play_music"), ("put on Sarkodie", "play_music"), ("next song", "media_control"), ("pause the music", "media_control"), ("turn the volume up", "media_control"),
  ("what's on my screen", "look_at_screen"), ("take a screenshot of my screen", "look_at_screen"),
  ("how much battery do I have", "system_status"), ("why is my laptop slow", "top_processes"), ("close chrome", "kill_process"),
  ("am I connected to the internet", "network_status"), ("copy this to my clipboard", "copy_to_clipboard"),
@@ -65,3 +66,14 @@ COMMANDS = [
 def test_command_reaches_its_tool(registry, command, tool):
     assert tool in registry.skills
     assert tool in [s.name for s in registry.select(command, 6)], command
+
+
+def test_trigger_patterns_are_real_regexes(registry):
+    """A trigger written with doubled backslashes (r"\\\\b...") silently never matches."""
+    import re
+    for name, s in registry.skills.items():
+        for attr in ("triggers", "direct"):
+            pat = getattr(s, attr, "")
+            if pat:
+                re.compile(pat)
+                assert "\\\\" not in pat, f"{name}.{attr} has a doubled backslash"
