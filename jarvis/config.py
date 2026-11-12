@@ -229,8 +229,9 @@ def set_user_setting(dotted_key: str, raw_value: str) -> Any:
     return value
 
 
-def expand(path: str) -> Path:
-    return Path(path).expanduser().resolve()
+def expand(path: str | None) -> Path:
+    """'~/x' -> absolute path. None (what a bare `~` in YAML loads as) means the home folder."""
+    return Path("~" if path is None else str(path)).expanduser().resolve()
 
 
 def assistant_name(cfg: dict) -> str:

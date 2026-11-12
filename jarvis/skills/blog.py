@@ -11,6 +11,7 @@ import re
 import smtplib
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
@@ -971,7 +972,7 @@ class BlogPublish(Skill):
         if p.get("remote_id"):
             warn += f"\n  Publishes the Blogger draft as it is now (with your edits): {blogger_edit_url(self.ctx, p['remote_id'])}"
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
-                f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / f'draft-{p['id']}.html'}{warn}\n")
+                f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / ('draft-' + str(p['id']) + '.html')}{warn}\n")
 
     def run(self, draft_id: int, share_facebook: bool = True, share_x: bool = True) -> str:
         pd = personal(self.ctx.memory)

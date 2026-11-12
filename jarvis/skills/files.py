@@ -21,7 +21,8 @@ SECRET_FILE = re.compile(r"(^\.env(\..*)?$|^client_secret.*\.json$|^google_token
 
 class _FileSkill(Skill):
     def roots(self) -> list[Path]:
-        roots = [expand(d) for d in self.ctx.config.get("files", {}).get("allowed_dirs", [])]
+        # a bare `~` in YAML loads as None: it means the home folder, never a crash
+        roots = [expand("~" if d is None else str(d)) for d in (self.ctx.config.get("files", {}) or {}).get("allowed_dirs") or []]
         try:  # the real Desktop (often inside OneDrive on Windows) is always reachable
             from .blog import desktop_dir
             desk = desktop_dir().resolve()
@@ -33,7 +34,7 @@ class _FileSkill(Skill):
 
     def blocked(self) -> list[Path]:
         extra = self.ctx.config.get("files", {}).get("blocked_dirs", []) or []
-        return [expand(d) for d in DEFAULT_BLOCKED_DIRS + list(extra)]
+        return [expand(str(d)) for d in DEFAULT_BLOCKED_DIRS + list(extra) if d]
 
     def resolve(self, path: str) -> Path:
         roots = self.roots()
@@ -68,7 +69,10 @@ class ReadFile(_FileSkill):
 
 class ListDir(_FileSkill):
     name = "list_dir"
-    keywords = "show files folder contents what is in directory ls browse"
+    keywords = ("show files folder contents what is in directory ls browse open my downloads documents desktop "
+                "pictures music videos inside")
+    triggers = (r"\b(downloads|documents|desktop|pictures|photos|music|videos)( folder)?\b"
+                r"|\bwhat'?s in (my|the|this)\b.*\bfolder\b")
     description = "List files and folders in a directory inside the user's allowed folders."
     parameters = {"type": "object", "properties": {"path": {"type": "string", "default": "."}}}
 
@@ -82,6 +86,7 @@ class ListDir(_FileSkill):
 
 class SearchFiles(_FileSkill):
     name = "search_files"
+    keywords = "find locate where is my file lost cv resume passport scan photo picture document pdf search computer"
     description = "Find files by name pattern (glob like *.pdf) and optionally containing some text, inside allowed folders."
     parameters = {
         "type": "object",

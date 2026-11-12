@@ -34,7 +34,13 @@ def has_access(cfg: dict) -> bool:
 
 def _headers(cfg: dict) -> dict[str, str]:
     from jarvis.integrations.google_auth import from_config
-    return from_config(cfg).headers()
+    try:
+        return from_config(cfg).headers()
+    except CalendarError:
+        raise
+    except Exception as e:   # not signed in / sign-in expired: a plain fix, not a crash
+        raise CalendarError(f"Tony isn't signed in to Google Calendar ({e}). Fix: run  jarvis google-auth  and allow "
+                            "Calendar") from e
 
 
 def _check(r: httpx.Response) -> dict:

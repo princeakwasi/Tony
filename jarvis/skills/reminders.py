@@ -69,6 +69,7 @@ class SetReminder(Skill):
 
 class ListReminders(Skill):
     name = "list_reminders"
+    keywords = "what reminders do i have show my reminders upcoming alarms timers alerts pending"
     description = "List the user's upcoming reminders and timers."
     parameters = {"type": "object", "properties": {}}
 

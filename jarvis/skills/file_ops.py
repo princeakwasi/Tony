@@ -124,7 +124,12 @@ class CreateFolder(_FileSkill):
 
     def run(self, path: str) -> str:
         p = self.resolve(path)
-        p.mkdir(parents=True, exist_ok=True)
+        if p.exists() and not p.is_dir():
+            raise SkillError(f"there's already a FILE called {p.name} there; pick another folder name")
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            raise SkillError(f"couldn't create {p}: {e.strerror or e}") from e
         return f"Folder ready: {p}"
 
 

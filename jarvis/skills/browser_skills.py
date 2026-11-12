@@ -42,6 +42,8 @@ def show(r: dict, chars: int = 6000, mode: str = "private") -> str:
 TRIGGERS = (r"\b(dashboard|portal|intranet|web ?page|website|browser|edge|tabs?|log(ged)? ?in|sign(ed)? ?in|login|"
             r"rota|roster|shifts?|dienstplan|work ?(schedule|days|plan|hours|site|page)|"
             r"days? i (have )?(to )?work|when (do|am) i work(ing)?)\b")
+# a web address in the request ("go to jumia.com.gh"): offer the browser too
+TRIGGERS_WEB = TRIGGERS + r"|\b[\w-]+\.(com|org|net|io|co|gh|uk|de|edu|gov|info|app|ai)\b"
 
 
 def _mode(ctx) -> str:
@@ -63,7 +65,7 @@ def _browser(ctx):
 
 class BrowseWeb(Skill):
     name = "browse_web"
-    triggers = TRIGGERS
+    triggers = TRIGGERS_WEB
     description = ("Open a web page in the browser Tony controls (his private one, or in Edge mode a new tab in the user's "
                    "Tony Edge window, where they're signed in) and read it, including pages that need JavaScript. Use when "
                    "you need the live page or are about to click/type on a site.")

@@ -43,6 +43,42 @@ def asks_for_credentials(text: str) -> bool:
     return False
 
 
+_CANT = re.compile(
+    r"\bI(?:'m| am)? (?:can'?t|cannot|can not|unable to|not able to)\b(?! (?:find|see|locate) (?:any|a|the)| wait| believe| help (?:but|feeling)| stress| emphasi[sz]e| tell| say for sure| "
+    r"guarantee| promise| recommend| be sure| confirm that| thank)"
+    r"|\bI (?:don'?t|do not) have (?:the )?(?:ability|access|a (?:tool|way|function|skill)|any (?:tool|way)|tools?|"
+    r"permission|the capability|the means)\b"
+    r"|\b(?:as an ai|i'?m (?:just )?an ai|i'?m a (?:text-based|language model))\b"
+    r"|\b(?:beyond|outside(?: of)?) my (?:capabilities|abilities|scope)\b"
+    r"|\bnot (?:something|a feature|a capability) I (?:can|support|have)\b"
+    r"|\bI (?:don'?t|do not) (?:currently )?support\b"
+    r"|\byou(?:'ll| will)? (?:need|have) to do (?:that|this|it) (?:yourself|manually)\b", re.I)
+_PROMISE = re.compile(
+    r"^(?:(?:ok(?:ay)?|sure|certainly|of course|alright|right away|will do|on it|got it|yes)[,!. ]+(?:sir[,!. ]+)?)?"
+    r"(?:I'?ll|I will|I'm going to|I am going to|let me|I'm (?:now )?(?:setting|creating|opening|adding|sending|"
+    r"saving|checking|starting|doing|working))\b(?! know\b)", re.I)
+
+
+def says_cant(text: str) -> bool:
+    """The reply refuses on grounds of ability ("I can't", "I don't have access", "as an AI")."""
+    return bool(_CANT.search(text or ""))
+
+
+def promises_without_doing(text: str) -> bool:
+    """The reply only announces doing it ("Sure, I'll set that reminder.") and is short: an empty promise."""
+    t = (text or "").strip()
+    return len(t) < 400 and bool(_PROMISE.search(t))
+
+
+def nudge_note(answer: str, more: list[str]) -> str:
+    what = ("You said you can't, but you have many tools; more are offered now" if says_cant(answer)
+            else "You said you'd do it but called no tool, so nothing happened")
+    return (f"(System note, not from the user: {what}" + (f" (new: {', '.join(more)})" if more else "") + ". "
+            "Do the user's request NOW by calling the right tool, then say in one sentence what you did. Only if no tool "
+            "can do it at all: say exactly which ability is missing and offer to add it with create_skill. Don't "
+            "apologise, don't explain what AIs can't do, don't send the user off to do it themselves.)")
+
+
 class Agent:
     def __init__(
         self,
@@ -277,7 +313,7 @@ class Agent:
         self.last_role = role
 
         step, limit = 0, self.max_steps
-        corrected = False
+        corrected = nudged = False
         while step < limit:
             if any(u.startswith("browse") or u.startswith("browser_") for u in used):
                 limit = max(limit, int(getattr(self, "browse_max_steps", 15)))   # browsing takes many small steps
@@ -305,6 +341,23 @@ class Agent:
                                  {"role": "user", "content": self._credential_note()}]
                     if gate and gate.emitted:
                         stream("\n\n(Correction, ignore that: I don't need any cookie or password. Trying properly…)\n\n")
+                    answer = None
+                    step += 1
+                    continue
+                if not nudged and not used and (says_cant(answer) or promises_without_doing(answer)):
+                    # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
+                    # the few offered. Offer many more and make it act, once.
+                    nudged = True
+                    extra = [sk for sk in self.registry.select(user_text, 12 if lean else 18) if sk.name not in known]
+                    for sk in extra:
+                        tools.append(sk.schema())
+                        known.add(sk.name)
+                    activity.info("turn: reply refused or only promised (no tool used); retrying with %d more tools",
+                                  len(extra))
+                    messages += [{"role": "assistant", "content": answer},
+                                 {"role": "user", "content": nudge_note(answer, [sk.name for sk in extra])}]
+                    if gate and gate.emitted:
+                        stream("\n\n…one moment, doing it properly.\n\n")
                     answer = None
                     step += 1
                     continue

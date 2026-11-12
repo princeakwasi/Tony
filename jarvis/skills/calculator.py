@@ -46,6 +46,7 @@ def safe_eval(expr: str) -> float | int:
 
 class Calculator(Skill):
     name = "calculator"
+    triggers = r"\d\s*(%|percent)|\d\s*[-+*/x×÷^]\s*\d|\bsquare root\b"
     keywords = "math maths calculate compute power squared percent times plus minus divided multiply sum total how much"
     description = "Evaluate a math expression exactly, e.g. '17.5% of 240' as '0.175*240', or 'sqrt(2)*pi'. Use instead of mental math."
     parameters = {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]}
