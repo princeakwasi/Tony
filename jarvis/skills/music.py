@@ -255,6 +255,48 @@ def first_mp3(identifier: str, http=None) -> dict | None:
     return None
 
 
+CCM = "https://ccmixter.org/api/query"
+
+
+def ccmixter_search(query: str, http=None, limit: int = 15) -> list[dict]:
+    """Creative Commons tracks from ccMixter. -> [{"url", "title", "artist", "license"}] (MP3s only)."""
+    http = http or httpx
+    params = {"f": "json", "limit": limit, "sort": "rank"}
+    if query:
+        params.update(search=" ".join(re.findall(r"[\w']+", query))[:80], search_type="any")
+    data = http.get(CCM, params=params, timeout=20).json() or []
+    out = []
+    for t in data if isinstance(data, list) else []:
+        lic = str(t.get("license_url") or "")
+        if not FREE_LICENSE.search(lic):
+            continue
+        for f in t.get("files") or []:
+            url = str(f.get("download_url") or "")
+            mime = str((f.get("file_format_info") or {}).get("mime_type") or "")
+            if url and (url.lower().endswith(".mp3") or mime == "audio/mpeg"):
+                out.append({"url": url, "title": t.get("upload_name") or "track", "artist": t.get("user_name") or
+                            "unknown artist", "license": lic, "page": t.get("file_page_url") or url})
+                break
+    return out
+
+
+def _save_stream(url: str, dest) -> None:
+    tmp = dest.with_name(dest.name + ".part")
+    try:
+        with httpx.stream("GET", url, timeout=60, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes():
+                    f.write(chunk)
+        with open(tmp, "rb") as f:
+            from jarvis.integrations.browser import sniff
+            if sniff(f.read(32)) != "audio":
+                raise ValueError("not an audio file")
+        tmp.rename(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 class DownloadFreeMusic(Skill):
     name = "download_free_music"
     description = ("Download a FREE, legally shareable song (Creative Commons, from independent labels on the Internet "
@@ -273,11 +315,31 @@ class DownloadFreeMusic(Skill):
             items = free_music_search(q)
         except Exception as e:
             raise SkillError(f"couldn't reach the free music library (archive.org): {e}") from e
-        if not items:
-            raise SkillError(f"no free-licensed music matches '{q}'. Songs by commercial artists aren't free to download; "
-                             "offer to stream it now with play_music, or to play a copy they own with play_my_music.")
         if not q:
             random.shuffle(items)
+        if not items:                          # second free library
+            try:
+                tracks = ccmixter_search(q)
+            except Exception:
+                tracks = []
+            if not q:
+                random.shuffle(tracks)
+            for t in tracks[:5]:
+                from .download import safe_name, unique
+                dest = unique(tony_music_dir() / safe_name(f"{t['artist']} - {t['title']}.mp3"))
+                try:
+                    _save_stream(t["url"], dest)
+                except Exception:
+                    continue
+                credit = f"“{t['title']}” by {t['artist']}, {license_name(t['license'])} ({t['page']})"
+                if play:
+                    open_with_player(dest)
+                    return f"Downloaded and playing {credit}. Saved to {dest}."
+                return f"Downloaded {credit} to {dest}."
+            raise SkillError(f"no free-licensed music matches '{q}' in the free libraries. Songs by commercial artists "
+                             "usually aren't free there: offer to stream it now with play_music, play a copy they own "
+                             "with play_my_music, or download it from a site that offers it (browse_web, then "
+                             "browser_download its Download button).")
         for item in items[:6]:
             try:
                 track = first_mp3(item["identifier"])
@@ -289,17 +351,9 @@ class DownloadFreeMusic(Skill):
             artist = artist[0] if isinstance(artist, list) else artist
             from .download import safe_name, unique
             dest = unique(tony_music_dir() / safe_name(f"{artist} - {track['title']}.mp3"))
-            tmp = dest.with_name(dest.name + ".part")
             try:
-                with httpx.stream("GET", f"{IA}/download/{item['identifier']}/{track['name']}", timeout=60,
-                                  follow_redirects=True) as r:
-                    r.raise_for_status()
-                    with open(tmp, "wb") as f:
-                        for chunk in r.iter_bytes():
-                            f.write(chunk)
-                tmp.rename(dest)
+                _save_stream(f"{IA}/download/{item['identifier']}/{track['name']}", dest)
             except Exception:
-                tmp.unlink(missing_ok=True)
                 continue
             credit = (f"“{track['title']}” by {artist}, {license_name(track['license'])} "
                       f"({IA}/details/{item['identifier']})")

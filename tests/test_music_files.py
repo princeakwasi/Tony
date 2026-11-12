@@ -95,7 +95,7 @@ def test_only_free_licences_and_credit(ctx, monkeypatch, tmp_path):
 
 def test_commercial_artist_gets_the_honest_answer(ctx, monkeypatch):
     monkeypatch.setattr(music.httpx, "get", lambda url, **k: R({"response": {"docs": []}}))
-    with pytest.raises(SkillError, match="aren't free to download.*play_music"):
+    with pytest.raises(SkillError, match="usually aren.t free there.*play_music.*browser_download"):
         music.DownloadFreeMusic(ctx).run("Sarkodie")
 
 

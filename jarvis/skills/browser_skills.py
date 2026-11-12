@@ -340,3 +340,36 @@ class OpenEdgeWindow(Skill):
         return ("Opened Tony's Edge window" + (f" at {url}" if url else "") + ". Tell the user: sign in to the site in "
                 "THAT window (once, it's remembered), then say 'done'; you then read it with browser_tabs / "
                 "browser_switch_tab. Don't ask them for passwords or cookies.")
+
+
+class BrowserDownload(Skill):
+    name = "browser_download"
+    description = ("Download what a web page OFFERS as a download (a song/MP3, PDF, file) by clicking its Download "
+                   "link or button: give the button's NUMBER from the page listing (or its text). Songs go to "
+                   "Music/Tony and start playing; other files go to Downloads. Checks the file really is a song/file "
+                   "(fake buttons that give programs or ad pages are refused and deleted).")
+    keywords = ("download song mp3 music file from website save to computer download button free music site get the "
+                "file pdf download link")
+    triggers = r"\bdownload\b"
+    parameters = {"type": "object", "properties": {
+        "target": {"type": "string", "description": "the Download link/button: its number from the page, or its text"},
+        "play": {"type": "boolean", "default": True, "description": "start playing it if it's a song"}},
+        "required": ["target"]}
+
+    def run(self, target: str, play: bool = True) -> str:
+        from pathlib import Path
+
+        from .music import open_with_player, tony_music_dir
+        try:
+            r = _browser(self.ctx).download(target, tony_music_dir(), Path.home() / "Downloads")
+        except BrowserError as e:
+            raise SkillError(f"couldn't download: {e}") from e
+        mb = r["size"] / 2**20
+        name = Path(r["path"]).name
+        if r["kind"] == "audio" and play:
+            try:
+                open_with_player(r["path"])
+                return f"Downloaded {name} ({mb:.1f} MB) to {r['path']} and it's playing in your music player."
+            except Exception as e:
+                return f"Downloaded {name} ({mb:.1f} MB) to {r['path']} (couldn't start the player: {e})."
+        return f"Downloaded {name} ({mb:.1f} MB) to {r['path']}."

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -464,6 +465,151 @@ def op_play_video(page, url: str) -> dict:
     return {"playing": playing, "title": title, "url": page.url, "why": "" if playing else "it stayed paused"}
 
 
+# ---- downloading what a page offers ---------------------------------------------------------------------------
+
+FILE_EXT = re.compile(r"\.(mp3|m4a|aac|wav|flac|ogg|opus|wma|zip|pdf|epub|jpg|jpeg|png)$", re.I)
+DOWNLOADY = re.compile(r"download|herunterladen|t[eé]l[eé]charger|descargar|baixar|scarica|\bmp3\b|\bget (the )?(song|track|file)\b", re.I)
+AUDIO_EXT = (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma")
+SAFE_OTHER_EXT = (".txt", ".csv", ".epub", ".docx", ".xlsx", ".pptx", ".mp4", ".mkv", ".srt")
+
+
+def sniff(head: bytes) -> str:
+    """What a file really is, from its first bytes (a 'download' button can hand out an ad page or a program)."""
+    if head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "audio"
+    if head[4:8] == b"ftyp" or head[:4] in (b"fLaC", b"OggS", b"0&\xb2u") or (head[:4] == b"RIFF" and head[8:12] == b"WAVE"):
+        return "audio"
+    if head[:4] == b"%PDF":
+        return "pdf"
+    if head[:4] == b"PK\x03\x04":
+        return "zip"
+    if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image"
+    if head[:2] == b"MZ" or head[:4] in (b"\x7fELF", b"\xcf\xfa\xed\xfe") or head[:2] == b"#!":
+        return "program"
+    if head.lstrip()[:20].lower().startswith((b"<!doctype", b"<html", b"<?xml", b"<head", b"<script")):
+        return "page"
+    return "other"
+
+
+def _place(tmp: Path, name: str, audio_dir: Path, other_dir: Path, max_bytes: int, source: str) -> dict:
+    import shutil
+
+    from jarvis.skills.download import safe_name, unique
+    size = tmp.stat().st_size
+    with open(tmp, "rb") as f:
+        kind = sniff(f.read(32))
+    name = safe_name(name or "download")
+    ext = Path(name).suffix.lower()
+    if size > max_bytes:
+        raise BrowserError(f"the file is {size / 2**20:.0f} MB, over the {max_bytes // 2**20} MB limit; not saved")
+    if kind in ("program", "page") or (kind == "other" and ext not in SAFE_OTHER_EXT):
+        what = {"program": "a PROGRAM", "page": "a web page"}.get(kind, "an unknown kind of file")
+        raise BrowserError(f"that button gave {what}, not the song/file (usually an ad or a fake download button), "
+                           "so I deleted it. Look for the site's real download link.")
+    if kind == "audio" and ext not in AUDIO_EXT + (".mp4",):
+        with open(tmp, "rb") as f:
+            head = f.read(12)
+        name += ".m4a" if head[4:8] == b"ftyp" else ".mp3"
+        ext = Path(name).suffix.lower()
+    folder = audio_dir if (kind == "audio" and ext in AUDIO_EXT) else other_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = unique(folder / name)
+    shutil.move(str(tmp), dest)
+    return {"path": str(dest), "kind": kind, "size": size, "from": source}
+
+
+def op_download(page, target: str, audio_dir: Path, other_dir: Path, max_bytes: int = 60 * 2**20,
+                wait_s: float = 45, downloads_dir: Path | None = None) -> dict:
+    import shutil
+    import tempfile
+    tmp_dir = Path(tempfile.mkdtemp(prefix="tony-dl-"))
+    try:
+        return _download(page, target, audio_dir, other_dir, max_bytes, wait_s, downloads_dir, tmp_dir)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)    # a refused file never stays behind
+
+
+def _download(page, target: str, audio_dir: Path, other_dir: Path, max_bytes: int,
+              wait_s: float, downloads_dir: Path | None, tmp_dir: Path) -> dict:
+    """Click/follow a download link or button (by number, text or selector) and save what it gives: songs to
+    audio_dir, other files to other_dir. Programs and web pages are refused. Pop-ups opened by the click are closed."""
+    from urllib.parse import unquote, urljoin, urlparse
+    loc = _locate(page, target)
+    href, label = None, ""
+    try:
+        href = loc.get_attribute("href", timeout=3000)
+    except Exception:
+        pass
+    try:
+        label = " ".join([loc.inner_text(timeout=2000) or "", loc.get_attribute("aria-label", timeout=1000) or "",
+                          loc.get_attribute("title", timeout=1000) or ""])
+    except Exception:
+        pass
+    url = urljoin(page.url, href) if href else ""
+    if not (DOWNLOADY.search(f"{label} {href or ''}") or FILE_EXT.search(urlparse(url).path or "")):
+        raise BrowserError(f"'{(label.strip() or target)[:60]}' doesn't look like a download link or button. Open the "
+                           "song's own page and use its Download button (by number).")
+    tmp = tmp_dir / "file"
+    if url and FILE_EXT.search(urlparse(url).path):          # a direct file link: fetch it with the page's cookies
+        resp = page.context.request.get(url, timeout=int(wait_s * 1000))
+        if not resp.ok:
+            raise BrowserError(f"the site answered {resp.status} for that file")
+        tmp.write_bytes(resp.body())
+        return _place(tmp, unquote(Path(urlparse(url).path).name), audio_dir, other_dir, max_bytes, page.url)
+    ctx = page.context
+    before = list(ctx.pages)
+    got: list = []
+
+    def on_download(d):
+        got.append(d)
+
+    def watch(p):
+        p.on("download", on_download)
+    page.on("download", on_download)
+    ctx.on("page", watch)
+    dl_dir = downloads_dir or (Path.home() / "Downloads")
+    try:
+        existing = {f.name for f in dl_dir.iterdir()} if dl_dir.is_dir() else set()
+    except OSError:
+        existing = set()
+    found_file = None
+    try:
+        loc.click(timeout=10000)
+        waited = 0.0
+        while waited < wait_s and not got:
+            page.wait_for_timeout(500)
+            waited += 0.5
+            if waited >= 6 and dl_dir.is_dir():           # Edge (remote-controlled) may save straight to Downloads
+                new = [f for f in dl_dir.iterdir() if f.name not in existing and f.is_file()
+                       and not f.name.endswith((".crdownload", ".tmp", ".part", ".partial"))]
+                if new:
+                    found_file = max(new, key=lambda f: f.stat().st_mtime)
+                    break
+    finally:
+        for obj, ev, fn in ((ctx, "page", watch), (page, "download", on_download)):
+            try:
+                obj.remove_listener(ev, fn)
+            except Exception:
+                pass
+        for p in list(ctx.pages):                         # close ad pop-ups the click opened
+            if p not in before and p is not page:
+                try:
+                    p.close()
+                except Exception:
+                    pass
+    if got:
+        d = got[0]
+        d.save_as(str(tmp))
+        return _place(tmp, d.suggested_filename, audio_dir, other_dir, max_bytes, page.url)
+    if found_file is not None:
+        import shutil
+        shutil.move(str(found_file), tmp)
+        return _place(tmp, found_file.name, audio_dir, other_dir, max_bytes, page.url)
+    raise BrowserError("clicking it didn't start a download (the site may show a countdown or another page first). "
+                       "Read the page again and pick the next Download button.")
+
+
 # ---- threaded owner of the real browser ----------------------------------------------------
 
 def edge_path(configured: str = "") -> str | None:
@@ -532,13 +678,14 @@ class Browser:
         self.started = False
 
     # submit a page-op to whichever execution model is in use, block for its result
-    def _call(self, fn: Callable[[Any], Any]) -> Any:
+    def _call(self, fn: Callable[[Any], Any], timeout: float = 180) -> Any:
         if self._direct is not None:
             return self._direct(lambda: fn(self._page))
         self._ensure()
         box: dict = {"done": threading.Event()}
         self._q.put((fn, box))
-        box["done"].wait(60)
+        if not box["done"].wait(timeout):
+            raise BrowserError("the browser took too long to answer (the page may be stuck); try again")
         if "error" in box:
             raise BrowserError(str(box["error"]))
         return box.get("result")
@@ -574,7 +721,8 @@ class Browser:
                 self._page = self._ctx.pages[-1] if self._ctx.pages else self._ctx.new_page()
             else:
                 Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
-                self._ctx = self._pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless)
+                self._ctx = self._pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless,
+                                                                             accept_downloads=True)
                 self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         except Exception as e:  # playwright missing, chromium missing, launch failed
             self._err = e
@@ -675,6 +823,9 @@ class Browser:
             self._page = page
             return op_play_video(page, url)
         return self._ctx_call(go)
+
+    def download(self, target: str, audio_dir: Path, other_dir: Path) -> dict:
+        return self._call(lambda p: op_download(p, target, audio_dir, other_dir))
 
     def screenshot(self, path: str) -> str:
         return self._call(lambda p: op_screenshot(p, path))
