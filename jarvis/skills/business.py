@@ -109,10 +109,28 @@ class FindRemoteJobs(Skill):
             return f"No remote '{query}' jobs open to {open_to or 'worldwide applicants'} right now ({excluded} excluded by location)."
         lines = [f"- {j['title']} @ {j['company']} ({j['source']}, {j['date']})"
                  + (f" | {j['salary']}" if j["salary"] else "") + f" | location: {j['location'] or 'not stated'}\n"
-                 f"  {j['summary'][:180]}\n  {j['url']}" for j in eligible[:max_results]]
+                 f"  {j['summary'][:180]}\n  {j['url']}" + caution_for(j) for j in eligible[:max_results]]
         note = f"\n({excluded} more excluded because they require other locations"
         note += f"; set user.country_name in config to include ones open to your country)" if not open_to else ")"
-        return "\n".join(lines) + (note if excluded else "") + "\nTip: use write_proposal with a job link to draft an application."
+        return ("\n".join(lines) + (note if excluded else "")
+                + "\nNever pay to get work: a real employer doesn't charge a membership, sign-up or training fee."
+                + "\nTip: use write_proposal with a job link to draft an application (true facts only).")
+
+
+# Outfits independent reviewers warn about (pay-to-join "job" sites): flagged next to their listings.
+CAUTION = {
+    "iapwe": ("⚠ Caution: IAPWE is a paid-membership writers' association; Writer Beware, Reedsy and BBB reviews (1/5) "
+              "report red flags and stale, low-value listings. Don't pay to join to get work."),
+}
+
+
+def caution_for(job: dict) -> str:
+    blob = " ".join(str(job.get(k) or "") for k in ("company", "url", "title", "source")).lower()
+    hits = [msg for key, msg in CAUTION.items() if key in blob]
+    if not hits and re.search(r"\b(membership|registration|training|starter kit|sign[- ]?up) fee\b",
+                              str(job.get("summary") or ""), re.I):
+        hits.append("⚠ Caution: the listing mentions a fee. Real employers don't charge you to work.")
+    return "".join(f"\n  {h}" for h in hits)
 
 
 # --------------------------------------------------------------------------- scams
@@ -259,6 +277,11 @@ def _profile(ctx, topic: str) -> str:
     if ctx.memory is not None:
         # query for the person's abilities, not the topic: "invoice app" shares no words with "User knows Python"
         parts += [f["text"] for f in ctx.memory.relevant_facts("User knows skills experience works as profession studied", k=6)]
+    try:
+        from .honesty import blog_facts, facts_line
+        parts.append(facts_line(blog_facts(ctx)))     # real numbers and real links, never invented ones
+    except Exception:
+        pass
     return "; ".join(p for p in parts if p) or "unknown (ask the user about their skills)"
 
 
@@ -297,8 +320,9 @@ PROPOSAL_PROMPT = """Write a {kind} for this opportunity. {length}
 
 Rules:
 - Open with the client's problem, not with "I". Show you read the post: reference 1-2 specifics.
-- Use ONLY the experience in the profile below. Never invent projects, clients, numbers or credentials. Where a concrete
-  example would help but the profile has none, write a placeholder like [ADD: a relevant project you've done].
+- Use ONLY the experience in the profile below. Never invent projects, clients, numbers, views, links, attachments,
+  speeds ("delivered in 24 hours") or credentials. Where a concrete example would help but the profile has none, write a
+  placeholder like [ADD: a relevant project you've done]. Sign with [Your name] unless the profile gives the name.
 - Propose a clear next step (a quick call, a small paid trial, or 2-3 clarifying questions).
 - Plain, confident tone. No "I hope this finds you well", no buzzwords.
 

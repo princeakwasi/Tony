@@ -642,6 +642,15 @@ class Agent:
         if key in seen:
             return "ERROR: you already made this exact call; its result is above. Use it or try something different."
 
+        try:
+            blocked = skill.precheck(args)
+        except Exception as e:
+            blocked = f"couldn't check this call first: {e}"
+        if blocked:
+            activity.info("tool %s: stopped before asking approval: %s", name, blocked[:300])
+            seen[key] = f"ERROR: {blocked}"
+            return f"ERROR: {blocked}"
+
         desc = skill.describe_call(args)
         if self.approval.needs(name, skill, args) and not self.confirm(desc):
             self.on_event("denied", {"tool": name, "desc": desc})

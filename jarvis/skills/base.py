@@ -33,6 +33,11 @@ class Skill:
     def run(self, **kwargs: Any) -> str:
         raise NotImplementedError
 
+    def precheck(self, args: dict[str, Any]) -> str | None:
+        """For risky skills: a reason this call can't (or mustn't) go ahead, checked BEFORE the user is asked to
+        approve it (setup missing, made-up claims...). None = fine."""
+        return None
+
     def is_risky(self, args: dict[str, Any]) -> bool:
         """Override for argument-dependent risk (e.g. file writes but not reads)."""
         return self.risky

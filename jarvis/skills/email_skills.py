@@ -160,7 +160,29 @@ class SendEmail(_EmailSkill):
         body = "\n".join("  | " + ln for ln in args.get("body", "").splitlines())
         return f"send this email:\n  To: {args.get('to')}{cc}\n  Subject: {args.get('subject')}\n{body}\n"
 
+    def precheck(self, args: dict) -> str | None:
+        try:
+            self.settings()
+        except SkillError as e:
+            return f"{e}. Tell the user this one setup step plainly; don't ask them to approve an email that can't go"
+        return self._claims_problem(args.get("subject", "") + "\n" + args.get("body", ""))
+
+    def _claims_problem(self, text: str) -> str | None:
+        from .honesty import blog_facts, check_claims, facts_line
+        facts = blog_facts(self.ctx)
+        problems = check_claims(self.ctx, text, facts=facts)
+        if not problems:
+            return None
+        real = facts_line(facts)
+        return ("not sent, and not shown to the user for approval: this email would go out under the user's name with "
+                "things that aren't true or aren't finished:\n- " + "\n- ".join(problems)
+                + (f"\nWhat's true: {real}" if real else "")
+                + "\nRewrite it using only true facts (leave out what you don't know, or ask the user), then try again.")
+
     def run(self, to: str, subject: str, body: str, cc: str = "") -> str:
+        problem = self._claims_problem(f"{subject}\n{body}")
+        if problem:
+            raise SkillError(problem)
         rcpts = [a.strip() for a in f"{to},{cc}".split(",") if a.strip()]
         bad = [a for a in rcpts if not EMAIL_RE.match(a)]
         if bad:

@@ -267,6 +267,12 @@ class TelegramBot:
                 self.send(chat_id, "Tap ✅ Yes or ❌ No to approve (text/voice approval is off).")
                 return True
             verdict = parse_yes_no(text)
+            if verdict is None and len((text or "").split()) >= 3:
+                # not a yes/no but an instruction ("make it look professional"): cancel this, then do what they said
+                conf.result = False
+                conf.event.set()
+                self.send(chat_id, "❌ Not done. I'll go with what you just said instead.")
+                return False                      # the text starts a new turn, after this one finishes
             if verdict is None:
                 self.send(chat_id, "I need a clear yes or no — say 'yes' to allow or 'no' to cancel (or tap the button).")
                 return True
