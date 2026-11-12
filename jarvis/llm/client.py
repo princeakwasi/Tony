@@ -118,6 +118,100 @@ def pick_installed(wanted: str, installed: list[str]) -> str | None:
     return cands[0]
 
 
+FIT_SHARE = 0.55          # a local model may use at most this share of the computer's memory (the rest: Windows, apps)
+_STARTED: dict[str, bool] = {}
+
+
+def _ollama_root(base_url: str) -> str:
+    return re.sub(r"/v1/?$", "", base_url.rstrip("/"))
+
+
+def ollama_models(base_url: str) -> list[dict]:
+    """Installed local models: [{"name", "size"}] (bytes). Empty if Ollama isn't running."""
+    import httpx
+    try:
+        return [{"name": m.get("name", ""), "size": int(m.get("size") or 0)}
+                for m in httpx.get(f"{_ollama_root(base_url)}/api/tags", timeout=5).json().get("models", [])]
+    except Exception:
+        return []
+
+
+def ram_bytes() -> int:
+    try:
+        import psutil
+        return int(psutil.virtual_memory().total)
+    except Exception:
+        return 0
+
+
+def choose_local(wanted: str, models: list[dict], ram: int) -> tuple[str, str]:
+    """The local model to really use: the one asked for if it's installed and fits in memory, else the biggest
+    installed one that fits (same family first). -> (model, reason it changed or '')"""
+    names = [m["name"] for m in models]
+    sizes = {m["name"]: m["size"] for m in models}
+    have = wanted if wanted in names else pick_installed(wanted, names)
+    if not have:
+        return wanted, ""
+    reason = "" if have == wanted else f"{wanted} isn't installed"
+    if not ram or sizes.get(have, 0) <= ram * FIT_SHARE:
+        return have, reason
+    vision = any(v in wanted.lower() for v in VISION)
+    fitting = [n for n in names if "embed" not in n.lower() and any(v in n.lower() for v in VISION) == vision
+               and 0 < sizes.get(n, 0) <= ram * FIT_SHARE]
+    if not fitting:
+        return have, f"{have} is too big for this computer's {ram / 2**30:.0f} GB memory and nothing smaller is installed"
+    family = wanted.split(":")[0].lower()
+    best = max(fitting, key=lambda n: (n.lower().startswith(family), sizes[n]))
+    return best, f"{have} is too big for this computer's {ram / 2**30:.0f} GB memory"
+
+
+def smaller_local(current: str, models: list[dict]) -> str | None:
+    """The next smaller installed chat model (after the current one was too slow)."""
+    sizes = {m["name"]: m["size"] for m in models}
+    vision = any(v in current.lower() for v in VISION)
+    smaller = [n for n, sz in sizes.items() if "embed" not in n.lower() and any(v in n.lower() for v in VISION) == vision
+               and 0 < sz < sizes.get(current, 0)]
+    return max(smaller, key=lambda n: sizes[n]) if smaller else None
+
+
+def start_ollama(base_url: str, wait: float = 20) -> bool:
+    """Ollama isn't running: start it (once per session) and wait until it answers."""
+    import shutil
+    import subprocess
+    import time as _t
+    root = _ollama_root(base_url)
+    if _STARTED.get(root):
+        return False
+    _STARTED[root] = True
+    exe = shutil.which("ollama")
+    if not exe and os.name == "nt":
+        guess = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
+        exe = guess if os.path.isfile(guess) else None
+    if not exe:
+        return False
+    flags = (0x08000000 | 0x00000008) if os.name == "nt" else 0          # no window, detached
+    try:
+        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=flags, start_new_session=(os.name != "nt"))
+    except OSError:
+        return False
+    deadline = _t.monotonic() + wait
+    while _t.monotonic() < deadline:
+        if ollama_models(base_url) or _reachable(root):
+            log.warning("started Ollama (it wasn't running)")
+            return True
+        _t.sleep(1)
+    return False
+
+
+def _reachable(root: str) -> bool:
+    import httpx
+    try:
+        return httpx.get(root, timeout=2).status_code < 500
+    except Exception:
+        return False
+
+
 def ollama_installed(base_url: str) -> list[str]:
     import httpx
     root = re.sub(r"/v1/?$", "", base_url.rstrip("/"))
@@ -154,6 +248,20 @@ class LLMClient:
     def label(self) -> str:
         return f"{self.provider}/{self.model}"
 
+    def _check_local(self) -> None:
+        """First use of a local model: use one that's installed and fits this computer's memory."""
+        if getattr(self, "_checked", False):
+            return
+        self._checked = True
+        models = ollama_models(self.base_url)
+        if not models:
+            return
+        use, why = choose_local(self.model, models, ram_bytes())
+        if use != self.model:
+            log.warning("local model: %s; using %s instead", why, use)
+            OLLAMA_RESOLVED[self.model] = use
+            self.model = use
+
     def chat(
         self,
         messages: list[dict[str, Any]],
@@ -162,6 +270,8 @@ class LLMClient:
         temperature: float = 0.3,
         json_mode: bool = False,
     ) -> AssistantMessage:
+        if self.provider == "ollama":
+            self._check_local()
         try:
             return self._chat(for_provider(self.provider, messages), tools, stream_cb, temperature, json_mode)
         except Exception as e:
@@ -174,6 +284,18 @@ class LLMClient:
                 other = pick_installed(self.model, ollama_installed(self.base_url))
                 if other and other != self.model:
                     log.warning("local model %s isn't installed; using %s instead", self.model, other)
+                    OLLAMA_RESOLVED[self.model] = other
+                    self.model = other
+                    return self._chat(messages, tools, stream_cb, temperature, json_mode)
+            if self.provider == "ollama" and "connection" in f"{type(e).__name__} {detail}".lower():
+                if start_ollama(self.base_url):                   # it wasn't running: start it, then try again
+                    self._checked = False
+                    self._check_local()
+                    return self._chat(messages, tools, stream_cb, temperature, json_mode)
+            if self.provider == "ollama" and "timeout" in f"{type(e).__name__} {detail}".lower():
+                other = smaller_local(self.model, ollama_models(self.base_url))
+                if other:                                          # too slow on this computer: a smaller one
+                    log.warning("local model %s was too slow; switching to %s", self.model, other)
                     OLLAMA_RESOLVED[self.model] = other
                     self.model = other
                     return self._chat(messages, tools, stream_cb, temperature, json_mode)

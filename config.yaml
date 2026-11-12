@@ -85,11 +85,12 @@ roles:
     - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: low}}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 4000}}
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}
-  utility:                       # background jobs: fact extraction, summarisation
-    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
+  utility:                       # background jobs: fact extraction, summarisation (after EVERY message, so they go
+                                 # to the biggest free allowance first and Groq is kept for talking to you)
+    - {provider: gemini, model: gemini-3.1-flash-lite}   # ~500 free requests a day
     - {provider: cerebras, model: llama3.1-8b}
-    - {provider: gemini, model: gemini-3.1-flash-lite}   # background jobs use the lite model, saving 3.5-flash for chat
     - {provider: openrouter, model: meta-llama/llama-3.1-8b-instruct, params: {max_tokens: 1000}}
+    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
     - {provider: ollama, model: "qwen2.5:3b-instruct"}
 
 # `jarvis --offline` replaces every chain with this.

@@ -280,7 +280,14 @@ class Router:
             if self._budget_wait(b, st, now) == float("inf"):
                 parts.append(f"{name}: today's free allowance is used up")
             elif left > 0:
-                why = {"rate limited": "free allowance used up for now", "unreachable": "not answering"}.get(
+                local_why = ""
+                if self._provider(b) == "ollama" and st.reason == "unreachable":
+                    err = (st.last_error or "").lower()
+                    local_why = ("too slow on this computer (a smaller local model would answer: jarvis local-model "
+                                 "qwen2.5:7b-instruct)" if "timeout" in err or "timed out" in err else
+                                 "Ollama isn't running and I couldn't start it (open the Ollama app)"
+                                 if "connection" in err else "")
+                why = local_why or {"rate limited": "free allowance used up for now", "unreachable": "not answering"}.get(
                     st.reason, "out of credits" if "credit" in st.reason.lower() or "402" in st.reason else
                     ("not installed on this computer (run  jarvis local-model  to install one)"
                      if self._provider(b) == "ollama" and "not found" in st.reason.lower() else
