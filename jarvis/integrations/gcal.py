@@ -39,8 +39,8 @@ def _headers(cfg: dict) -> dict[str, str]:
     except CalendarError:
         raise
     except Exception as e:   # not signed in / sign-in expired: a plain fix, not a crash
-        raise CalendarError(f"Tony isn't signed in to Google Calendar ({e}). Fix: run  jarvis google-auth  and allow "
-                            "Calendar") from e
+        raise CalendarError(f"Tony isn't signed in to Google Calendar ({e}). Fix: use connect_google (it sends the "
+                            "user a sign-in link)") from e
 
 
 def _check(r: httpx.Response) -> dict:
@@ -54,7 +54,8 @@ def _check(r: httpx.Response) -> dict:
         raise CalendarError("the Google Calendar API is turned off: turn on 'Google Calendar API' in your Google Cloud "
                             "project (the one used for Blogger), then try again")
     if r.status_code in (401, 403):
-        raise CalendarError("Tony isn't allowed into your calendar yet: run  jarvis google-auth  and allow Calendar")
+        raise CalendarError("Tony isn't allowed into your calendar yet: use connect_google (it sends the user a sign-in "
+                            "link) and they allow Calendar")
     raise CalendarError(f"Google Calendar said {r.status_code}: {msg}")
 
 

@@ -96,8 +96,8 @@ class CalendarEvents(Skill):
             return "\n".join(lines).strip()
         srcs = sources(cfg)
         if not srcs:
-            raise SkillError("no calendar linked yet: turn on 'Google Calendar API' in your Google Cloud project, then "
-                             "run  jarvis google-auth  and allow Calendar")
+            raise SkillError("no calendar linked yet: use connect_google now (it sends the user a sign-in link that "
+                             "works from their phone)")
         try:
             day0 = dt.date.fromisoformat(start_date) if start_date else dt.date.today()
         except ValueError as e:
@@ -152,8 +152,8 @@ class AddCalendarEvent(Skill):
         from jarvis.timeparse import parse_when
         cfg = self.ctx.config or {}
         if not gcal.has_access(cfg):
-            raise SkillError("Google Calendar isn't linked yet: turn on 'Google Calendar API' in the Google Cloud project, "
-                             "then run  jarvis google-auth  and allow Calendar")
+            raise SkillError("Google Calendar isn't linked yet: use connect_google now (it sends the user a sign-in link "
+                             "that works from their phone)")
         try:
             w = parse_when(when, day_first=str((cfg.get("user") or {}).get("date_order", "DMY")).upper() != "MDY")
         except Exception as e:

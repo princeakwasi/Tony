@@ -123,7 +123,7 @@ def test_sign_in_without_blogger_write_permission(tmp_path):
     cfg = _google_files(tmp_path) | {"blog": {"blogger_blog_id": "777"}}
     readonly = {"scope": "https://www.googleapis.com/auth/adsense.readonly"}
     checks = earn_check.earning_checks(cfg, FakeHTTP(_blog_routes(scope=readonly)))
-    assert any(s == "FAIL" and "lacks Blogger write permission" in d and "google-auth" in d for s, _, d in checks)
+    assert any(s == "FAIL" and "lacks Blogger write permission" in d and "connect my Google account" in d for s, _, d in checks)
 
 
 def test_reader_role_and_forbidden_drafts_are_explained(tmp_path):

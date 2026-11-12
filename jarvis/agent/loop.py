@@ -603,6 +603,18 @@ class Agent:
         import re as _re
 
         from jarvis.config import find_secret, set_env_value
+        from jarvis.integrations.google_auth import looks_like_redirect
+        if looks_like_redirect(user_text):   # the address Google ended on (one-time sign-in code): finish it here
+            from jarvis.skills.google_connect import finish_from_chat
+            cfg = getattr(next(iter(self.registry.skills.values()), None), "ctx", None)
+            reply = finish_from_chat(getattr(cfg, "config", None) or {}, user_text)
+            if reply is not None:
+                self.memory.add_message(self.session_id, "user", "(sent the Google sign-in address; code not stored)")
+                self.memory.add_message(self.session_id, "assistant", reply)
+                self.history += [{"role": "user", "content": "(sent the Google sign-in address)"},
+                                 {"role": "assistant", "content": reply}]
+                activity.info("finished a Google sign-in from chat (code not logged)")
+                return reply
         if _re.search(r"\bEAA[A-Za-z0-9]{40,}", user_text or ""):   # a Facebook token: never into memory or a model
             self.memory.add_message(self.session_id, "user", "(pasted a Facebook token; not stored)")
             activity.info("blocked a pasted Facebook token (value not logged)")

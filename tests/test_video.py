@@ -84,7 +84,7 @@ def test_youtube_permission_error_explains_the_fix(tmp_path):
     (tmp_path / "video.mp4").write_bytes(b"x")
     err = FakeResp(403, {"error": {"message": "Request had insufficient authentication scopes.",
                                    "errors": [{"reason": "insufficientPermissions"}]}})
-    with pytest.raises(vm.VideoError, match="jarvis google-auth"):
+    with pytest.raises(vm.VideoError, match="connect my Google account"):
         vm.youtube_upload({"title": "T", "video": str(tmp_path / "video.mp4")}, {}, http=FakeYT(err))
 
 

@@ -165,7 +165,7 @@ def test_google_token_refresh(tmp_path, monkeypatch):
     a = google_auth.GoogleAuth(str(tmp_path / "cs.json"), str(tmp_path / "tok.json"))
     assert a.access_token() == "new" and sent["grant_type"] == "refresh_token" and sent["client_id"] == "cid"
     assert a.access_token() == "new" and json.loads((tmp_path / "tok.json").read_text())["refresh_token"] == "r"
-    with pytest.raises(google_auth.GoogleAuthError, match="google-auth"):
+    with pytest.raises(google_auth.GoogleAuthError, match="connect my Google account"):
         google_auth.GoogleAuth(str(tmp_path / "cs.json"), str(tmp_path / "none.json")).access_token()
 
 

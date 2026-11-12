@@ -94,5 +94,5 @@ def test_calendar_not_signed_in_is_a_clear_error(monkeypatch):
     def nope(cfg):
         raise google_auth.GoogleAuthError("not signed in to Google")
     monkeypatch.setattr(google_auth, "from_config", nope)
-    with pytest.raises(gcal.CalendarError, match="jarvis google-auth"):
+    with pytest.raises(gcal.CalendarError, match="connect_google"):
         gcal._headers({})

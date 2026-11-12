@@ -68,6 +68,12 @@ class Runtime:
         if self.app.cfg.get("blog", {}).get("auto_sync", True):
             self._start_blog_drip()
         self._start_publish_plan()
+        try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
+            from jarvis.integrations import google_auth
+            from jarvis.skills.google_connect import connected_message
+            google_auth._listeners[:] = [lambda _m: self.say(connected_message(self.app.cfg), alert=True)]
+        except Exception:
+            log.exception("couldn't listen for Google sign-ins")
         blog_at = self.app.cfg.get("blog", {}).get("daily_draft_time")
         if blog_at:
             job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")

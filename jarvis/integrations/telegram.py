@@ -417,7 +417,9 @@ class TelegramBot:
             self.send(chat_id, "I can read text, voice notes and photos.")
             return
         from jarvis.config import find_secret
-        if find_secret(text) or __import__("re").search(r"\bEAA[A-Za-z0-9]{40,}", text):   # a key: remove it from the chat
+        from jarvis.integrations.google_auth import looks_like_redirect
+        if (find_secret(text) or __import__("re").search(r"\bEAA[A-Za-z0-9]{40,}", text)
+                or looks_like_redirect(text)):   # a key or a one-time Google sign-in code: remove it from the chat
             try:
                 self.api.call("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))
             except Exception:

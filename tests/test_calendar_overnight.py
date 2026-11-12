@@ -83,7 +83,7 @@ def test_skills_use_google_when_linked(signed_in, monkeypatch):
 
 def test_not_linked_says_how(tmp_path):
     from jarvis.skills.calendar_skill import AddCalendarEvent
-    with pytest.raises(SkillError, match="jarvis google-auth"):
+    with pytest.raises(SkillError, match="connect_google"):
         AddCalendarEvent(SkillContext(config={"google": {"token": str(tmp_path / "none")}})).run("x", "friday 3pm")
 
 

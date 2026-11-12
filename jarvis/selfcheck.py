@@ -59,7 +59,7 @@ def _google(cfg: dict) -> list[Item]:
         from_config(cfg).headers()                    # refreshes the sign-in
         return [("OK", "Google", "signed in (Blogger)")]
     except Exception as e:
-        return [("FAIL", "Google", f"Google sign-in stopped working ({str(e)[:100]}): run  jarvis google-auth")]
+        return [("FAIL", "Google", f"Google sign-in stopped working ({str(e)[:100]}): say 'connect my Google account' to Tony (he sends a sign-in link)")]
 
 
 def _blog(app) -> list[Item]:

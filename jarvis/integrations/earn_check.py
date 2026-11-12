@@ -33,12 +33,12 @@ def google_checks(cfg: dict[str, Any], http=httpx) -> tuple[list[Check], dict[st
         return out, None
     out.append(("OK", "google", f"client file found ({secret.name})"))
     if not token.is_file():
-        out.append(("TODO", "google", "not signed in yet: run  jarvis google-auth"))
+        out.append(("TODO", "google", "not signed in yet: say 'connect my Google account' to Tony (he sends a sign-in link)"))
         return out, None
     try:
         headers = GoogleAuth(str(secret), str(token)).headers()
     except (GoogleAuthError, KeyError, ValueError) as e:
-        out.append(("FAIL", "google", f"sign-in no longer valid ({str(e)[:140]}); run  jarvis google-auth  again"))
+        out.append(("FAIL", "google", f"sign-in no longer valid ({str(e)[:140]}); say 'connect my Google account' to Tony (he sends a sign-in link)"))
         return out, None
     out.append(("OK", "google", "signed in"))
     # which permissions the sign-in actually granted (Google lets people untick boxes on the consent screen)
@@ -52,7 +52,7 @@ def google_checks(cfg: dict[str, Any], http=httpx) -> tuple[list[Check], dict[st
             else:
                 have = ", ".join(sorted(g.rsplit("/", 1)[-1] for g in granted)) or "none"
                 out.append(("FAIL", "google", f"sign-in lacks Blogger write permission (granted: {have}). Fix: delete "
-                            f"{token} and run  jarvis google-auth  again, ticking every box"))
+                            f"{token}, then say 'connect my Google account' to Tony (he sends a sign-in link), ticking every box"))
     except Exception:
         pass
     return out, headers
@@ -163,8 +163,7 @@ def calendar_checks(cfg: dict[str, Any]) -> list[Check]:
     from jarvis.integrations import gcal
     if gcal.has_access(cfg):
         return [("OK", "calendar", "Google Calendar linked: Tony reads and adds events")]
-    return [("TODO", "calendar", "turn on 'Google Calendar API' in your Google Cloud project, then run  jarvis google-auth  "
-                                 "and allow Calendar")]
+    return [("TODO", "calendar", "not linked yet: say 'connect my Google account' to Tony (he sends a sign-in link) and allow Calendar")]
 
 
 def earning_checks(cfg: dict[str, Any], http=httpx) -> list[Check]:

@@ -669,8 +669,8 @@ def _yt_error(r) -> str:
     except ValueError:
         msg, reason = r.text[:200], ""
     if r.status_code == 403 and ("scope" in msg.lower() or reason in ("insufficientPermissions", "forbidden")):
-        return ("YouTube said no permission. Turn on 'YouTube Data API v3' in your Google Cloud project, then run "
-                "jarvis google-auth again and allow YouTube.")
+        return ("YouTube said no permission. Turn on 'YouTube Data API v3' in your Google Cloud project, then say "
+                "'connect my Google account' (Tony sends a sign-in link) and allow YouTube.")
     if reason == "youtubeSignupRequired":
         return "this Google account has no YouTube channel yet: create one at youtube.com, then try again."
     if reason in ("quotaExceeded", "uploadLimitExceeded"):
