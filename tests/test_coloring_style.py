@@ -126,7 +126,7 @@ def test_photo_on_telegram_is_saved_and_handed_to_tony(tmp_path, monkeypatch):
     bot._photo_in(5, "file1", "make my coloring books like this")
     saved = list((tmp_path / "Pictures" / "Tony Telegram").glob("photo-*.jpg"))
     assert len(saved) == 1 and saved[0].read_bytes() == b"\xff\xd8 jpeg bytes"
-    assert turns == [f"[The user sent a photo, saved at {saved[0]}] make my coloring books like this"]
+    assert turns == [f"[The user sent a photo on Telegram, saved at {saved[0]}] make my coloring books like this"]
 
 
 def test_plan_asks_for_a_character_in_a_scene():

@@ -7,6 +7,12 @@ from .files import _FileSkill
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
+# "the picture I sent you", "can you see my photo", "this image" (one they sent on Telegram/chat, not the screen)
+SENT_PHOTO = (r"\b(pic(ture)?s?|photos?|images?|pics?|screenshots?)\b[^.?!]{0,30}\b(i|i've|i have|i just)\s+"
+              r"(just\s+)?(sent|send|shared|uploaded|posted|gave)\b|\b(my|the|this|that)\s+(pic(ture)?|photo|image)\b"
+              r"[^.?!]{0,20}\b(sent|attached|on telegram)\b|\bthe user sent a photo\b|\bdid you (get|receive|see) "
+              r"(my|the) (pic(ture)?|photo|image)\b")
+
 
 def _need_router(ctx):
     if ctx.router is None or not ctx.router.chains.get("vision"):
@@ -29,6 +35,7 @@ class LookAtScreen(Skill):
         },
     }
     risky = True  # screens contain private data and may be sent to a cloud model
+    avoid = SENT_PHOTO   # a photo they SENT isn't on the screen: never screenshot the computer to "see" it
 
     def describe_call(self, args: dict) -> str:
         target = vision_target(self.ctx.router) if self.ctx.router else "?"
@@ -95,3 +102,38 @@ class DescribeImage(_FileSkill):
         if not p.is_file() or p.suffix.lower() not in IMAGE_EXT:
             raise SkillError(f"not an image file: {p}")
         return ask_vision(router, question, p.read_bytes())
+
+
+class LookAtSentPhoto(Skill):
+    name = "look_at_sent_photo"
+    description = ("See the photo/picture the user SENT you (on Telegram or in the chat) and describe it or answer a "
+                   "question about it. Use for 'can you see the picture I sent?', 'what do you think of this photo?'. "
+                   "Gives its saved path too (e.g. for style_image). Never use look_at_screen for a photo they sent.")
+    keywords = "photo picture image i sent you sent shared telegram see my picture did you get"
+    triggers = SENT_PHOTO
+    trigger_only = True
+    parameters = {"type": "object", "properties": {
+        "question": {"type": "string", "default": "Describe this picture in detail, including any text."}}}
+
+    def run(self, question: str = "Describe this picture in detail, including any text.") -> str:
+        from pathlib import Path
+
+        from jarvis.integrations import telegram as tg
+        mem = self.ctx.memory
+        path, note = None, ""
+        if mem is not None and tg.pending_photo(mem).get("ids"):    # one that didn't download: try again now
+            try:
+                path = tg.fetch_pending_photo(mem)
+                note = "(It hadn't come through before; I've downloaded it now.) "
+            except Exception as e:
+                raise SkillError(f"the photo the user sent still won't download from Telegram ({e}). Tell them that "
+                                 "plainly and ask them to send it again (or as a file). Don't look at the screen.")
+        if path is None:
+            got = tg.last_photo(mem) if mem is not None else {}
+            if got.get("path") and Path(got["path"]).is_file():
+                path = Path(got["path"])
+        if path is None:
+            raise SkillError("no photo from the user has arrived. Say so plainly and ask them to send it again. "
+                             "Don't look at the screen instead.")
+        router = _need_router(self.ctx)
+        return f"{note}(The photo they sent, saved at {path}.)\n" + ask_vision(router, question, Path(path).read_bytes())

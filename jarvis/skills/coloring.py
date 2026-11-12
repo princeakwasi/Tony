@@ -220,14 +220,16 @@ class MakeColoringPage(Skill):
     parameters = {"type": "object", "properties": {
         "subject": {"type": "string", "description": "what to draw, e.g. 'a happy lion cub in a jungle'; empty = Tony picks"},
         "kind": {"type": "string", "enum": ["coloring", "color_by_number"], "default": "coloring"},
-        "age": {"type": "string", "default": "4-8"}}}
+        "age": {"type": "string", "default": "4-8"},
+        "style_image": {"type": "string", "description": "path of a picture the user sent as the example of the "
+                                                         "style they want ('like this'); remembered for later"}}}
 
-    def run(self, subject: str = "", kind: str = "coloring", age: str = "4-8") -> str:
+    def run(self, subject: str = "", kind: str = "coloring", age: str = "4-8", style_image: str = "") -> str:
         from jarvis.coloring_book import BookError, make_sample
 
         from .base import report
         channels.progress("drawing your sample page (about a minute)")
-        style = MakeColoringBook(self.ctx)._style()
+        style = MakeColoringBook(self.ctx)._style(style_image)
         try:
             out = make_sample(subject, self.ctx.config or {}, Path.home() / "Documents" / "Tony Books" / "samples",
                               kind=kind, age=age, style_image=style)

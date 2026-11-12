@@ -91,11 +91,20 @@ class TelegramAPI:
             raise RuntimeError(f"Telegram didn't take the file: {r.text[:200]}")
         return "file"
 
-    def download(self, file_id: str) -> bytes:
-        path = self.call("getFile", file_id=file_id)["file_path"]
-        r = self.http.get(f"{self.file_base}/{path}", timeout=60)
-        r.raise_for_status()
-        return r.content
+    def download(self, file_id: str, attempts: int = 3, pause: float = 2.0) -> bytes:
+        """The file's bytes. A slow connection gets a few tries with growing waits (one timeout isn't the end)."""
+        last: Exception | None = None
+        for i in range(max(1, attempts)):
+            try:
+                path = self.call("getFile", file_id=file_id)["file_path"]
+                r = self.http.get(f"{self.file_base}/{path}", timeout=httpx.Timeout(120, connect=20))
+                r.raise_for_status()
+                return r.content
+            except Exception as e:          # timeouts, dropped connections, a 5xx from Telegram
+                last = e
+                if i + 1 < attempts:
+                    time.sleep(pause * (2 ** i))
+        raise RuntimeError(f"{type(last).__name__}: {last}" if str(last) else type(last).__name__) from last
 
 
 def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
@@ -148,6 +157,67 @@ def read_state(state_path: str = "~/.jarvis/telegram.json") -> dict:
         return json.loads(Path(state_path).expanduser().read_text())
     except (OSError, ValueError):
         return {}
+
+
+# ---- photos the user sends ---------------------------------------------------------------------------------------
+LAST_PHOTO_KEY = "telegram:last_photo"
+PENDING_PHOTO_KEY = "telegram:photo_pending"
+PHOTO_MAX_BYTES = 1_500_000            # plenty for the vision model and a style example; quick on a slow line
+
+
+def photo_ids(sizes: list[dict]) -> list[str]:
+    """file_ids to try, best first: the biggest copy under PHOTO_MAX_BYTES, then the smaller ones, the huge ones last."""
+    ok = [s for s in sizes if (s.get("file_size") or 0) <= PHOTO_MAX_BYTES]
+    big = [s for s in sizes if (s.get("file_size") or 0) > PHOTO_MAX_BYTES]
+    return [s["file_id"] for s in list(reversed(ok)) + big]
+
+
+def remember_photo(memory, path) -> None:
+    import datetime as dt
+    try:
+        memory.kv_set(LAST_PHOTO_KEY, json.dumps({"path": str(path), "at": dt.datetime.now().isoformat(timespec="seconds")}))
+    except Exception:
+        log.warning("couldn't remember the photo", exc_info=True)
+
+
+def last_photo(memory) -> dict:
+    try:
+        return json.loads(memory.kv_get(LAST_PHOTO_KEY, "") or "{}")
+    except (ValueError, AttributeError):
+        return {}
+
+
+def set_pending_photo(memory, ids: list[str], caption: str) -> None:
+    try:
+        memory.kv_set(PENDING_PHOTO_KEY, json.dumps({"ids": ids, "caption": caption, "at": time.time()}))
+    except Exception:
+        pass
+
+
+def pending_photo(memory) -> dict:
+    try:
+        return json.loads(memory.kv_get(PENDING_PHOTO_KEY, "") or "{}")
+    except (ValueError, AttributeError):
+        return {}
+
+
+def clear_pending_photo(memory) -> None:
+    try:
+        memory.kv_set(PENDING_PHOTO_KEY, "")
+    except Exception:
+        pass
+
+
+def fetch_pending_photo(memory) -> Path | None:
+    """Try once more to download a photo that didn't come through. -> its saved path, or None."""
+    pend = pending_photo(memory)
+    bot = CURRENT
+    if not pend.get("ids") or bot is None:
+        return None
+    path = bot._fetch_photo(pend["ids"])
+    clear_pending_photo(memory)
+    return path
+
 
 
 class TelegramBot:
@@ -337,9 +407,9 @@ class TelegramBot:
             return
         doc = msg.get("document") or {}
         if msg.get("photo") or str(doc.get("mime_type", "")).startswith("image/"):
-            f = msg["photo"][-1] if msg.get("photo") else doc          # the largest size Telegram has
+            ids = photo_ids(msg["photo"]) if msg.get("photo") else [doc["file_id"]]
             caption = (msg.get("caption") or "").strip()
-            self.jobs.put((chat_id, lambda: self._photo_in(chat_id, f["file_id"], caption)))
+            self.jobs.put((chat_id, lambda: self._photo_in(chat_id, ids, caption)))
             return
         if not text:
             self.send(chat_id, "I can read text, voice notes and photos.")
@@ -512,22 +582,65 @@ class TelegramBot:
         else:
             self._agent_turn(chat_id, text, speak_reply=True)
 
-    def _photo_in(self, chat_id: int, file_id: str, caption: str) -> None:
+    PHOTO_RETRIES = (15, 60, 180)       # seconds: when to try a failed photo download again, in the background
+
+    def _photo_in(self, chat_id: int, file_ids: list[str] | str, caption: str, retry: int = 0) -> None:
         """A photo from the user: saved to Pictures/Tony Telegram, then handled with its caption as a normal message
-        (e.g. "make my coloring books like this" uses it as the style example)."""
-        import datetime as dt
+        (e.g. "make my coloring books like this" uses it as the style example). If it won't download, Tony says so,
+        notes it in the conversation (so "can you see my picture?" makes sense to him) and keeps trying."""
+        ids = [file_ids] if isinstance(file_ids, str) else list(file_ids)
         try:
-            data = self.api.download(file_id)
+            path = self._fetch_photo(ids)
         except Exception as e:
-            self.send(chat_id, f"I couldn't download that photo: {e}")
+            self._photo_failed(chat_id, ids, caption, retry, e)
             return
+        clear_pending_photo(self._mem())
+        note = f"[The user sent a photo on Telegram, saved at {path}]"
+        self._agent_turn(chat_id, f"{note} {caption}" if caption else f"{note} (no caption: ask what to do with it)")
+
+    def _mem(self):
+        return getattr(getattr(self, "app", None), "memory", None)
+
+    def _fetch_photo(self, ids: list[str]) -> Path:
+        import datetime as dt
+        last: Exception | None = None
+        for fid in ids:                     # a smaller copy of the same photo if the first won't come through
+            try:
+                data = self.api.download(fid)
+                break
+            except Exception as e:
+                last = e
+        else:
+            raise last or RuntimeError("no photo")
         folder = Path.home() / "Pictures" / "Tony Telegram"
         folder.mkdir(parents=True, exist_ok=True)
         ext = ".png" if data[:4] == b"\x89PNG" else ".jpg"
         path = folder / f"photo-{dt.datetime.now():%Y%m%d-%H%M%S}{ext}"
         path.write_bytes(data)
-        note = f"[The user sent a photo, saved at {path}]"
-        self._agent_turn(chat_id, f"{note} {caption}" if caption else f"{note} (no caption: ask what to do with it)")
+        remember_photo(self._mem(), path)
+        return path
+
+    def _photo_failed(self, chat_id: int, ids: list[str], caption: str, retry: int, err: Exception) -> None:
+        set_pending_photo(self._mem(), ids, caption)
+        later = self.PHOTO_RETRIES[retry] if retry < len(self.PHOTO_RETRIES) else None
+        said = f" (your message with it: “{caption}”)" if caption else ""
+        if later is not None:
+            msg = (f"Your photo didn't come through yet{said}: the download from Telegram timed out ({err}). I'll try "
+                   f"again in {later if later < 60 else later // 60} {'seconds' if later < 60 else 'minute(s)'} "
+                   "and carry on with it when it arrives.")
+            t = threading.Timer(later, lambda: self.jobs.put((chat_id, lambda: self._photo_in(chat_id, ids, caption,
+                                                                                             retry + 1))))
+            t.daemon = True
+            t.start()
+        else:
+            msg = (f"I still couldn't download your photo{said} from Telegram ({err}). Please send it again, or as a "
+                   "file (📎 → File), which often gets through a slow connection better.")
+        if retry == 0 or later is None:     # don't repeat the same message at every quiet retry
+            self.send(chat_id, msg)
+            try:
+                self.app.agent.inject_assistant(msg)   # so he knows about the photo when the user asks after it
+            except Exception:
+                pass
 
     def _publish(self, chat_id: int, draft_id: int) -> None:
         from jarvis.skills.base import SkillContext, SkillError

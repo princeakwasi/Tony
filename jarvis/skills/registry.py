@@ -97,11 +97,14 @@ class SkillRegistry:
     def select(self, query: str, k: int, sticky: list[str] | tuple[str, ...] = ()) -> list[Skill]:
         """Pinned skills + skills used in the previous turn (so follow-ups like 'now email it' keep their tools)
         + top-k by relevance."""
-        pinned = [s for s in self.skills.values() if s.always_offer]
+        avoided = {s.name for s in self.skills.values() if getattr(s, "avoid", "") and re.search(s.avoid, query, re.I)}
+        pinned = [s for s in self.skills.values() if s.always_offer and s.name not in avoided]
         pinned += [s for s in self.skills.values()
-                   if not s.always_offer and s.triggers and re.search(s.triggers, query, re.I)]
-        pinned += [self.skills[n] for n in dict.fromkeys(sticky) if n in self.skills and self.skills[n] not in pinned]
-        rest = [s for s in self.skills.values() if s not in pinned and not getattr(s, "trigger_only", False)]
+                   if not s.always_offer and s.triggers and re.search(s.triggers, query, re.I) and s.name not in avoided]
+        pinned += [self.skills[n] for n in dict.fromkeys(sticky)
+                   if n in self.skills and self.skills[n] not in pinned and n not in avoided]
+        rest = [s for s in self.skills.values() if s not in pinned and not getattr(s, "trigger_only", False)
+                and s.name not in avoided]
         if len(rest) <= k:
             return pinned + rest
         lex = [self.lexical_score(query, s) for s in rest]

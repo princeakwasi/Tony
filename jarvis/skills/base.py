@@ -26,6 +26,8 @@ class Skill:
                                           # otherwise crowd out everyday tools in the relevance ranking)
     keywords: ClassVar[str] = ""          # extra retrieval terms/synonyms; not shown to the model
     triggers: ClassVar[str] = ""          # regex (case-insensitive): always offer this skill when the request matches
+    avoid: ClassVar[str] = ""             # regex: never offer this skill when the request matches (the wrong tool
+                                          # for that wording, e.g. a screenshot for "the picture I sent")
     direct: ClassVar[str] = ""            # regex: answer matching requests by running this skill itself (no model);
                                           # only for no-argument, non-risky status skills
 
