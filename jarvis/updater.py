@@ -166,5 +166,8 @@ def supervise(child_args: list[str]) -> int:
         if pending.get("install") and root:
             print("Installing Tony's updated dependencies...")
             subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(root)])
-        print(f"Tony updated himself ({pending.get('subject') or 'latest version'}). Restarting...")
+        if pending:
+            print(f"Tony updated himself ({pending.get('subject') or 'latest version'}). Restarting...")
+        else:
+            print("Restarting Tony...")
         env["TONY_NO_BROWSER"] = "1"   # the page is already open; it refreshes itself

@@ -480,10 +480,13 @@ def run_service(app, open_browser: bool | None = None) -> int:
     watcher = None
     ucfg = updater.settings(app.cfg)
     root = updater.repo_root()
-    if os.environ.get("TONY_CHILD") and ucfg["auto"] and root:
+    if os.environ.get("TONY_CHILD"):
+        app.restart = restart.set      # "restart yourself": the supervisor starts Tony again
+    if os.environ.get("TONY_CHILD") and root:
         watcher = updater.UpdateWatcher(root, ucfg["branch"], ucfg["check_minutes"], srv.dashboard.idle, restart.set,
                                         say=lambda m: srv.dashboard.inbox.notify(m, False))
-        watcher.start()
+        if ucfg["auto"]:
+            watcher.start()            # automatic checks; "update yourself" works either way
         app.update_watcher = watcher   # so "update yourself" can run a check right now
     from jarvis.app import warm_up
     warm_up(app)

@@ -7,13 +7,23 @@ import threading
 from .base import Skill, SkillError
 
 
+UPDATE_DIRECT = (
+    r"\b(update|upgrade) (yourself|your ?self|tony|jarvis)\b"
+    r"|^\W*(please\W+)?(update|upgrade)(\W+(now|please|sir))*\W*$"
+    r"|\bself[- ]?update\b|\bare you up ?to ?date\b|\b(check|look) for (an? |new )?updates?\b"
+    r"|\b(install|get|download) (the |your )?(latest|new|newest) (version|update)s?\b"
+    r"|\b(update|upgrade) to the (latest|newest|new) version\b")
+RESTART_DIRECT = r"\b(restart|reboot|reload|relaunch) (yourself|your ?self|tony|jarvis)\b|^\W*restart\W*$"
+
+
 class UpdateTony(Skill):
     name = "update_yourself"
     description = ("Check for a newer version of Tony right now, install it and restart Tony (he also does this by "
                    "himself every few minutes). Also answers 'are you up to date?' and 'what version are you?'.")
-    keywords = "update yourself upgrade latest version new version self update refresh are you up to date"
+    keywords = "update yourself update tony upgrade latest version new version self update refresh are you up to date"
     triggers = r"\bupdate (yourself|your ?self|tony|now)\b|\bself[- ]?update\b|\bup to date\b|\b(latest|new) version\b"
-    direct = r"\bupdate (yourself|your ?self)\b|\bself[- ]?update\b|\bare you up ?to ?date\b"
+    # answered without the model (it once read "Update Tony" as a task called Tony and refused)
+    direct = UPDATE_DIRECT
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
@@ -37,3 +47,20 @@ class UpdateTony(Skill):
             return (f"Updated to the latest version: {now}. I'm restarting in a few seconds; the page will refresh "
                     "by itself.")
         return f"Downloaded the latest version: {now}. Close and start me again to use it."
+
+
+class RestartTony(Skill):
+    name = "restart_yourself"
+    description = "Restart Tony (close and start him again), e.g. after a setting change or when he seems stuck."
+    keywords = "restart yourself restart tony reboot reload relaunch start again"
+    triggers = RESTART_DIRECT
+    direct = RESTART_DIRECT
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        restart = getattr(getattr(self.ctx, "app", None), "restart", None)
+        if restart is None:
+            return ("I can only restart myself when I was started with  jarvis dashboard . Close this window and start me "
+                    "again to restart me.")
+        threading.Timer(3, restart).start()   # after this reply is delivered
+        return "Restarting now: I'll be back in a few seconds (the page refreshes by itself)."
