@@ -145,8 +145,19 @@ class Agent:
         self.memory.add_message(self.session_id, "assistant", text)
 
     # ------------------------------------------------------------------------
-    def run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
-        """One turn. With the 'first message of the day' brief on, the day's first message gets the brief first."""
+    progress: Callable[[str], None] | None = None   # set per turn by the dashboard/Telegram: "searching the web for ..."
+
+    def run(self, user_text: str, stream: Callable[[str], None] | None = None,
+            progress: Callable[[str], None] | None = None) -> str:
+        """One turn. With the 'first message of the day' brief on, the day's first message gets the brief first.
+        `progress` hears what Tony is doing at each step, so the user isn't left in silence."""
+        self.progress = progress
+        try:
+            return self._run_with_brief(user_text, stream)
+        finally:
+            self.progress = None
+
+    def _run_with_brief(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         brief = self._first_brief_of_day(user_text)
         if brief and stream:
             stream(brief + "\n\n")
@@ -395,6 +406,12 @@ class Agent:
             return "The user declined this action. Do not retry it; ask what they want instead."
 
         self.on_event("tool_start", {"tool": name, "desc": desc})
+        if self.progress:
+            try:
+                from .progress import describe
+                self.progress(describe(name, args))
+            except Exception:
+                pass
         try:
             result = str(skill.run(**args))
             ok = True

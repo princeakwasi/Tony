@@ -394,15 +394,46 @@ class TelegramBot:
             self.api.call("sendChatAction", chat_id=chat_id, action="typing")
         except Exception:
             pass
+        status = {"id": None, "text": "", "done": False}
+        who = str((self.app.cfg.get("user") or {}).get("address_as") or "").strip()
+        lock = threading.Lock()
+
+        def show(step: str) -> None:   # one "on it" message, edited as he moves from step to step
+            with lock:
+                if status["done"]:
+                    return
+                line = f"⏳ On it{', ' + who if who else ''}: {step}…"
+                if line == status["text"]:
+                    return
+                status["text"] = line
+                try:
+                    if status["id"] is None:
+                        status["id"] = self.api.call("sendMessage", chat_id=chat_id, text=line).get("message_id")
+                    else:
+                        self.api.call("editMessageText", chat_id=chat_id, message_id=status["id"], text=line)
+                except Exception:
+                    pass
+
+        slow = threading.Timer(6, lambda: show("thinking"))   # no step yet after a few seconds: say he's on it anyway
+        slow.daemon = True
+        slow.start()
         try:
             with self.app.lock:
-                answer = self.app.agent.run(text)
+                answer = self.app.agent.run(text, progress=show)
         except AllProvidersFailed as e:
             from jarvis.llm.router import friendly
             answer = friendly(e)
         except Exception as e:
             log.exception("telegram turn failed")
             answer = f"Something went wrong: {type(e).__name__}: {e}"
+        slow.cancel()
+        with lock:
+            status["done"] = True
+            if status["id"] is not None:   # the work is done: the progress line has served its purpose
+                try:
+                    self.api.call("deleteMessage", chat_id=chat_id, message_id=status["id"])
+                except Exception:
+                    pass
         self.send(chat_id, answer)
         if speak_reply and self.app.cfg.get("telegram", {}).get("voice_replies"):
             self._voice_reply(chat_id, answer)

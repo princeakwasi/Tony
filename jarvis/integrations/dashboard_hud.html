@@ -512,8 +512,13 @@ function showDialog(p,turnId){
     const y=document.createElement("button");y.textContent="ALLOW";y.onclick=()=>respond(true);opts.append(n,y);}
   document.body.appendChild(wrap);const f=wrap.querySelector("#dlg-in");if(f)f.focus();return wrap;
 }
-async function pollTurn(id){let shown=null;
+async function pollTurn(id,think){let shown=null,said=false,last="",t0=Date.now();
   while(true){const t=await (await fetch("/api/turn?id="+id)).json();
+    if(think&&t.status==="running"){   // show what he's doing, and acknowledge once so it isn't silence
+      const secs=Math.round((Date.now()-t0)/1000);
+      if(t.progress&&t.progress!==last){last=t.progress;
+        if(!said){said=true;if(VOICE)sayNow("On it.");}}
+      think.textContent=(t.progress?"⚙ "+t.progress+"…":"thinking…")+(secs>=4?"  ("+secs+"s)":"");}
     if(t.pending&&!shown)shown=showDialog(t.pending,id);
     if(!t.pending&&shown){shown.remove();shown=null;}
     if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");
@@ -524,9 +529,9 @@ async function sendMsg(){
   const msg=$("input").value.trim();if(!msg)return;
   $("input").value="";$("send").disabled=true;
   addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|nvapi-|ghp_|github_pat_|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
-  const think=addMsg("processing…","trace");
+  const think=addMsg("on it…","trace");
   try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
-    think.remove();if(r.turn_id)await pollTurn(r.turn_id);else addMsg(r.error||"error","trace");
+    if(r.turn_id)await pollTurn(r.turn_id,think);else addMsg(r.error||"error","trace");think.remove();
   }catch(e){think.remove();addMsg("comms link failed","trace");}
   $("send").disabled=false;resetPrompt();}
 $("send").onclick=sendMsg;

@@ -249,7 +249,7 @@ class Dashboard:
         t0 = _t.monotonic()
         try:
             with self.app.lock:
-                turn.answer = self.app.agent.run(turn.message)
+                turn.answer = self.app.agent.run(turn.message, progress=lambda m: setattr(turn, "progress", m))
             turn.took = round(_t.monotonic() - t0, 1)
             role = getattr(self.app.agent, "last_role", "chat")
             tm = (list(getattr(self.app.agent, "timings", [])) or [{}])[-1]
@@ -269,7 +269,7 @@ class Dashboard:
         t = self.turns.get(turn_id)
         if not t:
             return None
-        return {"status": t.status, "answer": t.answer, "pending": t.pending,
+        return {"status": t.status, "answer": t.answer, "pending": t.pending, "progress": getattr(t, "progress", ""),
                 "took": getattr(t, "took", None), "model": getattr(t, "model", ""), "parts": getattr(t, "parts", "")}
 
     def respond(self, turn_id: str, value) -> bool:

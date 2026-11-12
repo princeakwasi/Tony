@@ -386,3 +386,27 @@ def test_key_sent_on_telegram_is_deleted_from_the_chat_and_saved(make, monkeypat
     drain(bot)
     assert ("deleteMessage", {"chat_id": ME, "message_id": 77}) in api.calls
     assert saved == {"CEREBRAS_API_KEY": key} and "Saved your CEREBRAS_API_KEY" in api.texts()[-1] and llm.calls == []
+
+
+def test_tony_says_he_is_on_it_and_shows_each_step(make, tmp_path):
+    bot, api, llm = make([call("web_search", json.dumps({"query": "cedi exchange rate"})), "The cedi is at 15.2 to the dollar."])
+    bot.app.cfg["user"] = {"address_as": "Sir"}
+    import jarvis.skills.web as web
+    orig = web.WebSearch.run
+    web.WebSearch.run = lambda self, query, max_results=5: "[1] r\nhttps://x\ns"
+    try:
+        bot.handle_update(msg("what's the cedi rate"))
+        drain(bot)
+    finally:
+        web.WebSearch.run = orig
+    progress = [p["text"] for m, p in api.calls if m == "sendMessage" and p["text"].startswith("⏳")]
+    assert progress == ["⏳ On it, Sir: searching the web for cedi exchange rate…"]
+    assert any(m == "deleteMessage" for m, _ in api.calls)              # removed once the answer arrives
+    assert api.texts()[-1] == "The cedi is at 15.2 to the dollar."
+
+
+def test_progress_phrases():
+    from jarvis.agent.progress import describe
+    assert describe("read_document", {"path": "Desktop/YouTube"}) == "reading the document: Desktop/YouTube"
+    assert describe("make_video", {"topic": "Kofi"}).startswith("making the video")
+    assert describe("some_new_tool") == "some new tool"
