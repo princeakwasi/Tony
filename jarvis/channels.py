@@ -38,3 +38,20 @@ def send_file(path: str, caption: str = "") -> str | None:
     ch = _current.get()
     fn = getattr(ch, "send_file", None) if ch else None
     return fn(path, caption) if fn else None
+
+
+_progress: contextvars.ContextVar = contextvars.ContextVar("jarvis_progress", default=None)
+
+
+def set_progress(fn) -> None:
+    """The current turn's progress line ("publishing 2 of 5…"), shown on the dashboard and Telegram."""
+    _progress.set(fn)
+
+
+def progress(message: str) -> None:
+    fn = _progress.get()
+    if fn:
+        try:
+            fn(message)
+        except Exception:
+            pass

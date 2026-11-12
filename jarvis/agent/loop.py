@@ -113,7 +113,9 @@ def keep_own_words(text: str) -> str:
     """The model's reply minus anything that just re-tells a report (links, 'published', 'shared', 'posted')."""
     parts = re.split(r"(?<=[.!?])\s+|\n+", text or "")
     keep = [p for p in parts if p.strip() and not re.search(r"https?://|\b(publish|published|shared|posted|blogger|"
-                                                             r"facebook|twitter)\b|^\W*x\b", p, re.I)]
+                                                             r"facebook|twitter)\b|^\W*x\b", p, re.I)
+            and not re.search(r"^\W*(all )?(done|finished|completed)\b|^\W*here (it is|you go)|anything else|"
+                              r"what (would you like|next|else)|let me know|next instruction", p, re.I)]
     return " ".join(keep).strip()
 
 
@@ -265,10 +267,13 @@ class Agent:
         """One turn. With the 'first message of the day' brief on, the day's first message gets the brief first.
         `progress` hears what Tony is doing at each step, so the user isn't left in silence."""
         self.progress = progress
+        from jarvis import channels as _channels
+        _channels.set_progress(progress)
         try:
             return self._run_with_brief(user_text, stream)
         finally:
             self.progress = None
+            _channels.set_progress(None)
 
     def _run_with_brief(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         brief = self._first_brief_of_day(user_text)

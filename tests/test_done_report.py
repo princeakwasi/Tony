@@ -46,11 +46,12 @@ REPORT = report("✅ Done: “Ghana Roundup” is published on Blogger and share
 
 def test_reply_starts_with_the_report_and_keeps_the_rest(memory, embedder):
     a, llm = _agent(memory, embedder, [call("blog_publish", '{"draft_id": 1}'),
-                                       "Draft #1 has been published to Blogger (https://b/1). What would you like me to do next?"],
+                                       "Draft #1 has been published to Blogger (https://b/1). 3 more drafts are waiting. "
+                                       "What would you like me to do next?"],
                     "blog_publish", REPORT)
     out = a.run("publish one draft and share it")
     assert out.startswith("✅ Done: “Ghana Roundup” is published on Blogger and shared on Facebook and X.")
-    assert out.endswith("What would you like me to do next?") and out.count("https://b/1") == 1
+    assert out.endswith("3 more drafts are waiting.") and out.count("https://b/1") == 1     # news kept, echo + filler dropped
     assert "[[REPORT]]" not in llm.calls[1]["messages"][-1]["content"]          # the model sees clean text
 
 

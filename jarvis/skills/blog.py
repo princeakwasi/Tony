@@ -999,30 +999,67 @@ def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
 
 class BlogPublish(Skill):
     name = "blog_publish"
-    description = ("Publish an approved blog draft (by draft number) to the Blogger site, then share it to the Facebook Page and X. "
-                   "Only after the user has reviewed and approved the draft.")
-    keywords = "publish post blog approve go live blogger share draft"
+    description = ("Publish blog drafts to Blogger AND share each one on the user's own Facebook and X (their standing "
+                   "rule: publishing always includes sharing, unless they say not to share). One draft: draft_id. "
+                   "Several ('publish 5 drafts'): count=5 (oldest drafts first) or draft_ids=[...]: done one after "
+                   "the other with ONE approval and ONE report at the end. Only drafts the user asked to publish.")
+    keywords = "publish post blog approve go live blogger share draft drafts all five several publish and share"
     parameters = {
         "type": "object",
         "properties": {
-            "draft_id": {"type": "integer"},
+            "draft_id": {"type": "integer", "description": "one draft's number"},
+            "draft_ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 10,
+                          "description": "several drafts' numbers"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 10,
+                      "description": "publish this many of the waiting drafts, oldest first"},
             "share_facebook": {"type": "boolean", "default": True},
             "share_x": {"type": "boolean", "default": True},
         },
-        "required": ["draft_id"],
     }
     risky = True
+    MAX_BATCH = 10
 
-    def describe_call(self, args: dict) -> str:
-        p = personal(self.ctx.memory).get_blog_post(args.get("draft_id", -1)) if self.ctx.memory else None
-        if not p:
-            return f"publish draft #{args.get('draft_id')}"
+    def _targets(self, draft_id=None, draft_ids=None, count=None) -> list[dict]:
+        pd = personal(self.ctx.memory)
+        ids = list(draft_ids or []) or ([draft_id] if draft_id else [])
+        if ids:
+            posts = []
+            for i in ids[: self.MAX_BATCH]:
+                p = pd.get_blog_post(int(i))
+                if not p:
+                    raise SkillError(f"no draft #{i}")
+                posts.append(p)
+            return posts
+        if count:
+            waiting = sorted(pd.blog_posts("draft", limit=500), key=lambda p: p["id"])
+            return waiting[: min(int(count), self.MAX_BATCH)]
+        raise SkillError("say which draft to publish (draft_id), several (draft_ids), or how many (count)")
+
+    def _where(self, share_facebook: bool, share_x: bool) -> list[str]:
         page_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower() == "page"
         where = ["Blogger"]
-        if args.get("share_facebook", True):
+        if share_facebook:
             where.append("your Facebook Page" if page_mode else "your own Facebook (its share page, in my Edge window)")
-        if args.get("share_x", True):
+        if share_x:
             where.append("your own X (its share page, in my Edge window)")
+        return where
+
+    def describe_call(self, args: dict) -> str:
+        where = self._where(args.get("share_facebook", True), args.get("share_x", True))
+        try:
+            posts = self._targets(args.get("draft_id"), args.get("draft_ids"), args.get("count"))
+        except SkillError:
+            posts = []
+        if len(posts) > 1:
+            gap = int(blog_cfg(self.ctx).get("publish_spacing_seconds", 20))
+            lst = "\n".join(f"  {i}. #{p['id']} {p['title'][:90]}"
+                             + (f" ({p['originality']}% original)" if p.get("originality") is not None else "")
+                             for i, p in enumerate(posts, 1))
+            return (f"publish these {len(posts)} drafts one after the other (about {gap} s apart), each to "
+                    f"{', '.join(where)}:\n{lst}\n")
+        if not posts:
+            return f"publish draft #{args.get('draft_id')} to {', '.join(where)}"
+        p = posts[0]
         warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
         if p.get("originality") is not None:
             warn = f"\n  Originality: {p['originality']}%" + warn
@@ -1031,13 +1068,12 @@ class BlogPublish(Skill):
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
                 f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / ('draft-' + str(p['id']) + '.html')}{warn}\n")
 
-    def run(self, draft_id: int, share_facebook: bool = True, share_x: bool = True) -> str:
+    def _publish_on_blogger(self, p: dict) -> tuple[str, bool]:
+        """-> (url, was it already live). Raises SkillError (with the fix) if it can't."""
         pd = personal(self.ctx.memory)
-        p = pd.get_blog_post(draft_id)
-        if not p:
-            raise SkillError(f"no draft #{draft_id}")
-        if p["status"] == "published":
-            return f"Draft #{draft_id} is already live: {p['url']}"
+        draft_id = p["id"]
+        if p["status"] == "published" and p.get("url"):
+            return p["url"], True
         remote = p.get("remote_id") or ""
         if not remote and blog_cfg(self.ctx).get("post_by_email"):  # emailed draft whose id we didn't know yet
             remote = find_blogger_draft(self.ctx, p["title"], wait=0)
@@ -1068,37 +1104,111 @@ class BlogPublish(Skill):
             res = blogger_request(self.ctx, "POST", "/posts/", json={
                 "kind": "blogger#post", "title": p["title"], "content": p["html"], "labels": json.loads(p["labels"] or "[]")})
         url = res.get("url", "")
-        pd.update_blog_post(draft_id, status="published", url=url, published=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
-        lines = [f"Already published in Blogger: {url}" if already_live else f"Published: {url}"]
-        shares = {}
+        pd.update_blog_post(draft_id, status="published", url=url,
+                            published=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
+        return url, already_live
+
+    def _share(self, p: dict, url: str, share_facebook: bool, share_x: bool, skip: set) -> list[str]:
+        """Share one post; networks that need a sign-in are added to `skip` so a batch doesn't keep hitting them."""
+        try:
+            shares = json.loads(p.get("shares") or "{}")
+        except ValueError:
+            shares = {}
+        if not str(shares.get("facebook", "")).startswith(("posted", "http")):
+            shares.pop("facebook", None)          # old records held a share *link*, not a post
         teaser = p["social"] or p["title"]
+        lines, own = [], []
         fb_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower()
-        own = []                                   # shared like the post's share buttons, from the user's accounts
         if share_facebook and fb_mode == "page":
-            try:
-                shares["facebook"] = social.post_to_facebook_page(teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
-                                                                  blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
-                lines.append(f"Facebook Page: {shares['facebook']}")
-            except social.SocialError as e:
-                lines.append(f"Facebook: not shared ({e})")
+            if not shares.get("facebook"):
+                try:
+                    shares["facebook"] = social.post_to_facebook_page(
+                        teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
+                        blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
+                    lines.append(f"Facebook Page: {shares['facebook']}")
+                except social.SocialError as e:
+                    lines.append(f"Facebook: not shared ({e})")
         elif share_facebook:
             own.append("facebook")
         if share_x:
             own.append("x")
+        for net in [n for n in own if n in skip]:
+            lines.append(f"{NETWORK_NAMES[net]}: not shared yet (sign in to {NETWORK_NAMES[net]} in my Edge window "
+                         "first, then ask me to share it)")
+        own = [n for n in own if n not in skip]
         if own:
             try:
-                lines += share_from_own_accounts(self.ctx, url, teaser, own, shares)
+                got = share_from_own_accounts(self.ctx, url, teaser, own, shares)
             except Exception as e:                 # the post is live either way
-                lines.append(f"Sharing didn't work this time ({e}); ask me to share it again")
-        pd.update_blog_post(draft_id, shares=json.dumps(shares))
-        live_line = (f"was already live: {url}" if already_live else f"live at {url}")
-        return done_report(p["title"], url, lines[1:], published=live_line)
+                got = [f"{NETWORK_NAMES[n]}: not shared ({e})" for n in own]
+            for ln in got:
+                if "aren't signed in" in ln:
+                    skip.add("facebook" if ln.startswith("Facebook") else "x")
+            lines += got
+        personal(self.ctx.memory).update_blog_post(p["id"], shares=json.dumps(shares))
+        return sorted(lines, key=lambda ln: 1 if ln.startswith("X") else 0)     # always Facebook, then X
+
+    def run(self, draft_id: int | None = None, draft_ids: list[int] | None = None, count: int | None = None,
+            share_facebook: bool = True, share_x: bool = True) -> str:
+        from jarvis import channels
+        posts = self._targets(draft_id, draft_ids, count)
+        if not posts:
+            raise SkillError("there are no drafts waiting to be published")
+        if len(posts) == 1:
+            p = posts[0]
+            url, already = self._publish_on_blogger(p)
+            lines = self._share(p, url, share_facebook, share_x, set())
+            return done_report(p["title"], url, lines, published=(f"was already live: {url}" if already
+                                                                  else f"live at {url}"), closing=NEXT)
+        gap = float(blog_cfg(self.ctx).get("publish_spacing_seconds", 20))
+        skip: set = set()
+        rows, notes, stopped = [], [], ""
+        for i, p in enumerate(posts, 1):
+            if stopped:
+                rows.append(f"{i}. “{p['title'][:70]}”: not published (stopped: see below)")
+                continue
+            channels.progress(f"publishing and sharing {i} of {len(posts)}: {p['title'][:50]}")
+            try:
+                url, already = self._publish_on_blogger(p)
+            except SkillError as e:
+                rows.append(f"{i}. “{p['title'][:70]}”: ❌ not published")
+                notes.append(f"#{p['id']}: {e}")
+                if re.search(r"blocking apps|verify|403", str(e), re.I):
+                    stopped = "Google stopped apps from publishing, so I didn't try the rest"
+                continue
+            marks = ["Blogger ✅" + (" (was already live)" if already else "")]
+            for ln in self._share(p, url, share_facebook, share_x, skip):
+                net = ln.split(":", 1)[0]
+                ok = ln.startswith(f"{net}: posted") or ln.startswith(f"{net}: http") or "already shared" in ln
+                marks.append(f"{net} {'✅' if ok else '❌'}")
+                if not ok:
+                    notes.append(ln)
+            rows.append(f"{i}. “{p['title'][:70]}”: " + " · ".join(marks) + f"\n   {url}")
+            if i < len(posts) and gap > 0:
+                self._sleep(gap)                      # back-to-back posts look like spam to Google, Facebook and X
+        published = sum("Blogger ✅" in r for r in rows)
+        all_ok = published == len(posts) and not notes
+        nets = " and ".join(NETWORK_NAMES[n] for n in (["facebook"] if share_facebook else []) + (["x"] if share_x else []))
+        head = (f"✅ Done: published all {len(posts)} drafts" + (f" and shared each on {nets}" if nets else "") + "."
+                if all_ok else f"⚠️ Published {published} of {len(posts)} drafts; some steps didn't work:")
+        uniq = list(dict.fromkeys(notes))
+        body = "\n".join(rows) + ("\n\nWhat needs you:\n" + "\n".join(f"• {n}" for n in uniq) if uniq else "")
+        if stopped:
+            body += f"\n• {stopped}."
+        return report(f"{head}\n{body}\n\n{NEXT}")
+
+    @staticmethod
+    def _sleep(seconds: float) -> None:
+        time.sleep(seconds)
+
+
+NEXT = "Ready for your next instruction."
 
 
 NETWORK_NAMES = {"facebook": "Facebook", "x": "X"}
 
 
-def done_report(title: str, url: str, lines: list[str], published: str = "") -> str:
+def done_report(title: str, url: str, lines: list[str], published: str = "", closing: str = "") -> str:
     """The message the user gets when publishing/sharing is finished: what happened on each site, in one place."""
     title = (title or "the post")[:90]
     shared = [ln for ln in lines if re.search(r"^(Facebook|X|Facebook Page): (posted|https?://)", ln)]
@@ -1113,7 +1223,7 @@ def done_report(title: str, url: str, lines: list[str], published: str = "") -> 
             f"⚠️ “{title}” wasn't shared.")
     bullets = ([f"• Blogger: {published}"] if published else []) + [f"• {ln}" for ln in shared + skipped + problems]
     tail = f"\nLink: {url}" if url and not published else ""
-    return report(head + "\n" + "\n".join(bullets) + tail)
+    return report(head + "\n" + "\n".join(bullets) + tail + (f"\n\n{closing}" if closing else ""))
 
 
 def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], shares: dict, again: bool = False) -> list[str]:
