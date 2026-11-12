@@ -785,7 +785,7 @@ def main(argv: list[str] | None = None) -> int:
         dash.start()
         console.print(f"[dim]Dashboard at {dash.url}[/dim]")
     runtime = Runtime(app, outputs)
-    app.say = runtime.say    # background jobs (a coloring book...) report back when they finish
+    app.say = getattr(runtime, "say", None)   # background jobs (a coloring book...) report back when they finish
     from jarvis.app import warm_up
     warm_up(app)
     runtime.start()
