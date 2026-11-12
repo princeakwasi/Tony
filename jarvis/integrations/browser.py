@@ -35,18 +35,70 @@ def _readable(page) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
+NUMBER_JS = r"""(() => {
+  document.querySelectorAll('[data-tony-id]').forEach(e => e.removeAttribute('data-tony-id'));
+  const out = []; let n = 0;
+  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[onclick]';
+  for (const el of document.querySelectorAll(sel)) {
+    const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    if (r.width < 2 || r.height < 2 || st.visibility === 'hidden' || st.display === 'none' || el.disabled) continue;
+    if (++n > 80) break;
+    el.setAttribute('data-tony-id', String(n));
+    const tag = el.tagName;
+    const kind = tag === 'A' ? 'link' : tag === 'SELECT' ? 'dropdown'
+      : (tag === 'INPUT' || tag === 'TEXTAREA') ? ('box' + (el.type && !['text', 'textarea'].includes(el.type) ? ' ' + el.type : '')) : 'button';
+    const label = (el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.title || el.name || el.alt || '')
+      .trim().replace(/\s+/g, ' ').slice(0, 70);
+    out.push([n, kind, label, tag === 'A' ? (el.getAttribute('href') || '').slice(0, 90) : '']);
+  }
+  return out;
+})()"""
+
+
+def op_elements(page) -> list[list]:
+    """Number every visible link, button and box on the page (they're clicked/typed into by that number)."""
+    try:
+        return page.evaluate(NUMBER_JS) or []
+    except Exception:
+        return []
+
+
+def _page(page, chars: int = MAX_TEXT) -> dict:
+    return {"url": page.url, "title": page.title(), "text": _readable(page)[:chars], "elements": op_elements(page)}
+
+
 def op_goto(page, url: str) -> dict:
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    return {"url": page.url, "title": page.title(), "text": _readable(page)[:MAX_TEXT]}
+    return _page(page)
 
 
 def op_read(page) -> dict:
-    return {"url": page.url, "title": page.title(), "text": _readable(page)[:MAX_TEXT]}
+    return _page(page)
+
+
+def op_back(page) -> dict:
+    page.go_back(wait_until="domcontentloaded", timeout=20000)
+    return _page(page)
+
+
+def op_scroll(page, direction: str = "down") -> dict:
+    page.mouse.wheel(0, -900 if direction == "up" else 900)
+    page.wait_for_timeout(600)
+    return _page(page, 4000)
+
+
+def _numbered(t: str) -> str | None:
+    import re
+    m = re.fullmatch(r"\s*(?:#|no\.?\s*|number\s*|\[)?(\d{1,3})\]?\s*", t)
+    return m.group(1) if m else None
 
 
 def _locate(page, target: str):
-    """Resolve a target to a locator: a CSS/XPath selector, else visible text/role."""
+    """A target is the element's number (from the page listing), a CSS/XPath selector, or its visible text."""
     t = target.strip()
+    num = _numbered(t)
+    if num:
+        return page.locator(f'[data-tony-id="{num}"]').first
     if t.startswith(("#", ".", "//", "[")) or ("=" in t and " " not in t):
         return page.locator(t).first
     return page.get_by_text(t, exact=False).first
@@ -54,13 +106,19 @@ def _locate(page, target: str):
 
 def op_click(page, target: str) -> dict:
     _locate(page, target).click(timeout=10000)
-    page.wait_for_load_state("domcontentloaded", timeout=15000)
-    return {"url": page.url, "title": page.title(), "text": _readable(page)[:2000]}
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=15000)
+    except Exception:
+        pass
+    return _page(page, 3000)
 
 
 def _locate_field(page, target: str):
     """A text box: by selector, else its label, placeholder (grey hint text), or accessible name."""
     t = target.strip()
+    num = _numbered(t)
+    if num:
+        return page.locator(f'[data-tony-id="{num}"]').first
     if t.startswith(("#", ".", "//", "[")) or ("=" in t and " " not in t):
         return page.locator(t).first
     for make in (lambda: page.get_by_label(t, exact=False), lambda: page.get_by_placeholder(t, exact=False),
@@ -79,8 +137,12 @@ def op_type(page, target: str, text: str, submit: bool = False) -> dict:
     loc.fill(text, timeout=10000)
     if submit:
         loc.press("Enter")
-        page.wait_for_load_state("domcontentloaded", timeout=15000)
-    return {"url": page.url, "title": page.title(), "typed_into": target, "submitted": submit}
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=15000)
+        except Exception:
+            pass
+        return {**_page(page, 3000), "typed_into": target, "submitted": True}
+    return {"url": page.url, "title": page.title(), "typed_into": target, "submitted": False}
 
 
 def op_links(page, limit: int = 40) -> list[dict]:
@@ -303,6 +365,12 @@ class Browser:
 
     def type(self, target: str, text: str, submit: bool = False) -> dict:
         return self._call(lambda p: op_type(p, target, text, submit))
+
+    def back(self) -> dict:
+        return self._call(op_back)
+
+    def scroll(self, direction: str = "down") -> dict:
+        return self._call(lambda p: op_scroll(p, direction))
 
     def links(self, limit: int = 40) -> list[dict]:
         return self._call(lambda p: op_links(p, limit))

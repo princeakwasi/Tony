@@ -70,3 +70,40 @@ def test_mode_and_config():
 def test_click_and_type_need_approval():
     from jarvis.skills.browser_skills import BrowserClick, BrowserTabs, BrowserType
     assert BrowserClick.risky and BrowserType.risky and not getattr(BrowserTabs, "risky", False)
+
+
+def test_targets_by_number_and_numbered_listing():
+    from jarvis.skills.browser_skills import show
+    for t in ("12", "#12", "[12]", " no. 12", "number 12"):
+        assert br._numbered(t) == "12", t
+    assert br._numbered("Search") is None and br._numbered("#main") is None
+
+    class P:
+        def __init__(self):
+            self.seen = []
+
+        def locator(self, sel):
+            self.seen.append(sel)
+            return type("L", (), {"first": sel})()
+    p = P()
+    assert br._locate(p, "7") == '[data-tony-id="7"]' and br._locate_field(p, "#3") == '[data-tony-id="3"]'
+    out = show({"title": "Shop", "url": "u", "text": "hello", "elements": [[1, "box", "Search phones", ""],
+                                                                            [2, "link", "Deals", "deals.html"]]})
+    assert "[1] box: Search phones" in out and "[2] link: Deals -> deals.html" in out and "by NUMBER" in out
+
+
+def test_browsing_gets_more_steps(memory, embedder):
+    import json as _json
+
+    from conftest import ScriptedLLM, call
+    from jarvis import channels
+    from jarvis.agent import Agent
+    from jarvis.llm.router import Router
+    from jarvis.skills import SkillContext, SkillRegistry
+    steps = [call("browser_scroll", _json.dumps({"direction": "down"}), id=f"c{i}") for i in range(9)] + ["Found it."]
+    llm = ScriptedLLM(steps)
+    router = Router({"chat": [llm], "utility": [ScriptedLLM(['{"facts": []}'] * 3)]})
+    reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder)
+    reg.skills["browser_scroll"].run = lambda direction="down": "Scrolled."
+    a = Agent.from_config({"agent": {"max_steps": 6, "resume_hours": 0}}, router, reg, memory, channels.confirm, learn=False)
+    assert a.run("find the delivery price on that page") == "Found it."     # 9 browsing steps fit; plain tasks stop at 6

@@ -76,6 +76,7 @@ class Agent:
         )
         agent.name = assistant_name(cfg)
         agent.smart_routing = bool(a.get("smart_routing", True))
+        agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
         agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
         agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)),
@@ -257,7 +258,10 @@ class Agent:
                 activity.info("turn: hard request (%s): using the reasoning models", why)
         self.last_role = role
 
-        for step in range(self.max_steps):
+        step, limit = 0, self.max_steps
+        while step < limit:
+            if any(u.startswith("browse") or u.startswith("browser_") for u in used):
+                limit = max(limit, int(getattr(self, "browse_max_steps", 15)))   # browsing takes many small steps
             gate = StreamGate(stream) if stream else None
             t0 = time.monotonic()
             msg = self.router.chat(role, messages, tools=tools, stream_cb=gate)
@@ -280,6 +284,7 @@ class Agent:
                 result = self._execute(call.name, call.arguments, seen_calls)
                 t_tools += time.monotonic() - t0
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+            step += 1
 
         if answer is None:  # out of steps: force a final answer without tools
             messages.append({"role": "user", "content": (

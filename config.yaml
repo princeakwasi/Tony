@@ -135,6 +135,7 @@ approval:                        # what Tony must ask you before doing
 
 agent:
   max_steps: 6                   # tool-call rounds per request
+  browse_max_steps: 15           # ...raised to this while browsing web pages (each click is a step)
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
