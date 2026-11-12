@@ -282,7 +282,9 @@ class Router:
             elif left > 0:
                 why = {"rate limited": "free allowance used up for now", "unreachable": "not answering"}.get(
                     st.reason, "out of credits" if "credit" in st.reason.lower() or "402" in st.reason else
-                    "key or model problem" if st.reason.startswith("disabled") else st.reason or "busy")
+                    ("not installed on this computer (run  jarvis local-model  to install one)"
+                     if self._provider(b) == "ollama" and "not found" in st.reason.lower() else
+                     "key or model problem") if st.reason.startswith("disabled") else st.reason or "busy")
                 parts.append(f"{name}: {why}, back in {_span(left)}")
                 if st.reason in ("rate limited", "unreachable"):
                     soonest = left if soonest is None else min(soonest, left)
@@ -357,7 +359,7 @@ def _offline_chains(cfg: dict[str, Any]) -> dict[str, list[ChatBackend]]:
 
 
 def build_router(cfg: dict[str, Any], offline: bool = False) -> Router:
-    opts = {"limits": cfg.get("limits", {}), "max_wait": float(cfg.get("routing", {}).get("max_wait_seconds", 20))}
+    opts = {"limits": cfg.get("limits", {}), "max_wait": float(cfg.get("routing", {}).get("max_wait_seconds", 60))}
     modes = {"online": _online_chains(cfg), "offline": _offline_chains(cfg)}
     start = "offline" if offline else "online"
     r = Router(dict(modes[start]), **opts)

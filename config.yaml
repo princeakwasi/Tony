@@ -120,7 +120,8 @@ limits:
   openrouter: {rpm: 15, rpd: 180}
 
 routing:
-  max_wait_seconds: 20           # wait this long for a rate limit to clear before giving up
+  max_wait_seconds: 60           # wait this long for a busy model to free up before giving up (free tiers often
+                                 # reopen within a minute; better a short wait than "all models unavailable")
 
 embeddings:
   provider: ollama
