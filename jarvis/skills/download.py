@@ -50,6 +50,12 @@ class DownloadFile(Skill):
         try:
             with httpx.stream("GET", url, headers={"User-Agent": UA}, timeout=60, follow_redirects=True) as r:
                 r.raise_for_status()
+                wanted_page = any(x.lower().endswith((".html", ".htm"))
+                                  for x in (filename, urlparse(url).path, urlparse(str(r.url)).path))
+                if "text/html" in r.headers.get("content-type", "").lower() and not wanted_page:
+                    raise SkillError("that address is a web page, not a downloadable file, so nothing was saved (a video "
+                                     "or music page can't be downloaded this way). Open it with browse_web to find a real "
+                                     "file link, or for music use play_music / download_free_music.")
                 if int(r.headers.get("content-length") or 0) > MAX_BYTES:
                     raise SkillError(f"file is larger than {MAX_BYTES // 2**20} MB")
                 with open(tmp, "wb") as f:
