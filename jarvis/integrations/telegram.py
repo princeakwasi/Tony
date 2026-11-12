@@ -502,6 +502,8 @@ class TelegramBot:
             return False
         try:
             job()
+        except Exception:      # one failing job must never stop the worker (Tony would go silent on Telegram)
+            log.exception("telegram job failed")
         finally:
             self.jobs.task_done()
         return True

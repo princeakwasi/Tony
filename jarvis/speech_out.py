@@ -208,13 +208,13 @@ class Speaker:
             text = self._q.get()
             if text is None:
                 break
-            cmd = build_command(text, self._system, self._v().get("engine", "auto"), self._v())
-            if cmd is None:
-                log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
-                continue
-            try:
+            try:   # nothing here may stop the speaker thread, or Tony goes quiet until restarted
+                cmd = build_command(text, self._system, self._v().get("engine", "auto"), self._v())
+                if cmd is None:
+                    log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
+                    continue
                 self._run(cmd, timeout=120, capture_output=True)
-            except Exception as e:  # missing binary, timeout
+            except Exception as e:  # missing binary, timeout, bad voice settings
                 log.warning("speech failed: %s", e)
 
     def say_blocking(self, text: str) -> None:

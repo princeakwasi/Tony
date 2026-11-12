@@ -15,7 +15,7 @@ from jarvis.skills.base import SkillError
 from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.system import now_string
 
-from .parsing import StreamGate, parse_arguments, parse_text_tool_calls
+from .parsing import StreamGate, coerce_args, parse_arguments, parse_text_tool_calls
 from .prompts import SYSTEM_PROMPT, address_line, memory_block
 
 log = logging.getLogger(__name__)
@@ -573,6 +573,12 @@ class Agent:
         if err:
             activity.info("tool %s: unreadable arguments: %s", name, err)
             return f"ERROR: {err}. Call {name} again with a valid JSON object."
+        props = ((skill.parameters or {}).get("properties") or {}) if isinstance(skill.parameters, dict) else {}
+        extra = [k for k in args if k not in props] if props or skill.parameters else []
+        if extra:   # small models invent arguments ("precision", "units"...): drop them instead of crashing the tool
+            activity.info("tool %s: ignored unknown argument(s) %s", name, extra)
+            args = {k: v for k, v in args.items() if k in props}
+        args = coerce_args(props, args)
         problems = self.registry.validate(name, args)
         if problems:
             activity.info("tool %s: invalid arguments: %s", name, "; ".join(problems)[:300])
@@ -621,8 +627,12 @@ class Agent:
         if sum(len(m["content"]) for m in self.history) <= self.budget:
             return
         cut = max(2, (len(self.history) // 2) // 2 * 2)  # oldest half, whole user/assistant pairs
-        old, self.history = self.history[:cut], self.history[cut:]
-        self.summary = summarise(self.router, self.summary, old)
+        old = self.history[:cut]
+        new = summarise(self.router, self.summary, old)
+        if new == self.summary and sum(len(m["content"] or "") for m in self.history) <= 2 * self.budget:
+            return              # no model could summarise: keep those turns and try again next time
+        self.history = self.history[cut:]
+        self.summary = new
         self.memory.set_summary(self.session_id, self.summary)
 
     def _learn(self, user_text: str, answer: str) -> None:

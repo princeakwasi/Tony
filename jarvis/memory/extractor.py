@@ -129,7 +129,8 @@ def summarise(router, summary: str, turns: list[dict[str, Any]]) -> str:
     rendered = "\n".join(f"{t['role']}: {t.get('content') or ''}"[:800] for t in turns)
     prompt = SUMMARY_PROMPT.replace("{summary}", summary or "(none)").replace("{turns}", rendered)
     try:
-        return router.chat("utility", [{"role": "user", "content": prompt}], temperature=0.0).content.strip()
+        # runs before the finished answer reaches the user: never hold it back waiting for a busy model
+        return router.chat("utility", [{"role": "user", "content": prompt}], temperature=0.0, max_wait=5).content.strip()
     except Exception as e:
         log.warning("summarisation failed: %s", e)
         return summary

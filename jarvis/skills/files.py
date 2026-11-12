@@ -23,14 +23,22 @@ class _FileSkill(Skill):
     def roots(self) -> list[Path]:
         # a bare `~` in YAML loads as None: it means the home folder, never a crash
         roots = [expand("~" if d is None else str(d)) for d in (self.ctx.config.get("files", {}) or {}).get("allowed_dirs") or []]
-        try:  # the real Desktop (often inside OneDrive on Windows) is always reachable
-            from .blog import desktop_dir
-            desk = desktop_dir().resolve()
-            if desk not in roots:
-                roots.append(desk)
+        try:  # the real Documents and Desktop (often inside OneDrive on Windows) are always reachable
+            from .blog import desktop_dir, documents_dir
+            docs = documents_dir().resolve()
+            plain = expand("~/Documents")
+            if plain in roots and not plain.is_dir() and docs != plain:
+                roots[roots.index(plain)] = docs           # "~/Documents" in the config means the real one
+            for extra in (docs, desktop_dir().resolve()):
+                if extra not in roots:
+                    roots.append(extra)
         except Exception:
             pass
         return roots
+
+    def base(self, roots: list[Path]) -> Path:
+        """Where a bare name like 'notes.txt' goes: the first allowed folder that exists."""
+        return next((r for r in roots if r.is_dir()), roots[0])
 
     def blocked(self) -> list[Path]:
         extra = self.ctx.config.get("files", {}).get("blocked_dirs", []) or []
@@ -44,7 +52,7 @@ class _FileSkill(Skill):
             raise SkillError("no file or folder was given: pass its path or name")
         p = Path(str(path).strip()).expanduser()
         if not p.is_absolute():
-            p = roots[0] / p
+            p = self.base(roots) / p
         p = p.resolve()
         if not any(p == r or r in p.parents for r in roots):
             raise SkillError(f"{p} is outside allowed directories: {', '.join(map(str, roots))}")

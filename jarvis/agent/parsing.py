@@ -98,3 +98,30 @@ class StreamGate:
     def emitted(self) -> bool:
         """True if the text reached the UI. If False, the caller must render the final content itself."""
         return bool(self.decided)
+
+
+def coerce_args(props: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """Fix the obvious type slips small models make: "5" for an integer, "true" for a boolean, one value where a
+    list is expected. Anything that doesn't convert cleanly is left for validation to report."""
+    out = dict(args)
+    for k, v in args.items():
+        t = (props.get(k) or {}).get("type")
+        if isinstance(v, str):
+            sv = v.strip()
+            if t == "integer" and re.fullmatch(r"[+-]?\d+", sv):
+                out[k] = int(sv)
+            elif t == "number" and re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)", sv):
+                out[k] = float(sv)
+            elif t == "boolean" and sv.lower() in ("true", "false", "yes", "no", "1", "0"):
+                out[k] = sv.lower() in ("true", "yes", "1")
+            elif t == "array" and sv:
+                try:
+                    parsed = json.loads(sv)
+                    out[k] = parsed if isinstance(parsed, list) else [parsed]
+                except ValueError:
+                    out[k] = [sv]
+        elif t == "array" and v is not None and not isinstance(v, list):
+            out[k] = [v]
+        elif t == "integer" and isinstance(v, float) and v.is_integer():
+            out[k] = int(v)
+    return out

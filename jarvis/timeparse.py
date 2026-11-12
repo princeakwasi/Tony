@@ -17,6 +17,8 @@ MONTHS = {**{m.lower(): i for i, m in enumerate(calendar.month_name) if m},
           **{m.lower(): i for i, m in enumerate(calendar.month_abbr) if m}, "sept": 9}
 DAY_PARTS = {"noon": (12, 0), "midday": (12, 0), "midnight": (23, 59), "morning": (9, 0), "afternoon": (15, 0),
              "evening": (19, 0), "tonight": (20, 0), "night": (20, 0), "end of day": (23, 59), "eod": (23, 59)}
+HOLIDAYS = {r"\bchristmas eve\b": (12, 24), r"\b(christmas|xmas)( day)?\b": (12, 25), r"\bboxing day\b": (12, 26),
+            r"\bnew year'?s eve\b": (12, 31), r"\bnew year'?s?( day)?\b": (1, 1)}
 NUM_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
              "nine": 9, "ten": 10, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty five": 45, "half an": 0.5}
 
@@ -68,6 +70,16 @@ def _find_date(s: str, today: dt.date, day_first: bool) -> tuple[dt.date | None,
         return today.replace(day=calendar.monthrange(today.year, today.month)[1]), cut(m)
     if m := re.search(r"\bend of (?:the )?week\b", s):
         return today + dt.timedelta(days=(4 - today.weekday()) % 7), cut(m)  # Friday
+    for pat, (mo, dd) in HOLIDAYS.items():
+        if m := re.search(pat, s):
+            return _ymd(None, mo, dd, today), cut(m)
+    if m := re.search(r"\bnext month\b", s):
+        return _add_months(today.replace(day=1), 1), cut(m)
+    if m := re.search(r"\b(?:this |the |next )?weekend\b", s):
+        delta = (5 - today.weekday()) % 7
+        if "next" in m.group(0) and today.weekday() + delta <= 6:
+            delta += 7
+        return today + dt.timedelta(days=delta), cut(m)
     if m := re.search(r"\bnext week\b", s):
         return today + dt.timedelta(days=7 - today.weekday()), cut(m)       # next Monday
     if m := re.search(rf"\bin\s+({_NUM})\s*(day|week|month|year)s?\b", s):
@@ -81,7 +93,11 @@ def _find_date(s: str, today: dt.date, day_first: bool) -> tuple[dt.date | None,
         return _ymd(int(m.group(3)) if m.group(3) else None, MONTHS[m.group(2)], int(m.group(1)), today), cut(m)
     if m := re.search(rf"\b({_MO})\.?\s+(\d{{1,2}})(?:\s+(\d{{4}}))?\b", s):
         return _ymd(int(m.group(3)) if m.group(3) else None, MONTHS[m.group(1)], int(m.group(2)), today), cut(m)
-    if m := re.search(r"\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b", s):
+    m = re.search(r"(?<!at )\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b(?!\s*(?:am|pm|a\.m|p\.m|h\b))", s)
+    if m and m.group(0).count(".") == 1 and not m.group(3) and int(m.group(2)) > 12 and int(m.group(1)) <= 23 \
+            and int(m.group(2)) <= 59:
+        m = None                                         # "20.30" is half past eight, not a date
+    if m:
         a, b = int(m.group(1)), int(m.group(2))
         day, month = (a, b) if day_first else (b, a)
         year = int(m.group(3)) if m.group(3) else None
@@ -113,18 +129,22 @@ def _ymd(year: int | None, month: int, day: int, today: dt.date) -> dt.date:
 
 
 def _find_time(s: str) -> tuple[int, int] | None:
-    if m := re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)", s):
+    if m := re.search(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)", s):
         h, mi = int(m.group(1)), int(m.group(2) or 0)
         pm = m.group(3).startswith("p")
         if not 1 <= h <= 12:
             raise TimeParseError(f"bad time: {m.group(0)}")
         return (h % 12 + (12 if pm else 0), mi)
-    if m := re.search(r"\b([01]?\d|2[0-3])[:h]([0-5]\d)\b", s):
-        return int(m.group(1)), int(m.group(2))
+    evening = re.search(r"\b(tonight|evening|night)\b", s)
+    if m := re.search(r"\b([01]?\d|2[0-3])[:h.]([0-5]\d)\b", s):
+        h = int(m.group(1))
+        return (h + 12 if evening and 1 <= h <= 11 else h), int(m.group(2))
     if m := re.search(r"\bat\s+(\d{1,2})\b(?!\s*[/.]\d)", s):
         h = int(m.group(1))
         if h > 23:
             return None
+        if evening and 1 <= h <= 11:
+            return (h + 12, 0)                         # "tonight at 9" is 9pm
         return (h + 12 if 1 <= h <= 6 else h, 0)  # "at 3" means 3pm; "at 9" means 9am
     for word in sorted(DAY_PARTS, key=len, reverse=True):
         if re.search(rf"\b{word}\b", s):
@@ -153,12 +173,20 @@ def parse_when(text: str, now: dt.datetime | None = None, day_first: bool = True
         delta = dt.timedelta(minutes=n) if m.group(2).startswith("m") else dt.timedelta(hours=n)
         return When((now + delta).replace(second=0, microsecond=0), True, True)
 
+    if re.search(r"\blater( today| on)?\b", s) and not re.search(r"\d|\b(tomorrow|tmrw|week|month)\b", s):
+        return When((now + dt.timedelta(hours=3)).replace(minute=0, second=0, microsecond=0), True, True)
+
     date, rest = _find_date(s, now.date(), day_first)
     warning = ""
     leftover_wd = re.search(rf"\b({_WD})\b", rest)  # a weekday next to an explicit date
     if date is not None and leftover_wd and WEEKDAYS[leftover_wd.group(1)] != date.weekday():
         warning = f"you said {leftover_wd.group(1).title()}, but {date:%d %b %Y} is a {date:%A}"
     tm = _find_time(rest)
+    if date is not None and tm is None:                 # "sunday 8": a lone hour next to the day
+        if m := re.fullmatch(r"\s*(?:at|by|on|from|around)?\s*(\d{1,2})\s*", re.sub(rf"\b({_WD})\b", " ", rest)):
+            h = int(m.group(1))
+            if 1 <= h <= 23:
+                tm = (h + 12 if 1 <= h <= 6 else h, 0)
     if date is None and tm is None:
         raise TimeParseError(f"couldn't understand the date/time '{text}'")
     if date is None:  # time only: today, or tomorrow if that time has passed

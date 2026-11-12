@@ -463,6 +463,20 @@ def desktop_dir() -> "Path":
     return Path("~/Desktop").expanduser()
 
 
+def documents_dir() -> "Path":
+    """The real Documents folder (on Windows it is often moved into OneDrive, not ~/Documents)."""
+    from pathlib import Path
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x05, None, 0, buf) == 0 and buf.value:  # CSIDL_PERSONAL
+                return Path(buf.value)
+        except Exception:
+            pass
+    return Path("~/Documents").expanduser()
+
+
 def export_dir(ctx) -> "Path | None":
     name = str(blog_cfg(ctx).get("export_folder", "Blogger") or "").strip()
     if not name:

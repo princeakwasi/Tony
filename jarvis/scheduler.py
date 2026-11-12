@@ -77,12 +77,12 @@ class DailyJob:
     def start(self) -> None:
         def loop():
             while not self._stop.is_set():
-                if self.due():
-                    self.mark()  # mark first so a crash doesn't cause a retry storm
-                    try:
+                try:
+                    if self.due():
+                        self.mark()  # mark first so a crash doesn't cause a retry storm
                         self.fn()
-                    except Exception:
-                        log.exception("daily job failed")
+                except Exception:   # never let one bad day (unreadable state file, failing job) stop the thread
+                    log.exception("daily job failed")
                 self._stop.wait(self.interval)
 
         threading.Thread(target=loop, daemon=True, name="daily-job").start()

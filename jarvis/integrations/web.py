@@ -319,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 html = "<h1>dashboard page missing</h1>"
             return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if self.path == "/favicon.ico":       # browsers ask for it on every load: answer instead of logging a 404
+            return self._send(204, b"", "image/x-icon")
         if self.path.startswith("/static/"):
             return self._static(self.path.split("?", 1)[0][len("/static/"):])
         if self.path == "/api/state":
