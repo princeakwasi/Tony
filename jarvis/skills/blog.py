@@ -1017,7 +1017,12 @@ class BlogPublish(Skill):
         p = personal(self.ctx.memory).get_blog_post(args.get("draft_id", -1)) if self.ctx.memory else None
         if not p:
             return f"publish draft #{args.get('draft_id')}"
-        where = ["Blogger"] + (["Facebook Page"] if args.get("share_facebook", True) else []) + (["X"] if args.get("share_x", True) else [])
+        page_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower() == "page"
+        where = ["Blogger"]
+        if args.get("share_facebook", True):
+            where.append("your Facebook Page" if page_mode else "your own Facebook (its share page, in my Edge window)")
+        if args.get("share_x", True):
+            where.append("your own X (its share page, in my Edge window)")
         warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
         if p.get("originality") is not None:
             warn = f"\n  Originality: {p['originality']}%" + warn
@@ -1068,25 +1073,129 @@ class BlogPublish(Skill):
         shares = {}
         teaser = p["social"] or p["title"]
         fb_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower()
-        if share_facebook and fb_mode == "personal":
-            link = social.facebook_share_link(url)
-            shares["facebook"] = link
-            lines.append("Facebook (your profile): " + social.share_to_own_profile(teaser, url))
-        elif share_facebook and fb_mode == "page":
+        own = []                                   # shared like the post's share buttons, from the user's accounts
+        if share_facebook and fb_mode == "page":
             try:
                 shares["facebook"] = social.post_to_facebook_page(teaser, url, blog_cfg(self.ctx).get("facebook_page_id", ""),
                                                                   blog_cfg(self.ctx).get("facebook_api_version", "v27.0"))
                 lines.append(f"Facebook Page: {shares['facebook']}")
             except social.SocialError as e:
                 lines.append(f"Facebook: not shared ({e})")
+        elif share_facebook:
+            own.append("facebook")
         if share_x:
+            own.append("x")
+        if own:
             try:
-                shares["x"] = social.post_to_x(teaser, url)
-                lines.append(f"X: {shares['x']}")
-            except social.SocialError as e:
-                lines.append(f"X: not shared ({e})")
+                lines += share_from_own_accounts(self.ctx, url, teaser, own, shares)
+            except Exception as e:                 # the post is live either way
+                lines.append(f"Sharing didn't work this time ({e}); ask me to share it again")
         pd.update_blog_post(draft_id, shares=json.dumps(shares))
         return "\n".join(lines)
+
+
+NETWORK_NAMES = {"facebook": "Facebook", "x": "X"}
+
+
+def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], shares: dict, again: bool = False) -> list[str]:
+    """Share a link on the user's own Facebook/X the way a post's share buttons do: the site's share page in Tony's
+    Edge window (signed in as the user), caption filled in, Post pressed. Updates `shares`; returns a line per network."""
+    from jarvis.integrations.browser import BrowserError, get_browser
+
+    from .browser_skills import OpenEdgeWindow
+    lines = []
+    todo = []
+    for net in networks:
+        if not again and str(shares.get(net, "")).startswith("posted"):
+            lines.append(f"{NETWORK_NAMES[net]}: already shared ({shares[net][7:]}); not posting it twice")
+        else:
+            todo.append(net)
+    if not todo:
+        return lines
+    try:
+        OpenEdgeWindow(ctx).run()
+        browser = get_browser(ctx)
+    except (SkillError, BrowserError) as e:
+        return lines + [f"{NETWORK_NAMES[n]}: not shared (my Edge window isn't available: {e})" for n in todo]
+    for net in todo:
+        caption = social.fit_tweet(text, url).removesuffix(url).strip() if net == "x" else text
+        try:
+            r = browser.share(net, url, caption)
+        except BrowserError as e:
+            lines.append(f"{NETWORK_NAMES[net]}: not shared ({e})")
+            continue
+        if r["status"] == "posted":
+            shares[net] = "posted " + dt.datetime.now().astimezone().strftime("%d %b %H:%M")
+            lines.append(f"{NETWORK_NAMES[net]}: posted on your own account ✅")
+        elif r["status"] == "login":
+            lines.append(f"{NETWORK_NAMES[net]}: you aren't signed in to {NETWORK_NAMES[net]} in my Edge window. I left "
+                         "its page open there: sign in once (it's remembered), then ask me to share again")
+        else:
+            lines.append(f"{NETWORK_NAMES[net]}: NOT posted ({r['detail']})")
+    return lines
+
+
+class ShareBlogPost(Skill):
+    name = "share_blog_post"
+    description = ("SHARE a published blog post on the user's OWN Facebook and/or X, the way the post's share buttons do: "
+                   "opens Facebook's and X's share pages in Tony's Edge window (where the user is signed in), fills the "
+                   "caption and presses Post. Use for every 'share it / share the post on my Facebook and X'. Never "
+                   "publish again to share. With no draft_id or url it shares the newest published post.")
+    keywords = ("share post blog facebook x twitter my personal account profile share button share icon tweet it post "
+                "it on facebook")
+    triggers = r"\bshare\b|\b(post|put) it on (my )?(facebook|fb|x|twitter)\b|\btweet (it|this|that)\b"
+    parameters = {"type": "object", "properties": {
+        "draft_id": {"type": "integer", "description": "the post's number, if known"},
+        "url": {"type": "string", "description": "the published post's address, if known"},
+        "networks": {"type": "string", "enum": ["both", "facebook", "x"], "default": "both"},
+        "caption": {"type": "string", "description": "optional text; default: the post's teaser"},
+        "again": {"type": "boolean", "default": False, "description": "share even if it was already shared there"}}}
+    risky = True
+
+    def _post(self, draft_id: int | None, url: str) -> dict:
+        pd = personal(self.ctx.memory)
+        if draft_id:
+            p = pd.get_blog_post(draft_id)
+            if not p:
+                raise SkillError(f"no post #{draft_id}")
+            if p["status"] != "published" or not p.get("url"):
+                raise SkillError(f"post #{draft_id} isn't published yet: publish it first (blog_publish)")
+            return p
+        posts = pd.blog_posts("published", limit=200)
+        if url:
+            for p in posts:
+                if p.get("url") == url:
+                    return p
+            return {"id": None, "title": url, "url": url, "social": "", "shares": "{}"}
+        if posts:
+            return max(posts, key=lambda p: p.get("published") or "")
+        live = blogger_live_posts(self.ctx, limit=1)
+        if not live:
+            raise SkillError("no published post found to share")
+        return {"id": None, "title": live[0]["title"], "url": live[0]["url"], "social": "", "shares": "{}"}
+
+    def describe_call(self, args: dict) -> str:
+        nets = {"both": "Facebook and X", "facebook": "Facebook", "x": "X"}[args.get("networks") or "both"]
+        try:
+            p = self._post(args.get("draft_id"), args.get("url") or "")
+            what = f"“{p['title'][:80]}” ({p['url']})"
+        except Exception:
+            what = "your newest post"
+        return f"share {what} on your own {nets}, from my Edge window (like the post's share buttons)"
+
+    def run(self, draft_id: int | None = None, url: str = "", networks: str = "both", caption: str = "",
+            again: bool = False) -> str:
+        p = self._post(draft_id, url)
+        nets = ["facebook", "x"] if networks == "both" else [networks]
+        try:
+            shares = json.loads(p.get("shares") or "{}")
+        except ValueError:
+            shares = {}
+        text = caption or p.get("social") or p["title"]
+        lines = share_from_own_accounts(self.ctx, p["url"], text, nets, shares, again=again)
+        if p.get("id"):
+            personal(self.ctx.memory).update_blog_post(p["id"], shares=json.dumps(shares))
+        return f"Sharing “{p['title'][:80]}”:\n" + "\n".join(lines)
 
 
 class BlogPosts(Skill):
@@ -1110,7 +1219,8 @@ class BlogPosts(Skill):
 
 class ShareToFacebook(Skill):
     name = "share_to_facebook_page"
-    description = "Post a message (optionally with a link) to the user's Facebook Page."
+    description = ("Post to the user's Facebook PAGE through the Page API (only if they set up a Page). To share a blog "
+                   "post on their own Facebook profile, use share_blog_post.")
     keywords = "facebook page share post fb"
     parameters = {"type": "object", "properties": {"message": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["message"]}
     risky = True
@@ -1131,7 +1241,8 @@ class ShareToFacebook(Skill):
 
 class ShareToX(Skill):
     name = "share_to_x"
-    description = "Post to the user's X (Twitter) account; long text is trimmed to fit 280 characters with the link."
+    description = ("Post text to X through the X API (needs X API keys). To share a blog post on their X, use "
+                   "share_blog_post (no keys needed: it uses X's share page).")
     keywords = "twitter x tweet post share"
     parameters = {"type": "object", "properties": {"text": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["text"]}
     risky = True

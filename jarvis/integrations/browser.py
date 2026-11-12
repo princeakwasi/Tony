@@ -610,6 +610,77 @@ def _download(page, target: str, audio_dir: Path, other_dir: Path, max_bytes: in
                        "Read the page again and pick the next Download button.")
 
 
+# ---- sharing a link from the user's own accounts (like a post's share buttons) ----------------------------------
+
+FB_POST = re.compile(r"^(post|share|share now|post to facebook|share to feed|teilen|jetzt teilen|posten|publier|partager"
+                     r"|compartir|publicar)$", re.I)
+LOGIN_URL = re.compile(r"/login|/i/flow/login|/checkpoint|/signin|accounts\.google", re.I)
+
+
+def _needs_login(page) -> bool:
+    try:
+        if LOGIN_URL.search(page.url):
+            return True
+        return bool(page.evaluate("!!document.querySelector('input[type=password]')"))
+    except Exception:
+        return False
+
+
+def _gone(page, button) -> bool:
+    """After pressing Post: the share window closed itself, moved on, or the button went away."""
+    try:
+        if page.is_closed():
+            return True
+    except Exception:
+        return True
+    try:
+        return button.count() == 0 or not button.first.is_visible()
+    except Exception:
+        return True
+
+
+def op_share(page, network: str, url: str, text: str) -> dict:
+    """Share `url` with `text` on the user's own Facebook or X through the site's share page (exactly what a blog
+    post's share buttons open), signed in as the user. -> {"network", "status": posted|login|failed, "detail"}"""
+    from urllib.parse import urlencode
+    if network == "facebook":
+        share_url = "https://www.facebook.com/sharer/sharer.php?" + urlencode({"u": url})
+    else:
+        share_url = "https://x.com/intent/post?" + urlencode({"text": text, "url": url})
+    page.goto(share_url, wait_until="domcontentloaded", timeout=30000)
+    settle(page, idle_ms=4000, stable_ms=4000)
+    if _needs_login(page):
+        return {"network": network, "status": "login", "detail": page.url}
+    if network == "facebook":
+        try:   # the caption box ("Say something about this...") is optional: the link is shared either way
+            box = page.locator('[contenteditable="true"][role="textbox"], textarea').first
+            if text and box.count():
+                box.click(timeout=5000)
+                page.keyboard.type(text, delay=5)
+        except Exception:
+            pass
+        button = page.get_by_role("button", name=FB_POST)
+    else:
+        button = page.locator('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')
+    try:
+        button.first.click(timeout=15000)
+    except Exception as e:
+        return {"network": network, "status": "failed", "detail": f"couldn't find or press the Post button ({e})"[:200]}
+    for _ in range(16):                       # up to ~8 s for the site to take it
+        if _gone(page, button):
+            return {"network": network, "status": "posted", "detail": ""}
+        try:
+            body = page.inner_text("body")[:4000].lower()
+        except Exception:
+            body = ""
+        if re.search(r"your post was sent|post shared|shared to your feed|posted", body):
+            return {"network": network, "status": "posted", "detail": ""}
+        if re.search(r"something went wrong|try again|couldn.t post|already said that|limit", body):
+            return {"network": network, "status": "failed", "detail": "the site said it couldn't post it"}
+        page.wait_for_timeout(500)
+    return {"network": network, "status": "failed", "detail": "pressed Post but the site didn't confirm it"}
+
+
 # ---- threaded owner of the real browser ----------------------------------------------------
 
 def edge_path(configured: str = "") -> str | None:
@@ -822,6 +893,20 @@ class Browser:
                 pass
             self._page = page
             return op_play_video(page, url)
+        return self._ctx_call(go)
+
+    def share(self, network: str, url: str, text: str) -> dict:
+        """Share in a new tab; the tab is closed after posting, left open if the user must sign in there."""
+        def go(ctx):
+            page = ctx.new_page()
+            r = op_share(page, network, url, text)
+            if r["status"] != "login":
+                try:
+                    if not page.is_closed():
+                        page.close()
+                except Exception:
+                    pass
+            return r
         return self._ctx_call(go)
 
     def download(self, target: str, audio_dir: Path, other_dir: Path) -> dict:

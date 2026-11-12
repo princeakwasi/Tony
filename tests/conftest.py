@@ -74,3 +74,14 @@ def _no_real_desktop(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_real_log_file(tmp_path, monkeypatch):
     monkeypatch.setenv("JARVIS_LOG_FILE", str(tmp_path / "tony.log"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_browser_window(monkeypatch):
+    """Tests must never start a real Edge/Chrome (sharing, music, sign-in pages): it is slow and not theirs to open."""
+    import jarvis.integrations.browser as br
+
+    def blocked(*a, **k):
+        raise br.BrowserError("no real browser in tests")
+    monkeypatch.setattr(br, "launch_edge", blocked)
+    monkeypatch.setattr(br, "debug_port_up", lambda port: False)
