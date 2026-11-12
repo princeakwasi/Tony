@@ -62,3 +62,20 @@ def localize_skill(skill: "Skill", name: str) -> "Skill":
 
 class SkillError(Exception):
     """Raise for expected failures; the message is shown to the model so it can adapt."""
+
+
+REPORT_OPEN, REPORT_CLOSE = "[[REPORT]]", "[[/REPORT]]"
+
+
+def report(text: str) -> str:
+    """Mark a tool's result as a report the user must get word for word (e.g. 'published and shared'). The agent puts
+    it at the top of its reply no matter how the model words things."""
+    return f"{REPORT_OPEN}{text.strip()}{REPORT_CLOSE}"
+
+
+def take_reports(text: str) -> tuple[str, list[str]]:
+    """-> (text with the report markers removed, the reports inside them)."""
+    import re
+    found = re.findall(re.escape(REPORT_OPEN) + r"(.*?)" + re.escape(REPORT_CLOSE), text or "", re.S)
+    clean = (text or "").replace(REPORT_OPEN, "").replace(REPORT_CLOSE, "")
+    return clean, [f.strip() for f in found if f.strip()]

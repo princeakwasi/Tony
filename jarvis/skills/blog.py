@@ -27,7 +27,7 @@ from jarvis.llm.embed import stems
 from jarvis.memory.personal import personal
 
 from ._http import get_text
-from .base import Skill, SkillError
+from .base import Skill, SkillError, report
 from .research import _need_router, writer_role
 from .web import FetchPage
 
@@ -1091,10 +1091,29 @@ class BlogPublish(Skill):
             except Exception as e:                 # the post is live either way
                 lines.append(f"Sharing didn't work this time ({e}); ask me to share it again")
         pd.update_blog_post(draft_id, shares=json.dumps(shares))
-        return "\n".join(lines)
+        live_line = (f"was already live: {url}" if already_live else f"live at {url}")
+        return done_report(p["title"], url, lines[1:], published=live_line)
 
 
 NETWORK_NAMES = {"facebook": "Facebook", "x": "X"}
+
+
+def done_report(title: str, url: str, lines: list[str], published: str = "") -> str:
+    """The message the user gets when publishing/sharing is finished: what happened on each site, in one place."""
+    title = (title or "the post")[:90]
+    shared = [ln for ln in lines if re.search(r"^(Facebook|X|Facebook Page): (posted|https?://)", ln)]
+    problems = [ln for ln in lines if ln not in shared and not ln.startswith(("Published", "Already published"))]
+    skipped = [ln for ln in problems if "already shared" in ln]
+    problems = [ln for ln in problems if ln not in skipped]
+    nets = [ln.split(":", 1)[0] for ln in shared + skipped]
+    did = (("published on Blogger" if published else "") + (" and " if published and nets else "")
+           + ("shared on " + " and ".join(dict.fromkeys(nets)) if nets else ""))
+    head = (f"✅ Done: “{title}” is {did}." if not problems and did else
+            f"⚠️ “{title}”: {did or 'nothing finished'}, but not everything worked." if did else
+            f"⚠️ “{title}” wasn't shared.")
+    bullets = ([f"• Blogger: {published}"] if published else []) + [f"• {ln}" for ln in shared + skipped + problems]
+    tail = f"\nLink: {url}" if url and not published else ""
+    return report(head + "\n" + "\n".join(bullets) + tail)
 
 
 def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], shares: dict, again: bool = False) -> list[str]:
@@ -1195,7 +1214,7 @@ class ShareBlogPost(Skill):
         lines = share_from_own_accounts(self.ctx, p["url"], text, nets, shares, again=again)
         if p.get("id"):
             personal(self.ctx.memory).update_blog_post(p["id"], shares=json.dumps(shares))
-        return f"Sharing “{p['title'][:80]}”:\n" + "\n".join(lines)
+        return done_report(p["title"], p["url"], lines)
 
 
 class BlogPosts(Skill):

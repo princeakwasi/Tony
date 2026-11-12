@@ -11,7 +11,7 @@ from typing import Any, Callable
 from jarvis.llm.client import AssistantMessage
 from jarvis.memory.extractor import extract_memory, summarise
 from jarvis.memory.store import MemoryStore
-from jarvis.skills.base import SkillError
+from jarvis.skills.base import SkillError, take_reports
 from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.system import now_string
 
@@ -107,6 +107,14 @@ def asks_user_for_facts(question: str) -> bool:
     """'How many posts have you published this week?': the kind of thing Tony must check himself, not ask."""
     q = question or ""
     return bool(_FACT_QUESTION.search(q)) and not _PREFERENCE.search(q)
+
+
+def keep_own_words(text: str) -> str:
+    """The model's reply minus anything that just re-tells a report (links, 'published', 'shared', 'posted')."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text or "")
+    keep = [p for p in parts if p.strip() and not re.search(r"https?://|\b(publish|published|shared|posted|blogger|"
+                                                             r"facebook|twitter)\b|^\W*x\b", p, re.I)]
+    return " ".join(keep).strip()
 
 
 def says_cant(text: str) -> bool:
@@ -364,6 +372,8 @@ class Agent:
 
         step, limit = 0, self.max_steps
         corrected = nudged = False
+        reports: list[str] = []
+        gate = None
         recent_users = [m.get("content") or "" for m in self.history[-6:] if m.get("role") == "user"]
         schedule_turn = bool(SCHEDULE_ASK.search(user_text) or any(SCHEDULE_ASK.search(t) for t in recent_users))
         grounding_left = 2
@@ -450,6 +460,11 @@ class Agent:
                 used.append(call.name)
                 t0 = time.monotonic()
                 result = self._execute(call.name, call.arguments, seen_calls)
+                result, reps = take_reports(result)
+                if reps:
+                    reports += [r for r in reps if r not in reports]
+                    result += ("\n(The user gets this summary word for word at the top of your reply: don't repeat "
+                               "it. Add at most one short line of your own, or nothing.)")
                 t_tools += time.monotonic() - t0
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
             step += 1
@@ -467,6 +482,12 @@ class Agent:
             if gate and not gate.emitted and answer:
                 stream(answer)
 
+        if reports:   # what a tool says must reach the user word for word ("published and shared on ...")
+            head = "\n\n".join(reports)
+            own = keep_own_words(answer or "")
+            if stream and gate is not None and getattr(gate, "emitted", False):
+                stream("\n\n" + head)
+            answer = head + (f"\n\n{own}" if own else "")
         activity.info("turn: model %s, %d call(s), tools used %s, offered %s", getattr(self.router, "last_used", {}).get(role, "?"),
                       llm_calls, used or "none", sorted(known))
         self.timings.append({"total": round(time.monotonic() - t_start, 1), "prep": round(t_prep, 1), "llm": round(t_llm, 1),

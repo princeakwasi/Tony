@@ -508,7 +508,8 @@ class TelegramBot:
             out = BlogPublish(SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)).run(draft_id=draft_id)
         except SkillError as e:
             out = f"Not published: {e}"
-        self.send(chat_id, out)
+        from jarvis.skills.base import take_reports
+        self.send(chat_id, take_reports(out)[0])
 
     # ---- loops -------------------------------------------------------------------------------
     def poll_once(self, timeout: int = 30) -> int:

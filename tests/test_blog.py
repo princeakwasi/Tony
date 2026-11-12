@@ -144,7 +144,7 @@ def test_publish_to_blogger_and_share(ctx, signed_in, monkeypatch):
     assert p.risky and "Blogger, your Facebook Page, your own X (its share page" in desc and "Cedi story" in desc
     assert "draft-1.html" in desc
     out = p.run(draft_id=pid)
-    assert "Published: https://myblog.blogspot.com" in out and "Facebook Page: https://www.facebook.com/999_1" in out
+    assert "• Blogger: live at https://myblog.blogspot.com" in out and "Facebook Page: https://www.facebook.com/999_1" in out
     assert "X: posted on your own account" in out and shared == [("https://myblog.blogspot.com/2026/11/cedi.html", ["x"])]
     m, url, headers, body = calls[0]
     assert m == "POST" and url.endswith("/blogs/123/posts/") and headers["Authorization"] == "Bearer AT" and body["labels"] == ["Ghana"]
@@ -404,7 +404,7 @@ def test_publish_uses_the_edited_blogger_draft(ctx, signed_in, monkeypatch):
     assert "with your edits" in p.describe_call({"draft_id": pid})
     out = p.run(draft_id=pid)
     assert [(m, path) for m, path, _, _ in calls] == [("GET", "/posts/r1"), ("POST", "/posts/r1/publish")]  # no duplicate post
-    assert "Published: https://myblog.blogspot.com/2026/11/edited.html" in out
+    assert "• Blogger: live at https://myblog.blogspot.com/2026/11/edited.html" in out
     assert personal(ctx.memory).get_blog_post(pid)["status"] == "published"
 
 
@@ -414,7 +414,7 @@ def test_publish_when_user_already_published_in_blogger(ctx, signed_in, monkeypa
     personal(ctx.memory).update_blog_post(pid, remote_id="r1")
     calls = _fake_blogger(monkeypatch, status="LIVE")
     out = blog.BlogPublish(ctx).run(draft_id=pid)
-    assert [m for m, *_ in calls] == ["GET"] and out.startswith("Already published in Blogger: https://myblog")
+    assert [m for m, *_ in calls] == ["GET"] and "• Blogger: was already live: https://myblog" in out
 
 
 def test_low_originality_points_to_blogger_editor(ctx, signed_in, monkeypatch):
