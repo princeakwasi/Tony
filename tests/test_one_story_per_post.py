@@ -118,3 +118,30 @@ def test_publish_n_skips_mixed_drafts_and_says_so(ctx, monkeypatch):
     text = take_reports(blog.BlogPublish(ctx).run(count=2, share_facebook=False, share_x=False))[1][0]
     assert pd.get_blog_post(mixed)["status"] == "draft" and all(pd.get_blog_post(i)["status"] == "published" for i in ok)
     assert f"Skipped 1 waiting draft(s) that mix several stories (one story per post): #{mixed}" in text
+
+
+def test_the_rule_reaches_every_draft_even_with_nothing_saved(ctx, monkeypatch):
+    _, llm = _draft(ctx, monkeypatch, ["Black Queens open U-17 World Cup with win over Mexico"])
+    assert "One story per post: never put unrelated news in the same article" in llm.calls[0]["messages"][0]["content"]
+
+
+def test_topic_finder_never_offers_roundups(ctx, monkeypatch):
+    import datetime as dt
+    now = dt.datetime.now().astimezone()
+    heads = [{"title": "Newspaper headlines today: Monday", "link": "https://a/1", "source": "A", "when": now, "site": ""},
+             {"title": "Black Queens win U-17 World Cup opener", "link": "https://b/1", "source": "B", "when": now, "site": ""}]
+    monkeypatch.setattr(blog, "fetch_headlines", lambda u: heads)
+    monkeypatch.setattr(blog, "fetch_trends", lambda geo: [])
+    ctx.config["blog"]["feeds"] = {"ghana": ["https://feed"], "world": []}
+    titles = [t["title"] for t in blog.BlogFindTopics(ctx).topics("ghana", 5, "news")]
+    assert titles and not any("headlines" in t.lower() for t in titles)
+
+
+def test_batch_skips_a_bundled_topic_and_drafts_the_rest(ctx, monkeypatch):
+    from jarvis.llm.router import Router
+    monkeypatch.setattr(blog, "_news_sources", lambda t, n, *a: [{"url": "https://citi/x", "title": "", "source": "Citi"}])
+    monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
+    ctx.router = Router({"chat": [ScriptedLLM([DRAFT.format(title="Black Queens open U-17 World Cup with win over Mexico")])]})
+    out = blog.BlogDraftBatch(ctx).run(topics=["Ghana news roundup: World Cup, Sky Train, Kumasi Airport",
+                                               "Black Queens win U-17 World Cup opener"])
+    assert "Made 1 separate draft(s)" in out and "ONE story per post" in out

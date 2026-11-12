@@ -208,7 +208,8 @@ class BlogFindTopics(Skill):
         if not headlines:
             raise SkillError("couldn't load any news feeds (offline?)")
         posted = [p["topic"] for p in personal(self.ctx.memory).blog_posts(limit=200)]
-        ranked = cluster_topics(headlines, trends, posted)
+        ranked = [t for t in cluster_topics(headlines, trends, posted)
+                  if not multi_story(t["title"])]        # "News roundup", "Headlines today": never a post topic
         if region == "both":  # keep a mix: interleave best Ghana and world stories
             gh = [t for t in ranked if t["region"] == "ghana"]
             wd = [t for t in ranked if t["region"] == "world"]
@@ -294,7 +295,11 @@ def user_post_rules(ctx, limit: int = 8) -> str:
         facts = []
     rules = [f["text"] for f in reversed(facts)
              if re.search(r"\b(posts?|articles?|blog|drafts?|headlines?|titles?|writ(e|ing)|stor(y|ies))\b", f["text"], re.I)]
-    return "\n".join(f"- {r}" for r in rules[:limit])
+    fixed = [str(r) for r in (blog_cfg(ctx).get("writing_rules") or DEFAULT_WRITING_RULES)]
+    return "\n".join(f"- {r}" for r in fixed + rules[:limit])
+
+
+DEFAULT_WRITING_RULES = ["One story per post: never put unrelated news in the same article (no roundups)."]
 
 
 ALLOWED_TAGS = {"h2", "h3", "p", "ul", "ol", "li", "a", "strong", "em", "b", "i", "blockquote", "br"}
@@ -781,14 +786,14 @@ class BlogDraftBatch(Skill):
             try:
                 out = drafter.run(topic=title, focus=focus)
             except SkillError as e:
-                skipped.append(f"- {title}: {str(e)[:120]}")
+                skipped.append(f"- {title}: {str(e)[:240]}")
                 continue
             link = next((ln for ln in out.splitlines()
                          if ln.startswith(("Saved as a private draft", "Sent to Blogger", "Not saved to Blogger"))), "")
             made.append(f"- {out.splitlines()[0]}" + (f"\n  {link}" if link else ""))
         lines = [f"Made {len(made)} separate draft(s):"] + made if made else ["No drafts made."]
         if skipped:
-            lines += ["Skipped (sources unreadable or failed):"] + skipped
+            lines += ["Skipped (not one single story, sources unreadable, or failed):"] + skipped
         return "\n".join(lines) + "\nAsk the user to review each draft; publish with blog_publish only after they approve."
 
 
