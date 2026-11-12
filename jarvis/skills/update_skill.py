@@ -33,7 +33,8 @@ class UpdateTony(Skill):
             raise SkillError("this copy of Tony wasn't installed from GitHub, so it can't update itself")
         cfg = updater.settings(self.ctx.config or {})
         before = updater.subject(root)
-        res = updater.check_and_apply(root, cfg["branch"])
+        res = updater.check_and_apply(root, cfg["branch"], cfg["local_edits"])
+        aside = updater.set_aside_words(updater.take_set_aside_note()) if res.get("set_aside") else ""
         watcher = getattr(getattr(self.ctx, "app", None), "update_watcher", None)
         pending = watcher is not None and updater.head(root) != watcher.running
         if not res.get("updated") and not pending:
@@ -45,8 +46,8 @@ class UpdateTony(Skill):
         if watcher is not None:
             threading.Timer(4, watcher.poll_once).start()   # after this reply is delivered: restart into the new code
             return (f"Updated to the latest version: {now}. I'm restarting in a few seconds; the page will refresh "
-                    "by itself.")
-        return f"Downloaded the latest version: {now}. Close and start me again to use it."
+                    "by itself." + (f" {aside}" if aside else ""))
+        return f"Downloaded the latest version: {now}. Close and start me again to use it." + (f" {aside}" if aside else "")
 
 
 class RestartTony(Skill):

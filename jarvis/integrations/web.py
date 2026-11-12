@@ -505,10 +505,14 @@ def run_service(app, open_browser: bool | None = None) -> int:
     rt = Runtime(app, outputs)
     app.say = getattr(rt, "say", None)   # background jobs (a coloring book...) report back when they finish
     done = updater.take_marker()
+    aside = updater.set_aside_words(updater.take_set_aside_note())
+    say = getattr(rt, "say", None) or (lambda *a, **k: None)
     if done:   # we just restarted into a new version
         what = done.get("subject") or "the latest version"
-        rt.say(f"🔄 I've updated myself: {what}.", alert=False, remember=False,   # dashboard AND Telegram
-               speech="I've just updated myself to the latest version.")
+        say(f"🔄 I've updated myself: {what}." + (f"\n{aside}" if aside else ""), alert=bool(aside),
+               remember=False, speech="I've just updated myself to the latest version.")   # dashboard AND Telegram
+    elif aside:
+        say(f"🔄 {aside}", alert=True, remember=False)
     restart = threading.Event()
     watcher = None
     ucfg = updater.settings(app.cfg)
@@ -517,7 +521,8 @@ def run_service(app, open_browser: bool | None = None) -> int:
         app.restart = restart.set      # "restart yourself": the supervisor starts Tony again
     if os.environ.get("TONY_CHILD") and root:
         watcher = updater.UpdateWatcher(root, ucfg["branch"], ucfg["check_minutes"], srv.dashboard.idle, restart.set,
-                                        say=lambda m: srv.dashboard.inbox.notify(m, False))
+                                        say=lambda m: say(m, alert=True, remember=False),
+                                        local_edits=ucfg["local_edits"])
         if ucfg["auto"]:
             watcher.start()            # automatic checks; "update yourself" works either way
         app.update_watcher = watcher   # so "update yourself" can run a check right now

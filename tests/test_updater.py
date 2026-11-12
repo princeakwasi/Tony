@@ -13,6 +13,10 @@ def sh(cwd, *args):
 @pytest.fixture
 def repos(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "MARKER", tmp_path / "marker.json")
+    monkeypatch.setattr(updater, "SET_ASIDE_NOTE", tmp_path / "aside.json")
+    monkeypatch.setenv("HOME", str(tmp_path))                 # copies of edits go to ~/.jarvis/local-edits: not yours
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("JARVIS_USER_CONFIG", str(tmp_path / ".jarvis" / "config.yaml"))
     origin, laptop, dev = tmp_path / "origin.git", tmp_path / "laptop", tmp_path / "dev"
     sh(tmp_path, "init", "--bare", "-q", "-b", "main", str(origin))
     sh(tmp_path, "clone", "-q", str(origin), str(dev))
@@ -29,10 +33,10 @@ def repos(tmp_path, monkeypatch):
     return laptop, publish
 
 
-def watcher(root, idle=lambda: True):
+def watcher(root, idle=lambda: True, local_edits="set_aside"):
     calls = {"restart": 0, "said": []}
     w = updater.UpdateWatcher(root, "main", 1, idle, lambda: calls.__setitem__("restart", calls["restart"] + 1),
-                              say=calls["said"].append)
+                              say=calls["said"].append, local_edits=local_edits)
     return w, calls
 
 
@@ -60,11 +64,22 @@ def test_waits_for_idle(repos, monkeypatch):
     assert w.poll_once() is True and state["n"] == 3 and calls["restart"] == 1
 
 
-def test_never_overwrites_your_edits(repos):
+def test_edits_are_kept_and_the_update_still_happens(repos, tmp_path):
     laptop, publish = repos
     (laptop / "app.py").write_text("my own change\n")
     publish("v2")
     w, calls = watcher(laptop)
+    assert w.poll_once() is True and calls["restart"] == 1
+    assert (laptop / "app.py").read_text() == "v2\n"
+    kept = list((tmp_path / ".jarvis" / "local-edits").glob("*/app.py"))
+    assert kept and kept[0].read_text() == "my own change\n"
+
+
+def test_with_local_edits_stop_it_never_overwrites_your_edits(repos):
+    laptop, publish = repos
+    (laptop / "app.py").write_text("my own change\n")
+    publish("v2")
+    w, calls = watcher(laptop, local_edits="stop")
     assert w.poll_once() is False and calls["restart"] == 0
     assert (laptop / "app.py").read_text() == "my own change\n"
     assert calls["said"] and "edited" in calls["said"][0]
@@ -89,6 +104,10 @@ def test_settings_defaults():
 
 def test_supervisor_restarts_after_update_and_installs_when_needed(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "MARKER", tmp_path / "marker.json")
+    monkeypatch.setattr(updater, "SET_ASIDE_NOTE", tmp_path / "aside.json")
+    monkeypatch.setenv("HOME", str(tmp_path))                 # copies of edits go to ~/.jarvis/local-edits: not yours
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("JARVIS_USER_CONFIG", str(tmp_path / ".jarvis" / "config.yaml"))
     monkeypatch.setattr(updater, "repo_root", lambda: tmp_path)
     runs, codes = [], iter([updater.RESTART, 3])
 

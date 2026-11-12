@@ -573,6 +573,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     from jarvis.config import load_env_file
     load_env_file()  # read ~/.jarvis/env so API keys work however Tony is launched
+    try:   # settings typed into config.yaml and stashed to get past an update: keep them working
+        from jarvis import updater as _upd
+        _upd.migrate_stashed_configs()
+    except Exception:
+        pass
     from jarvis.logfile import setup_file_logging, tail
     if argv[:1] == ["logs"]:
         n = int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 40

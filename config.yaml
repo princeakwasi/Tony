@@ -248,6 +248,8 @@ updates:                         # Tony keeps himself up to date while he runs
   auto: true                     # check GitHub, update and restart by himself when idle (and after your own git pull)
   check_minutes: 5               # how often to check
   branch: ccr-bc29123b-wqsgy6    # the branch Tony follows
+  local_edits: set_aside         # if Tony's files were edited on this computer: set_aside = move settings to
+                                 #   ~/.jarvis/config.yaml, keep a copy of the rest, then update | stop = don't update
 
 companion:                       # Tony as a companion: check-ins and getting-to-know-you questions (never nagging)
   enabled: true

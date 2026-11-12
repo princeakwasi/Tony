@@ -44,6 +44,10 @@ jarvis --offline        # local models only
 jarvis "what's 17% of 2340"   # one-shot
 ```
 
+**Changing settings:** wherever this README says "set `x.y` in `config.yaml`", put it in your personal settings instead:
+`jarvis set x.y value` (or edit `~/.jarvis/config.yaml`). The `config.yaml` in Tony's folder is replaced by updates;
+if you did edit it, Tony moves those settings to `~/.jarvis/config.yaml` himself at the next update.
+
 ### Optional integrations
 
 | Feature | Setup |
