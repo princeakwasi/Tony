@@ -26,6 +26,44 @@ Confirm = Callable[[str], bool]
 EventSink = Callable[[str, dict[str, Any]], None]
 
 
+SCHEDULE_ASK = re.compile(
+    r"\b(shifts?|rota|roster|dienstplan|work ?(schedule|days|hours|plan|page|site)|when (do |am |will )?i (have )?work"
+    r"|have work|days? i (have )?(to )?work|am i working|do i work|my schedule)\b", re.I)
+_WEEKDAY = r"(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?"
+
+
+def _time_pattern(h: int, m: str) -> str:
+    h12, ap = (h % 12 or 12), ("p" if h >= 12 else "a")
+    return rf"(?<!\d)0?{h}[:.]{m}(?!\d)|(?<!\d){h12}(?:[:.]{m})?\s*{ap}\.?m\b"
+
+
+def ungrounded_shifts(answer: str, evidence: str) -> list[str]:
+    """Lines of a reply that state a day/time (a shift) not found in what the tools returned this turn."""
+    lines = [ln.strip(" -*•\t") for ln in (answer or "").splitlines()]
+    if len(lines) == 1:      # one-paragraph answer: check each sentence
+        lines = re.split(r"(?<=[.;])\s+", lines[0])
+    ev_lines = [ln for ln in (evidence or "").splitlines() if ln.strip()]
+    another_day = re.compile(rf"\b{_WEEKDAY}\b|\d{{4}}-\d{{2}}-\d{{2}}|\b\d{{1,2}}[./]\d{{1,2}}\b", re.I)
+    # a day's time is on its own line, or on the next line if that line doesn't start another day
+    windows = [ln + (" " + ev_lines[i + 1] if i + 1 < len(ev_lines) and not another_day.search(ev_lines[i + 1]) else "")
+               for i, ln in enumerate(ev_lines)] or [""]
+    bad = []
+    for ln in lines:
+        times = re.findall(r"(?<!\d)(\d{1,2})[:.](\d{2})(?!\d)", ln)
+        times += [(str((int(h) % 12) + (12 if ap.lower().startswith("p") else 0)), "00")
+                  for h, ap in re.findall(r"(?<![\d:])(\d{1,2})\s*([ap])\.?m\b", ln, re.I)]
+        day = re.search(rf"\b{_WEEKDAY}\s*(?:the\s*)?(\d{{1,2}})(?!\d|[:.]\d)", ln, re.I) or \
+            re.search(rf"(?<!\d)(\d{{1,2}})(?:st|nd|rd|th)?\.?\s*(?:of\s*)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", ln, re.I)
+        if not times:
+            continue
+        h, m = times[0]
+        tp = re.compile(_time_pattern(int(h), m), re.I)
+        dp = re.compile(rf"(?<!\d)0?{int(day.group(2) if day.re.groups == 2 and day.group(1).isalpha() else day.group(1))}(?!\d)") if day else None
+        if not any(tp.search(w) and (dp is None or dp.search(w)) for w in windows):
+            bad.append(ln[:120])
+    return bad
+
+
 BROWSER_TOOLS = ("browser_tabs", "browser_switch_tab", "browser_read", "browser_look", "browse_web", "open_edge_window")
 _CRED_ASK = re.compile(
     r"session[ _-]?(cookie|id|token)s?\b|\bsessionid\b|\bcookie (value|string|header)s?\b"
@@ -314,6 +352,9 @@ class Agent:
 
         step, limit = 0, self.max_steps
         corrected = nudged = False
+        recent_users = [m.get("content") or "" for m in self.history[-6:] if m.get("role") == "user"]
+        schedule_turn = bool(SCHEDULE_ASK.search(user_text) or any(SCHEDULE_ASK.search(t) for t in recent_users))
+        grounding_left = 2
         while step < limit:
             if any(u.startswith("browse") or u.startswith("browser_") for u in used):
                 limit = max(limit, int(getattr(self, "browse_max_steps", 15)))   # browsing takes many small steps
@@ -327,6 +368,32 @@ class Agent:
             calls = msg.tool_calls or parse_text_tool_calls(msg.content, known)
             if not calls:
                 answer = msg.content.strip()
+                if schedule_turn and grounding_left:
+                    evidence = "\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "tool")
+                    bad = ungrounded_shifts(answer, evidence)
+                    if bad:
+                        grounding_left -= 1
+                        if grounding_left == 1:     # first time: make it go and read the page
+                            activity.info("turn: shift answer not backed by any tool result (%s); re-reading", bad[:3])
+                            for name in BROWSER_TOOLS:
+                                sk = self.registry.get(name)
+                                if sk is not None and name not in known:
+                                    tools.append(sk.schema())
+                                    known.add(name)
+                            messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                                "(System note, not from the user: these lines of your reply aren't in anything a tool "
+                                "returned for THIS request: " + " | ".join(bad[:6]) + ". Never answer the user's shifts "
+                                "from memory, earlier answers or guesses. Read the page now: browser_tabs, "
+                                "browser_switch_tab to their work page, then browser_read and browser_look. List only "
+                                "the shifts the page shows, exactly as written. If it shows none, or a pop-up or sign-in "
+                                "blocks it, say exactly that.)")}]
+                            if gate and gate.emitted:
+                                stream("\n\n(Hold on, I haven't confirmed that on the page. Checking it properly…)\n\n")
+                            answer = None
+                            step += 1
+                            continue
+                        answer += ("\n\n⚠️ I couldn't find these on the page itself, so don't rely on them: "
+                                   + "; ".join(bad[:6]))
                 if not corrected and asks_for_credentials(answer):
                     # the model wants the user's cookie/password for a website: never acceptable, and never needed
                     # (Tony reads signed-in pages through his Edge window). Make it redo the task the right way.

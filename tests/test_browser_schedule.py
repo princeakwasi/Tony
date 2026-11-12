@@ -60,7 +60,7 @@ def test_structured_text_and_show():
 
 def test_sign_in_pages_are_flagged_by_mode():
     r = {"title": "Sign in", "url": "u", "text": "Password", "login": True}
-    assert "jarvis edge" in show(r) and "can't sign in here" in show(r)
+    assert "open_edge_window" in show(r) and "can't sign in here" in show(r)
     assert "Tony Edge window" in show(r, mode="edge") and "jarvis edge" not in show(r, mode="edge")
 
 

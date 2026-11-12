@@ -159,21 +159,94 @@ def settle(page, idle_ms: int = 6000, stable_ms: int = 8000) -> None:
         pass
 
 
-def _page(page, chars: int = MAX_TEXT) -> dict:
+DISMISS_JS = r"""(() => {
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = el => { const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+    return r.width > 10 && r.height > 10 && st.visibility !== 'hidden' && st.display !== 'none' && +st.opacity !== 0; };
+  const cands = new Set(document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],dialog[open],' +
+    '.modal.show,.modal.in,.modal.open,.modal.is-active,.popup,.lightbox'));
+  const area = innerWidth * innerHeight;
+  let seen = 0;
+  for (const el of document.body ? document.body.querySelectorAll('div,section,aside') : []) {
+    if (++seen > 4000) break;
+    const st = getComputedStyle(el);
+    if (st.position === 'fixed' && (+st.zIndex || 0) >= 10) {
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height > area * 0.12) cands.add(el);
+    }
+  }
+  const CLOSE = /^(×|✕|✖|╳|x|close|close dialog|schließen|schliessen|got it|ok,? got it|verstanden|alles klar|später|spaeter|not now|no,? thanks|nein,? danke|skip|überspringen|dismiss|later|maybe later|fermer|cerrar)$/i;
+  const DANGER = /delete|löschen|remove|entfernen|confirm|bestätig|submit|absend|senden|send|buy|kauf|pay|bezahl|accept|akzept|agree|zustimm|sign|unterschreib|cancel shift|tausch|swap|apply|bewerb|book|buch/i;
+  const label = b => clean(b.innerText || b.getAttribute('aria-label') || b.title || b.value);
+  const all = [...cands].filter(d => d.isConnected && vis(d));
+  const out = { closed: [], open: [] };
+  for (const d of all) {
+    if (all.some(o => o !== d && o.contains(d))) continue;   // the outermost pop-up only
+    const text = clean(d.innerText).slice(0, 160);
+    if (!text) continue;
+    const hasForm = d.querySelector('input:not([type=hidden]):not([type=checkbox]),textarea,select');
+    const btns = [...d.querySelectorAll('button,[role=button],a,[aria-label],[class*=close],[class*=Close]')].filter(vis);
+    let target = null;
+    if (d.getAttribute('role') !== 'alertdialog') {
+      target = btns.find(b => CLOSE.test(label(b))
+        || (/close|dismiss/i.test(String(b.className) + ' ' + (b.getAttribute('aria-label') || '')) && label(b).length <= 20));
+      const plain = btns.filter(b => b.tagName === 'BUTTON' || b.getAttribute('role') === 'button');
+      if (!target && !hasForm && plain.length === 1) target = plain[0];
+      if (target && DANGER.test(label(target))) target = null;
+    }
+    if (target) { target.click(); out.closed.push(text); } else out.open.push(text);
+  }
+  return out;
+})()"""
+
+
+def dismiss_popups(page) -> dict:
+    """Close welcome/notice pop-ups that cover the page (Escape, a close/×/'Got it' button, or the only button of a
+    pop-up with no form). Never clicks anything that confirms, deletes, accepts or pays, and never closes a warning
+    (alertdialog). Returns {"closed": [their text], "open": [pop-ups still showing]}."""
+    out = {"closed": [], "open": []}
+    try:
+        page.keyboard.press("Escape")
+    except Exception:
+        pass
+    for _ in range(2):
+        try:
+            r = page.evaluate(DISMISS_JS) or {}
+        except Exception:
+            break
+        out["closed"] += r.get("closed") or []
+        out["open"] = r.get("open") or []
+        if not r.get("closed"):
+            break
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            pass
+    return out
+
+
+def _page(page, chars: int = MAX_TEXT, popups: dict | None = None) -> dict:
     st = op_structure(page)
     return {"url": page.url, "title": page.title(), "text": _readable(page)[:chars], "elements": op_elements(page),
-            "structured": structured_text(st), "login": bool(st.get("login"))}
+            "structured": structured_text(st), "login": bool(st.get("login")), "popups": popups or {}}
 
 
 def op_goto(page, url: str) -> dict:
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
     settle(page)
-    return _page(page)
+    return _page(page, popups=_clear(page))
+
+
+def _clear(page) -> dict:
+    pops = dismiss_popups(page)
+    if pops["closed"]:
+        settle(page, idle_ms=2000, stable_ms=3000)   # what was behind it may load only now
+    return pops
 
 
 def op_read(page) -> dict:
     settle(page, idle_ms=3000, stable_ms=4000)
-    return _page(page)
+    return _page(page, popups=_clear(page))
 
 
 def op_back(page) -> dict:
@@ -291,6 +364,7 @@ def op_snapshots(page, max_parts: int = 3) -> list[bytes]:
     """The whole page as pictures, top to bottom, each about one screen tall, so a vision model can read a long
     schedule without it being shrunk into a blur."""
     settle(page, idle_ms=3000, stable_ms=4000)
+    _clear(page)
     data = page.screenshot(full_page=True)
     try:
         import io

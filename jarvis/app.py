@@ -54,6 +54,8 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
                 memory.delete_fact(f["id"])
     except Exception:
         pass
+    from jarvis.memory.cleanup import purge_invented_shifts
+    purge_invented_shifts(memory)
     app = App(cfg, router, embedder, memory, registry, agent)
     ctx.app = app
     b = cfg.get("briefing") or {}
