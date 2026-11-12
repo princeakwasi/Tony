@@ -63,21 +63,122 @@ def op_elements(page) -> list[list]:
         return []
 
 
+STRUCTURE_JS = r"""(() => {
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  // each piece of text separately, so <span>17</span><b>07:00</b> reads "17 07:00", not "1707:00"
+  const words = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
+    while (w.nextNode()) { const t = clean(w.currentNode.textContent); const pe = w.currentNode.parentElement;
+      if (t && pe && getComputedStyle(pe).display !== 'none' && !['SCRIPT', 'STYLE'].includes(pe.tagName)) parts.push(t); }
+    return parts.join(' '); };
+  const out = { tables: [], dated: [], login: !!document.querySelector('input[type=password]') };
+  const taken = new Set();
+  // tables and grids: every row as "Header: cell | Header: cell", so a day stays paired with its shift
+  for (const t of document.querySelectorAll('table, [role=grid], [role=table]')) {
+    if (!vis(t) || out.tables.length >= 6) continue;
+    const rows = [...t.querySelectorAll('tr, [role=row]')];
+    if (rows.length < 2) continue;
+    const cellsOf = r => [...r.querySelectorAll('th, td, [role=columnheader], [role=gridcell], [role=cell], [role=rowheader]')];
+    const head = cellsOf(rows[0]).map(c => words(c) || clean(c.getAttribute('aria-label')));
+    const lines = [];
+    for (const r of rows.slice(1, 120)) {
+      const cells = cellsOf(r).map(c => words(c) || clean(c.getAttribute('aria-label') || c.title));
+      if (!cells.some(Boolean)) continue;
+      lines.push(cells.map((c, i) => (head[i] && head.length === cells.length ? head[i] + ': ' : '') + (c || '-')).join(' | '));
+    }
+    if (lines.length) taken.add(t);
+    if (lines.length) out.tables.push((head.filter(Boolean).length ? 'Columns: ' + head.join(' | ') + '\n' : '') + lines.join('\n'));
+  }
+  // calendar cells/events: the date often lives only in an attribute, not in the visible text
+  const sel = '[data-date],[datetime],[data-day],[aria-label],[title]';
+  const datey = /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,4}[\/.-]\d{1,2}[\/.-]\d{1,4}|\d{1,2}:\d{2}/i;
+  const seen = new Set();
+  for (const el of document.querySelectorAll(sel)) {
+    if (out.dated.length >= 150 || !vis(el)) continue;
+    const box = el.closest('table, [role=grid], [role=table]');
+    if (box && taken.has(box)) continue;   // already listed row by row
+    const attr = clean(el.getAttribute('data-date') || el.getAttribute('datetime') || el.getAttribute('data-day')
+                       || el.getAttribute('aria-label') || el.title);
+    if (!attr || !datey.test(attr)) continue;
+    const text = words(el).slice(0, 120);
+    const line = text && !attr.includes(text) ? attr + ' => ' + text : attr;
+    if (seen.has(line)) continue;
+    seen.add(line); out.dated.push(line.slice(0, 200));
+  }
+  return out;
+})()"""
+
+
+def op_structure(page) -> dict:
+    """Tables row-by-row with their headers, and date-labelled calendar cells (dates kept from attributes)."""
+    try:
+        return page.evaluate(STRUCTURE_JS) or {}
+    except Exception:
+        return {}
+
+
+def structured_text(st: dict, chars: int = 5000) -> str:
+    parts = [f"Table {i}:\n{t}" for i, t in enumerate(st.get("tables") or [], 1)]
+    if st.get("dated"):
+        parts.append("Dated items (calendar cells/events, date as the page labels it):\n" + "\n".join(st["dated"]))
+    return "\n\n".join(parts)[:chars]
+
+
+BUSY_JS = r"""(() => {
+  const vis = el => { const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                      return r.width > 1 && r.height > 1 && st.visibility !== 'hidden' && st.display !== 'none'; };
+  for (const el of document.querySelectorAll('[aria-busy=true],[role=progressbar],.spinner,.loading,.loader,.skeleton'))
+    if (vis(el)) return true;
+  return /^(loading|please wait|fetching)\b/im.test(document.body ? document.body.innerText : '');
+})()"""
+
+
+def settle(page, idle_ms: int = 6000, stable_ms: int = 8000) -> None:
+    """Wait for a script-built page (schedules, dashboards, calendars) to finish loading: network quiet, no visible
+    "Loading…"/spinner, and the text unchanged for ~1.5 s. Never raises: a page that never settles is read as it
+    is once `stable_ms` runs out."""
+    try:
+        page.wait_for_load_state("networkidle", timeout=idle_ms)
+    except Exception:
+        pass
+    try:
+        last, same, waited = None, 0, 0
+        while waited < stable_ms:
+            now = page.inner_text("body") or ""
+            try:
+                busy = bool(page.evaluate(BUSY_JS))
+            except Exception:
+                busy = False
+            same = same + 1 if (now == last and now.strip() and not busy) else 0
+            if same >= 3:
+                return
+            last = now
+            page.wait_for_timeout(500)
+            waited += 500
+    except Exception:
+        pass
+
+
 def _page(page, chars: int = MAX_TEXT) -> dict:
-    return {"url": page.url, "title": page.title(), "text": _readable(page)[:chars], "elements": op_elements(page)}
+    st = op_structure(page)
+    return {"url": page.url, "title": page.title(), "text": _readable(page)[:chars], "elements": op_elements(page),
+            "structured": structured_text(st), "login": bool(st.get("login"))}
 
 
 def op_goto(page, url: str) -> dict:
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    settle(page)
     return _page(page)
 
 
 def op_read(page) -> dict:
+    settle(page, idle_ms=3000, stable_ms=4000)
     return _page(page)
 
 
 def op_back(page) -> dict:
     page.go_back(wait_until="domcontentloaded", timeout=20000)
+    settle(page)
     return _page(page)
 
 
@@ -110,6 +211,7 @@ def op_click(page, target: str) -> dict:
         page.wait_for_load_state("domcontentloaded", timeout=15000)
     except Exception:
         pass
+    settle(page)
     return _page(page, 3000)
 
 
@@ -141,6 +243,7 @@ def op_type(page, target: str, text: str, submit: bool = False) -> dict:
             page.wait_for_load_state("domcontentloaded", timeout=15000)
         except Exception:
             pass
+        settle(page)
         return {**_page(page, 3000), "typed_into": target, "submitted": True}
     return {"url": page.url, "title": page.title(), "typed_into": target, "submitted": False}
 
@@ -182,6 +285,30 @@ def find_tab(tabs: list[dict], which: str) -> int:
 def op_screenshot(page, path: str) -> str:
     page.screenshot(path=path, full_page=False)
     return path
+
+
+def op_snapshots(page, max_parts: int = 3) -> list[bytes]:
+    """The whole page as pictures, top to bottom, each about one screen tall, so a vision model can read a long
+    schedule without it being shrunk into a blur."""
+    settle(page, idle_ms=3000, stable_ms=4000)
+    data = page.screenshot(full_page=True)
+    try:
+        import io
+
+        from PIL import Image
+        img = Image.open(io.BytesIO(data))
+        w, h = img.size
+        step = max(900, min(h, int(w * 0.9)))
+        parts = []
+        for top in range(0, h, step):
+            if len(parts) >= max_parts:
+                break
+            buf = io.BytesIO()
+            img.crop((0, top, w, min(h, top + step))).save(buf, format="PNG")
+            parts.append(buf.getvalue())
+        return parts or [data]
+    except Exception:
+        return [data]
 
 
 # ---- threaded owner of the real browser ----------------------------------------------------
@@ -354,7 +481,7 @@ class Browser:
             except Exception:
                 pass
             self._page = page
-            return {"n": i + 1, **op_read(page)}
+            return {"n": i + 1, **op_read(page)}   # op_read settles first: a just-signed-in page may still load
         return self._ctx_call(sw)
 
     def read(self) -> dict:
@@ -377,6 +504,9 @@ class Browser:
 
     def screenshot(self, path: str) -> str:
         return self._call(lambda p: op_screenshot(p, path))
+
+    def snapshots(self, max_parts: int = 3) -> list[bytes]:
+        return self._call(lambda p: op_snapshots(p, max_parts))
 
     def close(self) -> None:
         if self._direct is not None:
