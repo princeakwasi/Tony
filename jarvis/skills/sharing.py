@@ -16,30 +16,38 @@ NO_CHANNEL = ("(I can only send it while you're chatting with me on Telegram or 
 
 class SendScreenshot(Skill):
     name = "send_screenshot"
-    description = ("Take a screenshot of the user's screen and SEND THE PICTURE to them (on Telegram as a photo, on the "
-                   "dashboard under the reply). Use for 'send me a screenshot', 'show me my screen'. It doesn't describe "
+    description = ("Take a screenshot and SEND THE PICTURE to the user (on Telegram as a photo, on the dashboard under the "
+                   "reply). If they name a window or app ('the terminal', 'cmd', 'Chrome', 'the ollama download'), pass it "
+                   "as `window` so ONLY that window is captured; leave it empty for the whole screen. It doesn't describe "
                    "it: only use look_at_screen if they also ask what's on it.")
     keywords = "send screenshot screen shot picture of my screen capture show me my screen send it here photo of screen"
     triggers = (r"\bscreen ?shot\b|\b(snap|capture|grab|send|show)\b.*\bscreen\b|\b(picture|photo|image) of (my|the) "
                 r"screen\b")
     parameters = {"type": "object", "properties": {
+        "window": {"type": "string", "description": "only this window: 'terminal', 'cmd', 'chrome', or words from its "
+                                                    "title; empty = whole screen"},
         "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "1 = main screen, 0 = all screens"}}}
 
-    def run(self, monitor: int = 1) -> str:
-        from .vision import grab_screen
-        png = grab_screen(monitor)
+    def describe_call(self, args: dict) -> str:
+        return f"send you a screenshot of {args.get('window') or 'your screen'}"
+
+    def run(self, window: str = "", monitor: int = 1) -> str:
+        from .vision import grab
+        png, what = grab(window, monitor)
         folder = expand((self.ctx.config or {}).get("python", {}).get("workdir", "~/jarvis-workspace")) / "screenshots"
         folder.mkdir(parents=True, exist_ok=True)
         now = dt.datetime.now()
         path = folder / f"screen-{now:%Y%m%d-%H%M%S}.png"
         path.write_bytes(png)
         try:
-            where = channels.send_file(str(path), f"Your screen at {now:%H:%M}")
+            caption = (f"{what[0].upper()}{what[1:]} at {now:%H:%M}")[:200]
+            where = channels.send_file(str(path), caption)
         except Exception as e:
             raise SkillError(f"took the screenshot ({path}) but couldn't send it: {e}") from e
         if where:
-            return f"Sent the screenshot to you on {where}. (Don't describe it unless they asked what's on it.)"
-        return f"Took the screenshot and saved it to {path}. {NO_CHANNEL}"
+            return (f"Sent a screenshot of {what} to the user on {where}. Tell them exactly that (whole screen or which "
+                    "window); don't describe it unless they asked what's on it.")
+        return f"Took a screenshot of {what} and saved it to {path}. {NO_CHANNEL}"
 
 
 class SendFileToMe(_FileSkill):

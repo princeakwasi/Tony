@@ -91,9 +91,9 @@ def test_send_screenshot_sends_the_picture_not_a_description(ctx):
         out = SendScreenshot(ctx).run()
     finally:
         channels.use(None)
-    assert out.startswith("Sent the screenshot to you on Telegram")
+    assert out.startswith("Sent a screenshot of your whole screen to the user on Telegram")
     path, caption = ch.sent[0]
-    assert path.endswith(".png") and open(path, "rb").read() == PNG and caption.startswith("Your screen at")
+    assert path.endswith(".png") and open(path, "rb").read() == PNG and caption.startswith("Your whole screen at")
     assert not SendScreenshot.risky                              # no AI model sees it: no approval needed
 
 

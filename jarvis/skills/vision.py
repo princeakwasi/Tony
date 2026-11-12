@@ -24,6 +24,8 @@ class LookAtScreen(Skill):
         "properties": {
             "question": {"type": "string", "default": "Describe what's on the screen in detail, including any visible text."},
             "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "1 = primary, 0 = all monitors"},
+            "window": {"type": "string", "description": "only this window, e.g. 'terminal', 'chrome', words from its "
+                                                        "title; empty = whole screen"},
         },
     }
     risky = True  # screens contain private data and may be sent to a cloud model
@@ -32,9 +34,32 @@ class LookAtScreen(Skill):
         target = vision_target(self.ctx.router) if self.ctx.router else "?"
         return f"take a screenshot and send it to {target}"
 
-    def run(self, question: str = "Describe what's on the screen in detail, including any visible text.", monitor: int = 1) -> str:
+    def run(self, question: str = "Describe what's on the screen in detail, including any visible text.", monitor: int = 1,
+            window: str = "") -> str:
         router = _need_router(self.ctx)
-        return ask_vision(router, question, grab_screen(monitor))
+        png, what = grab(window, monitor)
+        return f"(Looked at {what}.)\n" + ask_vision(router, question, png)
+
+
+def grab(window: str = "", monitor: int = 1) -> tuple[bytes, str]:
+    """-> (PNG, what it shows in words). With `window`, ONLY that window (never quietly the whole screen)."""
+    if not (window or "").strip():
+        return grab_screen(monitor), "your whole screen"
+    from jarvis.integrations import screen_windows as sw
+    if not sw.supported():
+        raise SkillError("I can only capture a single window on Windows; say if the whole screen is fine")
+    wins = sw.list_windows()
+    best, hits = sw.match_window(window, wins)
+    if best is None:
+        names = "; ".join(sw.describe(w) for w in wins[:15]) or "none"
+        raise SkillError(f"no open window matches '{window}'. Open windows: {names}. Call again with words from the "
+                         "right one's title, or ask the user which one. Don't send the whole screen instead.")
+    try:
+        png = sw.capture(best)
+    except Exception as e:
+        raise SkillError(f"couldn't capture the window {sw.describe(best)}: {e}") from e
+    others = f" ({len(hits) - 1} other window(s) also matched)" if len(hits) > 1 else ""
+    return png, f"just the window {sw.describe(best)}{others}"
 
 
 def grab_screen(monitor: int = 1) -> bytes:
