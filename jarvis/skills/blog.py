@@ -1367,6 +1367,27 @@ class BlogPublishPlan(Skill):
         return "Saved. " + pp.describe(new) + (" (This replaces the plan you had before.)" if plan else "")
 
 
+RECALL_DIRECT = (r"(?s)^(?!.*\b(don'?t forget to|remember to|please remember|make sure)\b)"
+                 r"(?=.*\b(publish\w*|posts?|posting|schedul\w*)\b)"
+                 r".*(\b(forg[eo]t\w*|don'?t remember|didn'?t remember|not remember\w*|can'?t remember|never remember\w*)\b"
+                 r"|\bwhat about (what we|the (publishing )?(plan|schedule))\b|\bwe (had|have|made|agreed( on)?) a (plan|schedule)\b"
+                 r"|\bwhat we (said|agreed|discussed)\b)")
+
+
+class BlogPlanRecall(Skill):
+    name = "blog_plan_recall"
+    description = ("When the user says you forgot the publishing plan/schedule you agreed: finds what was agreed in "
+                   "your conversations, saves it for real (asking before each post) and says so honestly.")
+    keywords = "forgot forget remember publishing plan schedule agreed every hours"
+    direct = RECALL_DIRECT
+    trigger_only = True
+    triggers = RECALL_DIRECT
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        return pp.recall_text(self.ctx)
+
+
 def record_blogger_save(ctx, now=None) -> None:
     now = now or time.time
     if getattr(ctx, "memory", None):

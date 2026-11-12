@@ -163,6 +163,17 @@ class MemoryStore:
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated", (key, value, _now()))
             self.db.commit()
 
+    def messages_containing(self, words: list[str], limit: int = 400) -> list[dict[str, Any]]:
+        """User/assistant messages containing any of these words (case-insensitive), newest first."""
+        if not words:
+            return []
+        where = " OR ".join("content LIKE ?" for _ in words)
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT id, role, content, ts FROM messages WHERE role IN ('user','assistant') AND ({where}) "
+                "ORDER BY id DESC LIMIT ?", (*[f"%{w}%" for w in words], limit)).fetchall()
+        return [dict(r) for r in rows]
+
     def search_messages(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         terms = sorted(keywords(query))
         if not terms:

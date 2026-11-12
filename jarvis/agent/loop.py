@@ -166,6 +166,24 @@ def claims_done(text: str) -> bool:
     return len(t) < 1500 and bool(_DONE.search(t) or _WATCH.search(t))
 
 
+_OFFER = re.compile(r"\b(if you'?d like|would you like me to|shall i|do you want me to|want me to|just (let me know|say "
+                    r"the word|tell me)|let me know (if|and|when)|i can (do|set|run|save) (that|it|this) (now|for you))\b",
+                    re.I)
+
+
+def offers_tool_instead(text: str, tools: set[str]) -> str | None:
+    """'If you'd like me to set that up, just let me know and I'll run the blog_publish_plan command': the reply
+    names one of the tools it has and offers instead of calling it. -> that tool's name."""
+    t = text or ""
+    if not _OFFER.search(t):
+        return None
+    low = t.lower()
+    for name in sorted(tools, key=len, reverse=True):
+        if "_" in name and re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", low):   # its real (internal) name
+            return name
+    return None
+
+
 def nudge_note(answer: str, more: list[str]) -> str:
     if promises_retry(answer):
         return ("(System note, not from the user: you said you'd try again or asked them to wait, but nothing happens "
@@ -515,6 +533,20 @@ class Agent:
                                  {"role": "user", "content": nudge_note(answer, [sk.name for sk in extra])}]
                     if gate and gate.emitted:
                         stream("\n\n…one moment, doing it properly.\n\n")
+                    answer = None
+                    step += 1
+                    continue
+                offered = None if (nudged or used) else offers_tool_instead(answer, known)
+                if offered:
+                    nudged = True
+                    activity.info("turn: reply offered %s instead of calling it; making it act", offered)
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        f"(System note, not from the user: you named the {offered} tool and offered to use it instead "
+                        "of using it. The user has already asked; don't make them ask again. Call it NOW with what "
+                        "they told you (or what they agreed earlier), then say in one sentence what it returned. Only "
+                        "if a detail is truly missing and there's no sensible default, ask for that one detail.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…doing it now.\n\n")
                     answer = None
                     step += 1
                     continue

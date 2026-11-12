@@ -155,8 +155,127 @@ def prompt_line(memory) -> str:
             + describe(plan))
 
 
+# ---- a plan agreed in conversation but never saved (the bug that made Tony "forget" it) --------------------------
+_NUM = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8, "twelve": 12, "an": 1, "a": 1}
+_EVERY = re.compile(r"\bevery\s+(\d+(?:\.\d+)?|one|two|three|four|five|six|eight|twelve|an?)\s*(?:-\s*)?(hours?|hrs?|h)\b"
+                    r"|\b(\d+(?:\.\d+)?|one|two|three|four|five|six|eight|twelve)[- ]hour(?:ly)?\s+intervals?\b", re.I)
+_PER_DAY = re.compile(r"\b(\d{1,2}|one|two|three|four|five|six|eight|twelve)\s+(?:posts?|articles?|times)\s+"
+                      r"(?:per|a|each)\s+day\b", re.I)
+_ABOUT_PUBLISHING = re.compile(r"\b(publish\w*|posts?|posting|articles?)\b", re.I)
+_NOT_A_PLAN = re.compile(r"\b(e\.g\.|for example|such as|no publishing plan saved|into blogger|drafts? per|"
+                         r"blogger_saves|saves? per)\b|^🗓|^Saved\.|publishing plan \(", re.I)
+_STOPPED = re.compile(r"\b(stop|cancel|delete|don'?t|no more|forget)\b.{0,30}\b(publishing )?(plan|schedule)\b", re.I)
+
+
+def _hours_in(text: str) -> float | None:
+    if m := _EVERY.search(text):
+        v = m.group(1) or m.group(3)
+        h = float(_NUM.get(v.lower(), v)) if not v.replace(".", "").isdigit() else float(v)
+        return h if 0.25 <= h <= 168 else None
+    if m := _PER_DAY.search(text):
+        v = m.group(1)
+        n = int(_NUM.get(v.lower(), v)) if not v.isdigit() else int(v)
+        return 24 / n if 1 <= n <= 48 else None
+    return None
+
+
+_COMPLAINT = re.compile(r"\b(forg[eo]t\w*|remember\w*|why)\b", re.I)
+
+
+def find_agreed_plan(memory, days: int = 60) -> dict | None:
+    """The newest agreed schedule; a complaint ("why don't you remember publishing every 3 hours") only counts if
+    nothing else says it."""
+    return _find(memory, days, skip_complaints=True) or _find(memory, days, skip_complaints=False)
+
+
+def _find(memory, days: int, skip_complaints: bool) -> dict | None:
+    """The newest publishing schedule talked about in the conversations (the user's words or Tony's), if any:
+    {"every_hours", "start", "quote", "ts", "role"}. None if none, or if the newest word on it was to stop it."""
+    try:
+        rows = memory.messages_containing(["hour", "a day", "per day", "plan", "schedule"])
+    except Exception:
+        return None
+    cutoff = _now() - dt.timedelta(days=days)
+    for r in rows:
+        text = r.get("content") or ""
+        try:
+            if dt.datetime.fromisoformat(r["ts"]).astimezone() < cutoff:
+                break
+        except (ValueError, KeyError, TypeError):
+            pass
+        if r.get("role") == "user" and _STOPPED.search(text) and not _hours_in(text):
+            return None
+        for part in re.split(r"(?<=[.!?])\s+|\n+", text):
+            if not _ABOUT_PUBLISHING.search(part) or _NOT_A_PLAN.search(part) or part.strip().endswith("?") \
+                    or (skip_complaints and _COMPLAINT.search(part)):
+                continue
+            h = _hours_in(part)
+            if h:
+                clock = re.search(r"\b(?:at|from|starting(?: at)?)\s+(\d{1,2}[:.]\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm))",
+                                  text, re.I)
+                return {"every_hours": h, "start": clock.group(1).strip() if clock else "", "quote": part.strip()[:160],
+                        "ts": r.get("ts", ""), "role": r.get("role", "")}
+    return None
+
+
+def recover_agreed(memory, now: dt.datetime | None = None) -> tuple[dict, dict] | None:
+    """No plan saved but one was agreed in conversation: save it (ask mode: nothing is published without a yes).
+    -> (plan, what was found) or None."""
+    if memory is None or get_plan(memory):
+        return None
+    found = find_agreed_plan(memory)
+    if not found:
+        return None
+    now = now or _now()
+    plan = make_plan(found["every_hours"], "ask", "now", now=now)
+    hm = parse_clock(found["start"]) if found["start"] else None
+    if hm:                                        # keep the agreed rhythm (17:42, 20:42, ...) without waiting a day
+        plan["anchor"] = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0).isoformat()
+        plan["next_at"] = next_slot(plan, now).isoformat()
+    else:
+        plan["next_at"] = (now + dt.timedelta(hours=found["every_hours"])).isoformat()
+        plan["anchor"] = plan["next_at"]
+    plan["recovered_from"] = found["ts"]
+    save_plan(memory, plan)
+    return plan, found
+
+
+def _said_when(ts: str) -> str:
+    try:
+        t = dt.datetime.fromisoformat(ts).astimezone()
+    except (ValueError, TypeError):
+        return "earlier"
+    return f"on {t:%a %d %b} at {t:%H:%M}"
+
+
+def recovered_text(plan: dict, found: dict) -> str:
+    who = "you said" if found.get("role") == "user" else "I told you"
+    return (f"You're right, and I'm sorry: we agreed it ({who} {_said_when(found['ts'])}: “{found['quote']}”), but I "
+            "never actually saved it, so it was lost when that conversation ended. That was my mistake, not yours. "
+            f"I've saved it now. {describe(plan)} Say 'pause the publishing plan' or tell me a new rhythm any time.")
+
+
+def recall_text(ctx) -> str:
+    """'Why don't you remember the publishing plan?': the honest why, and the plan saved for real now."""
+    mem = ctx.memory
+    why = ("Sending drafts into Blogger is built into me and switched on in my settings, so it can't slip (it copies "
+           "them in as private drafts and keeps your copies here; it never publishes anything). ")
+    plan = get_plan(mem) if mem is not None else {}
+    if plan:
+        return why + "Your publishing plan is saved and running: " + describe(plan)
+    got = recover_agreed(mem)
+    if got:
+        return why + "The publishing plan was different: it only lasts if I save it. " + recovered_text(*got)
+    return (why + "A publishing plan only lasts if I save it, and I can't find one in our conversations or my "
+            "settings, so I can't follow it. Tell me how often (e.g. every 3 hours) and whether I ask before each "
+            "post, and I'll save it right away.")
+
+
 def status_text(ctx) -> str:
     """'When are we publishing again?': the saved plan, or plainly that there is none, and what the drip is NOT."""
+    got = recover_agreed(ctx.memory) if ctx.memory is not None else None
+    if got:
+        return recovered_text(*got)
     plan = get_plan(ctx.memory) if ctx.memory is not None else {}
     drip = ("(Separately, drafts written on this computer are copied INTO Blogger as private drafts at a safe pace; "
             "that never publishes anything.)")
