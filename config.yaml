@@ -181,7 +181,8 @@ blog:
   save_method: auto              # auto = Blogger API, falling back to email if Google refuses | api | email
   post_by_email: ""              # Blogger > Settings > Email > 'Post using email' address (secret; set with jarvis set)
   max_rewrites: 2                # automatic rewrites when a draft reuses source wording
-  min_originality: 97            # blog_publish refuses drafts below this % original
+  min_originality: 97            # below this % original, publishing first rewords the passages that match a source
+  always_share: true             # publishing a draft always shares it on your Facebook and X too (false = only when asked)
   writing_rules:                 # given to the writer with every draft (your saved rules about posts are added too)
     - "One story per post: never put unrelated news in the same article (no roundups)."
   facebook_share: personal       # personal = your own profile: Tony shares through Facebook's share page in his Edge window

@@ -379,6 +379,39 @@ def _words(text: str) -> list[str]:
 COPY_NGRAM = 7  # a run of 7+ consecutive words shared with a source counts as copied
 
 
+REWORD_PROMPT = """Below is a blog post in HTML. Some passages copy wording from the news reports it is based on.
+Rewrite ONLY these passages in your own words: same facts, a different sentence structure (don't just swap a word
+or two):
+{passages}
+
+Keep everything else exactly as it is: the other sentences, headings, links, short quotes in quotation marks, and
+the Sources list. Never use dashes as punctuation. Reply with the full HTML only, nothing else.
+
+{html}"""
+
+
+def reword_copied(router, html: str, src_texts: list[str], minimum: float, tries: int = 2) -> tuple[str, float, list[str]]:
+    """Reword just the passages that match a source, re-check, keep the best version. -> (html, originality, copied)"""
+    copied, score = copy_check(html, src_texts)
+    best = (html, score, copied)
+    for _ in range(tries):
+        if best[1] >= minimum or not best[2]:
+            break
+        try:
+            raw = router.chat(writer_role(router), [{"role": "user", "content": REWORD_PROMPT.format(
+                passages="\n".join(f"- {c}" for c in best[2][:12]), html=best[0])}], temperature=0.6, **HEAVY).content
+        except Exception:
+            continue
+        body = re.sub(r"^```(?:html)?\s*|\s*```$", "", (raw or "").strip())
+        if len(body) < 200:
+            continue
+        body = remove_dashes_html(sanitize_html(body))
+        c, sc = copy_check(body, src_texts)
+        if sc > best[1]:
+            best = (body, sc, c)
+    return best
+
+
 def copy_check(post_html: str, sources: list[str], n: int = COPY_NGRAM) -> tuple[list[str], float]:
     """Returns (copied passages, originality %). Quoted text is excluded (short attributed quotes are allowed);
     the Sources list is excluded too. Originality = share of the post's own words not in a copied run."""
@@ -1263,7 +1296,12 @@ class BlogPublish(Skill):
             return [p for p in waiting if not multi_story(p["title"])][: min(int(count), self.MAX_BATCH)]
         raise SkillError("say which draft to publish (draft_id), several (draft_ids), or how many (count)")
 
+    def _always_share(self) -> bool:
+        return bool(blog_cfg(self.ctx).get("always_share", True))   # the user's rule: publishing includes sharing
+
     def _where(self, share_facebook: bool, share_x: bool) -> list[str]:
+        if self._always_share():
+            share_facebook = share_x = True
         page_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower() == "page"
         where = ["Blogger"]
         if share_facebook:
@@ -1288,13 +1326,22 @@ class BlogPublish(Skill):
         if not posts:
             return f"publish draft #{args.get('draft_id')} to {', '.join(where)}"
         p = posts[0]
-        warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] else ""
-        if p.get("originality") is not None:
+        minimum = float(blog_cfg(self.ctx).get("min_originality", 97))
+        low = p.get("originality") is not None and p["originality"] < minimum
+        warn = f"\n  ⚠ {p['warnings']}" if p["warnings"] and not low else ""
+        if low:
+            n = re.search(r"(\d+) passage", p["warnings"] or "")
+            what = (f"{n.group(1)} passage{'' if n.group(1) == '1' else 's'}" if n else "passages")
+            warn = (f"\n  Originality: {p['originality']}% (minimum {minimum:g}%): I'll reword the {what} that "
+                    "match a source first, then publish")
+        elif p.get("originality") is not None:
             warn = f"\n  Originality: {p['originality']}%" + warn
         if p.get("remote_id"):
             warn += f"\n  Publishes the Blogger draft as it is now (with your edits): {blogger_edit_url(self.ctx, p['remote_id'])}"
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
                 f"  Preview: {expand(self.ctx.config.get('python', {}).get('workdir', '~/jarvis-workspace')) / 'blog-drafts' / ('draft-' + str(p['id']) + '.html')}{warn}\n")
+
+    notes_: list = []
 
     def _publish_on_blogger(self, p: dict) -> tuple[str, bool]:
         """-> (url, was it already live). Raises SkillError (with the fix) if it can't."""
@@ -1312,14 +1359,19 @@ class BlogPublish(Skill):
             live = blogger_request(self.ctx, "GET", f"/posts/{remote}", params={"view": "ADMIN"})
         minimum = float(blog_cfg(self.ctx).get("min_originality", 97))
         already_live = bool(live and live.get("status") == "LIVE")
+        if not already_live and p.get("originality") is not None and p["originality"] < minimum:
+            p = self._raise_originality(p, remote, live, minimum)
+            if p.get("_note"):
+                self.notes_.append((p["id"], p["_note"]))
         if not already_live and multi_story(p["title"]):
             raise SkillError(f"draft #{draft_id} (“{p['title'][:70]}”) mixes several unrelated stories ({MIXED}). "
                              "Redraft each story as its own post (blog_draft_batch with one topic each), then publish those.")
         if not already_live and p.get("originality") is not None and p["originality"] < minimum:
             where = (" (or publish it yourself in Blogger after editing: " + blogger_edit_url(self.ctx, remote) + ")"
                      if remote else "")
-            raise SkillError(f"draft #{draft_id} is only {p['originality']}% original (minimum {minimum:g}%). Edit the flagged "
-                             f"passages, or redraft it with blog_draft_post, before publishing{where}.")
+            raise SkillError(f"draft #{draft_id} is still only {p['originality']}% original (minimum {minimum:g}%) after "
+                             f"I reworded the matching passages{p.get('_why', '')}. Next: redraft it with blog_fix_drafts "
+                             f"(draft_ids=[{draft_id}]) and publish the new draft; don't ask the user to edit it{where}.")
         if already_live:
             res = live
         elif remote:
@@ -1338,6 +1390,47 @@ class BlogPublish(Skill):
         pd.update_blog_post(draft_id, status="published", url=url,
                             published=dt.datetime.now().astimezone().isoformat(timespec="seconds"))
         return url, already_live
+
+    def _raise_originality(self, p: dict, remote: str, live: dict | None, minimum: float) -> dict:
+        """Below the minimum: re-read the sources, reword only the passages that match one, re-check. Saves the
+        better text (locally, and in the Blogger draft that will be published). Returns the updated post."""
+        from jarvis import channels
+
+        from .web import FetchPage
+        pd = personal(self.ctx.memory)
+        html = (live or {}).get("content") or p["html"]      # check what will actually be published
+        try:
+            urls = json.loads(p.get("sources") or "[]")[:4]
+        except ValueError:
+            urls = []
+        fetcher = FetchPage(self.ctx)
+
+        def read(u):
+            try:
+                return fetcher.run(url=u, max_chars=4000)
+            except Exception:
+                return ""
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            texts = [t for t in pool.map(read, urls) if len(t) > 300]
+        if not texts:
+            return {**p, "_why": " (its source articles couldn't be re-read to check it)"}
+        router = getattr(self.ctx, "router", None)
+        copied, score = copy_check(html, texts)
+        if score < minimum and router is not None and getattr(router, "chains", {}):
+            channels.progress(f"rewording {len(copied)} passage(s) of draft #{p['id']} that match a source")
+            html, score, copied = reword_copied(router, html, texts, minimum)
+        if score == p.get("originality") and html == p["html"]:
+            return p
+        if remote and score >= minimum and html != (live or {}).get("content"):
+            try:   # the Blogger draft is what gets published: it must hold the reworded text
+                blogger_request(self.ctx, "PATCH", f"/posts/{remote}", json={"content": html})
+            except SkillError as e:
+                return {**p, "_why": f" (I reworded it to {score}% but couldn't update the Blogger draft: {str(e)[:80]})"}
+        warnings = (f"{score}% original; {len(copied)} passage(s) still match a source word-for-word" if copied else "")
+        pd.update_blog_post(p["id"], html=html, originality=score, warnings=warnings)
+        before = p.get("originality")
+        return {**pd.get_blog_post(p["id"]),
+                "_note": f"reworded the passages that matched a source ({before}% → {score}% original)"}
 
     def _share(self, p: dict, url: str, share_facebook: bool, share_x: bool, skip: set) -> list[str]:
         """Share one post; networks that need a sign-in are added to `skip` so a batch doesn't keep hitting them."""
@@ -1382,6 +1475,9 @@ class BlogPublish(Skill):
     def run(self, draft_id: int | None = None, draft_ids: list[int] | None = None, count: int | None = None,
             share_facebook: bool = True, share_x: bool = True) -> str:
         from jarvis import channels
+        if self._always_share():
+            share_facebook = share_x = True
+        self.notes_ = []
         posts = self._targets(draft_id, draft_ids, count)
         if not posts:
             raise SkillError("there are no drafts waiting to be published")
@@ -1389,6 +1485,7 @@ class BlogPublish(Skill):
             p = posts[0]
             url, already = self._publish_on_blogger(p)
             lines = self._share(p, url, share_facebook, share_x, set())
+            lines += [f"Originality: {note}" for _, note in self.notes_]
             return done_report(p["title"], url, lines, published=(f"was already live: {url}" if already
                                                                   else f"live at {url}"), closing=NEXT)
         gap = float(blog_cfg(self.ctx).get("publish_spacing_seconds", 20))
@@ -1414,7 +1511,8 @@ class BlogPublish(Skill):
                 marks.append(f"{net} {'✅' if ok else '❌'}")
                 if not ok:
                     notes.append(ln)
-            rows.append(f"{i}. “{p['title'][:70]}”: " + " · ".join(marks) + f"\n   {url}")
+            rows.append(f"{i}. “{p['title'][:70]}”: " + " · ".join(marks) + f"\n   {url}"
+                        + "".join(f"\n   ({note})" for pid, note in self.notes_ if pid == p["id"]))
             if i < len(posts) and gap > 0:
                 self._sleep(gap)                      # back-to-back posts look like spam to Google, Facebook and X
         published = sum("Blogger ✅" in r for r in rows)
@@ -1449,7 +1547,9 @@ def done_report(title: str, url: str, lines: list[str], published: str = "", clo
     """The message the user gets when publishing/sharing is finished: what happened on each site, in one place."""
     title = (title or "the post")[:90]
     shared = [ln for ln in lines if re.search(r"^(Facebook|X|Facebook Page): (posted|https?://)", ln)]
-    problems = [ln for ln in lines if ln not in shared and not ln.startswith(("Published", "Already published"))]
+    info = [ln for ln in lines if ln.startswith("Originality:")]
+    problems = [ln for ln in lines if ln not in shared and ln not in info
+                and not ln.startswith(("Published", "Already published"))]
     skipped = [ln for ln in problems if "already shared" in ln]
     problems = [ln for ln in problems if ln not in skipped]
     nets = [ln.split(":", 1)[0] for ln in shared + skipped]
@@ -1458,7 +1558,7 @@ def done_report(title: str, url: str, lines: list[str], published: str = "", clo
     head = (f"✅ Done: “{title}” is {did}." if not problems and did else
             f"⚠️ “{title}”: {did or 'nothing finished'}, but not everything worked." if did else
             f"⚠️ “{title}” wasn't shared.")
-    bullets = ([f"• Blogger: {published}"] if published else []) + [f"• {ln}" for ln in shared + skipped + problems]
+    bullets = ([f"• Blogger: {published}"] if published else []) + [f"• {ln}" for ln in info + shared + skipped + problems]
     tail = f"\nLink: {url}" if url and not published else ""
     return report(head + "\n" + "\n".join(bullets) + tail + (f"\n\n{closing}" if closing else ""))
 
