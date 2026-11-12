@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -23,6 +24,23 @@ activity = logging.getLogger("jarvis.activity")
 MAX_TOOL_RESULT = 8000
 Confirm = Callable[[str], bool]
 EventSink = Callable[[str, dict[str, Any]], None]
+
+
+BROWSER_TOOLS = ("browser_tabs", "browser_switch_tab", "browser_read", "browser_look", "browse_web", "open_edge_window")
+_CRED_ASK = re.compile(
+    r"session[ _-]?(cookie|id|token)s?\b|\bsessionid\b|\bcookie (value|string|header)s?\b"
+    r"|\b(paste|share|send|give|copy|provide)\b[^.?!\n]{0,40}\bcookies?\b"
+    r"|\b(give|send|paste|tell|share|provide)\b( me)? (your|the) (password|login|username and password|credentials|"
+    r"login details|sign[- ]?in details)\b", re.I)
+_NEGATED = re.compile(r"\b(never|don'?t|do not|no need to|won'?t|not)\b[^.?!\n]{0,30}$", re.I)
+
+
+def asks_for_credentials(text: str) -> bool:
+    """True if a reply asks the user to hand over a website cookie / session / password (not a warning against it)."""
+    for m in _CRED_ASK.finditer(text or ""):
+        if not _NEGATED.search(text[max(0, m.start() - 60):m.start()]):
+            return True
+    return False
 
 
 class Agent:
@@ -259,6 +277,7 @@ class Agent:
         self.last_role = role
 
         step, limit = 0, self.max_steps
+        corrected = False
         while step < limit:
             if any(u.startswith("browse") or u.startswith("browser_") for u in used):
                 limit = max(limit, int(getattr(self, "browse_max_steps", 15)))   # browsing takes many small steps
@@ -272,6 +291,23 @@ class Agent:
             calls = msg.tool_calls or parse_text_tool_calls(msg.content, known)
             if not calls:
                 answer = msg.content.strip()
+                if not corrected and asks_for_credentials(answer):
+                    # the model wants the user's cookie/password for a website: never acceptable, and never needed
+                    # (Tony reads signed-in pages through his Edge window). Make it redo the task the right way.
+                    corrected = True
+                    activity.info("turn: reply asked for a cookie/password; redoing it with the browser")
+                    for name in BROWSER_TOOLS:
+                        sk = self.registry.get(name)
+                        if sk is not None and name not in known:
+                            tools.append(sk.schema())
+                            known.add(name)
+                    messages += [{"role": "assistant", "content": answer},
+                                 {"role": "user", "content": self._credential_note()}]
+                    if gate and gate.emitted:
+                        stream("\n\n(Correction, ignore that: I don't need any cookie or password. Trying properly…)\n\n")
+                    answer = None
+                    step += 1
+                    continue
                 if gate and not gate.emitted and answer:
                     stream(answer)
                 break
@@ -315,6 +351,17 @@ class Agent:
         if lean.get("learn", self.learn):
             self._background(self._learn, user_text, answer)
         return answer
+
+    def _credential_note(self) -> str:
+        sk = self.registry.get("browse_web")
+        mode = str(((getattr(getattr(sk, "ctx", None), "config", None) or {}).get("browser") or {}).get("mode", "private"))
+        how = ("call browser_tabs, then browser_switch_tab to the user's page in Tony's Edge window, then browser_read and "
+               "browser_look to read it" if mode == "edge" else
+               "call open_edge_window (it opens Tony's Edge window), then tell the user to sign in to the site in that "
+               "window once and say 'done'; after that you read it with browser_tabs / browser_switch_tab")
+        return ("(System note, not from the user: your reply asked the user for a cookie, session ID, password or login. "
+                "Never do that: it's unsafe and you can't use them anyway. To read a page they're signed in to, " + how
+                + ". Do that now. If it fails, tell them the one step they need to take, in plain words.)")
 
     def _intercept_secret(self, user_text: str) -> str | None:
         """If the message contains an API key of a known shape, save it to the private keys file and start using it,

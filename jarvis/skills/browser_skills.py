@@ -37,6 +37,13 @@ def show(r: dict, chars: int = 6000, mode: str = "private") -> str:
             f"{listing}{UNTRUSTED}")
 
 
+# Requests about a site the user is signed in to, or their shifts: always hand Tony the browser tools, or he only gets
+# web_search/fetch_page, can't reach the logged-in page, and starts asking for cookies.
+TRIGGERS = (r"\b(dashboard|portal|intranet|web ?page|website|browser|edge|tabs?|log(ged)? ?in|sign(ed)? ?in|login|"
+            r"rota|roster|shifts?|dienstplan|work ?(schedule|days|plan|hours|site|page)|"
+            r"days? i (have )?(to )?work|when (do|am) i work(ing)?)\b")
+
+
 def _mode(ctx) -> str:
     return str((ctx.config or {}).get("browser", {}).get("mode", "private"))
 
@@ -56,6 +63,7 @@ def _browser(ctx):
 
 class BrowseWeb(Skill):
     name = "browse_web"
+    triggers = TRIGGERS
     description = ("Open a web page in the browser Tony controls (his private one, or in Edge mode a new tab in the user's "
                    "Tony Edge window, where they're signed in) and read it, including pages that need JavaScript. Use when "
                    "you need the live page or are about to click/type on a site.")
@@ -74,6 +82,7 @@ class BrowseWeb(Skill):
 
 class BrowserTabs(Skill):
     name = "browser_tabs"
+    triggers = TRIGGERS
     description = ("List the tabs open in the browser Tony controls (number, title, address). In Edge mode these are the "
                    "user's own tabs in their Tony Edge window. Use when they ask what's open, or before working in a tab.")
     keywords = "browser tabs open list which tabs edge chrome windows what's open my tabs"
@@ -91,6 +100,7 @@ class BrowserTabs(Skill):
 
 class BrowserSwitchTab(Skill):
     name = "browser_switch_tab"
+    triggers = TRIGGERS
     description = ("Go to one of the open tabs (by its number from browser_tabs, or words from its title/address) and read "
                    "it. After this, browser_read/browser_click/browser_type work in that tab.")
     keywords = "browser switch go to tab open that tab focus tab gmail tab youtube tab edge"
@@ -107,6 +117,7 @@ class BrowserSwitchTab(Skill):
 
 class BrowserRead(Skill):
     name = "browser_read"
+    triggers = TRIGGERS
     description = "Read the page currently open in Tony's browser (its text, and optionally the links on it)."
     keywords = "browser read current page text links what's on this page"
     parameters = {"type": "object", "properties": {"include_links": {"type": "boolean", "default": False}}}
@@ -201,6 +212,7 @@ on this part, say so instead of guessing. If nothing relevant is on this part, r
 
 class BrowserLook(Skill):
     name = "browser_look"
+    triggers = TRIGGERS
     description = ("LOOK at the page open in the browser (the whole page, as pictures) and answer a question about what it "
                    "shows. Use for schedules, rotas, shifts, calendars, timetables and anything laid out in a grid, where "
                    "the plain text loses which day goes with what; and to double-check dates before telling the user.")
@@ -269,3 +281,52 @@ class BrowserScroll(Skill):
             return f"Scrolled {direction}.\n" + show(_browser(self.ctx).scroll(direction), 4000, _mode(self.ctx))
         except BrowserError as e:
             raise SkillError(f"couldn't scroll: {e}") from e
+
+
+class OpenEdgeWindow(Skill):
+    name = "open_edge_window"
+    description = ("Open Tony's Edge window and switch Tony to it, so he can read pages the user is signed in to (work "
+                   "site, dashboards, accounts). Use when a page needs a sign-in, or the user asks you to use Edge. The "
+                   "user signs in there once; it's remembered.")
+    keywords = "edge window open browser sign in login logged in work site dashboard account use edge"
+    triggers = TRIGGERS
+    parameters = {"type": "object", "properties": {"url": {"type": "string", "description": "optional page to open in it"}}}
+
+    def run(self, url: str = "") -> str:
+        from jarvis.config import set_user_setting
+        from jarvis.integrations.browser import debug_port_up, edge_path, launch_edge
+        _enabled(self.ctx)
+        cfg = self.ctx.config if self.ctx.config is not None else {}
+        bc = cfg.setdefault("browser", {})
+        port = int(bc.get("debug_port", 9222))
+        if url and not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        if bc.get("mode") != "edge":
+            try:
+                set_user_setting("browser.mode", "edge")      # stays on after a restart
+            except Exception:
+                pass
+            bc["mode"] = "edge"
+            old = getattr(self.ctx, "_browser", None)       # the private browser: replaced by the Edge one
+            if old is not None:
+                try:
+                    old.close()
+                except Exception:
+                    pass
+                self.ctx._browser = None
+        if debug_port_up(port):
+            if url:
+                _browser(self.ctx).goto(url)
+            return ("Tony's Edge window is open and Tony is using it. If the site needs a sign-in, the user signs in "
+                    "there (once), then you read it with browser_tabs / browser_switch_tab.")
+        exe = edge_path(str(bc.get("edge_path") or ""))
+        if not exe:
+            raise SkillError("Microsoft Edge wasn't found on this computer (set its path with: jarvis set "
+                             "browser.edge_path \"C:\\...\\msedge.exe\")")
+        try:
+            launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))), url or "about:blank")
+        except BrowserError as e:
+            raise SkillError(str(e)) from e
+        return ("Opened Tony's Edge window" + (f" at {url}" if url else "") + ". Tell the user: sign in to the site in "
+                "THAT window (once, it's remembered), then say 'done'; you then read it with browser_tabs / "
+                "browser_switch_tab. Don't ask them for passwords or cookies.")

@@ -54,10 +54,27 @@ class FetchPage(Skill):
             raise SkillError("url must start with http:// or https://")
         try:
             r = httpx.get(url, headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
+            if r.status_code in (401, 403) or looks_like_login(str(r.url), r.text):
+                raise SkillError(LOGIN_WALL)
             r.raise_for_status()
         except httpx.HTTPError as e:
             raise SkillError(f"fetch failed: {e}") from e
         return html_to_text(r.text)[:max_chars]
+
+
+LOGIN_WALL = ("this page needs a sign-in, and fetch_page can't sign in. Don't ask the user for cookies, passwords or "
+              "keys. Read it in the browser instead: browser_tabs and browser_switch_tab (if the user has it open in "
+              "Tony's Edge window), or open_edge_window so they can sign in there once.")
+
+
+def looks_like_login(final_url: str, html: str) -> bool:
+    """A sign-in page: we were sent to a login address, or the page is a password form."""
+    import re
+    if re.search(r"/(login|log-in|signin|sign-in|sso|auth|oauth2?|account/login)\b", final_url, re.I):
+        return True
+    if not re.search(r"<input[^>]+type=[\"']?password", html or "", re.I):
+        return False
+    return len(html_to_text(html)) < 1500   # mostly just the form (an article with a small login box is still read)
 
 
 def html_to_text(html: str) -> str:
