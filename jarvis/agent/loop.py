@@ -143,7 +143,20 @@ def promises_future(text: str) -> bool:
     return len(text or "") < 1500 and bool(_FUTURE.search(text or ""))
 
 
+_RETRY = re.compile(r"\b(try (it )?(again|one more time)|another (attempt|try)|bear with me|give me a (moment|minute|"
+                    r"second)|i'?ll get back to you|let me (try|have another go))\b", re.I)
+
+
+def promises_retry(text: str) -> bool:
+    """'I'll try one more time, bear with me': nothing happens after a reply is sent."""
+    return bool(_RETRY.search(text or ""))
+
+
 def nudge_note(answer: str, more: list[str]) -> str:
+    if promises_retry(answer):
+        return ("(System note, not from the user: you said you'd try again or asked them to wait, but nothing happens "
+                "after you reply. Either call the tool again NOW (another subject or settings), or tell the user "
+                "plainly what failed and what they can do. Don't promise a later attempt.)")
     if not (answer or "").strip():
         return ("(System note, not from the user: your reply was EMPTY, so the user got nothing. Do what they asked "
                 "now with the right tool" + (f" (more are offered now: {', '.join(more)})" if more else "")
@@ -461,8 +474,9 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if not nudged and not used and (not answer.strip() or says_cant(answer) or promises_without_doing(answer)
-                                                or promises_future(answer)):
+                if not nudged and (promises_retry(answer) or not used and (
+                        not answer.strip() or says_cant(answer) or promises_without_doing(answer)
+                        or promises_future(answer))):
                     # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
                     # the few offered. Offer many more and make it act, once.
                     nudged = True

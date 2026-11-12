@@ -2,8 +2,10 @@
 in the background, and reports back when it's done."""
 from __future__ import annotations
 
+import json
 import re
 import threading
+import time
 from pathlib import Path
 
 from jarvis import channels
@@ -14,6 +16,51 @@ from .base import Skill, SkillError
 # Anything about coloring: these tools are only offered when the request talks about it (see trigger_only)
 TRIGGERS = (r"\bcolou?r(ing|ed)?[- ]?(book|pages?|sheets?|pictures?|in)\b|\bcolou?ring\b|\bcolou?r[- ]by[- ]numbers?\b"
             r"|\bactivity (book|pages?)\b|\bkdp\b|\bmazes?\b.*\b(book|pages?|kids)\b|\bprintables?\b|\betsy\b")
+
+
+JOB_KEY = "coloring:job"
+
+
+def book_status(memory) -> str:
+    """Plain words about the coloring book being made (or the last one)."""
+    try:
+        st = json.loads(memory.kv_get(JOB_KEY, "") or "{}")
+    except (ValueError, AttributeError):
+        st = {}
+    if not st:
+        return ("I'm not making a coloring book right now. Say 'make a coloring book about ...' to start one, or "
+                "'design one coloring page' to see a sample first.")
+    mins = max(0, int((time.time() - float(st.get("started", time.time()))) // 60))
+    if st.get("status") == "running":
+        if time.time() - float(st.get("started", 0)) > 3 * 3600:      # Tony was closed mid-way: it isn't running
+            return (f"The book about “{st['theme']}” was interrupted (I was closed while making it). Say 'make the "
+                    "book again' to start it over.")
+        return (f"Yes: I'm making your book about “{st['theme']}” right now ({st.get('step', 'working')}), started "
+                f"{mins} minute(s) ago. I'll message you when it's ready.")
+    if st.get("status") == "done":
+        return (f"It's ready: “{st.get('title') or st['theme']}”, {st.get('pages_done', '')} pages. The files are in "
+                f"{st.get('where', 'Documents/Tony Books')}.")
+    return (f"The book about “{st['theme']}” stopped: {st.get('step', 'an error')}. Say 'make the book again' and I'll "
+            "retry; pages that come out shaded are cleaned now, so it should go through.")
+
+
+_BOOK = r"(colou?r(ing)?\s*books?|colou?ring|activity books?|the book)"
+_HOW = r"(are you|is (it|the book)|how'?s|how is|status|ready|done|finished|working on|still|progress|going|yet)"
+STATUS_DIRECT = (rf"^(?!.*\b(make|create|design|draw|start)\b(?!.*\b(are you|how|status|ready|done|finished|yet)\b))"
+                 rf".*(\b{_HOW}\b.*\b{_BOOK}\b|\b{_BOOK}\b.*\b{_HOW}\b)")
+
+
+class ColoringBookStatus(Skill):
+    name = "coloring_book_status"
+    description = "Whether Tony is making a coloring/activity book right now, how far he is, or what happened to the last one."
+    keywords = "coloring book status progress ready done are you designing the book how far"
+    direct = STATUS_DIRECT
+    trigger_only = True
+    triggers = STATUS_DIRECT
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        return book_status(self.ctx.memory)
 
 
 class MakeColoringBook(Skill):
@@ -83,13 +130,29 @@ class MakeColoringBook(Skill):
         say = getattr(app, "say", None)
         ch = channels.current()
 
+        mem = getattr(self.ctx, "memory", None)
+        state = {"theme": theme, "kind": kind, "format": format, "status": "running", "step": "starting",
+                 "started": time.time(), "pictures": int(pictures)}
+
+        def track(**changes):                       # "are you designing the book?" reads this
+            state.update(changes)
+            if mem is not None:
+                try:
+                    mem.kv_set(JOB_KEY, json.dumps(state))
+                except Exception:
+                    pass
+
         def job():
+            track()
             try:
                 info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age, kind=kind,
-                                 fmt=format, style_image=style_image)
+                                 fmt=format, style_image=style_image, progress=lambda m: track(step=m))
             except (BookError, Exception) as e:
+                track(status="failed", step=str(e)[:300], ended=time.time())
                 msg = f"📕 I couldn't finish the coloring book about “{theme}”: {e}"
                 return say(msg, alert=True) if say else None
+            track(status="done", ended=time.time(), title=info.get("title", ""),
+                  where=info.get("folder", ""), pages_done=info.get("pictures"))
             msg = done_message(info)
             if say:
                 say(msg, alert=True)

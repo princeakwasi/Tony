@@ -149,18 +149,29 @@ def draw(subject: str, seed: int, cfg: dict, style: str = "line") -> bytes:
     raise BookError("no picture service answered (" + "; ".join(errors) + ")")
 
 
+def extract_lines(img):
+    """Keep only real lines: pixels clearly darker than the paper right around them. Even grey shading (AI pictures
+    often add it) isn't a line and disappears; big solid black areas become outlines you can colour; small black
+    details (pupils, noses) stay solid. -> 'L' image, 0 = line"""
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    img = ImageOps.autocontrast(img.convert("L"), cutoff=1).filter(ImageFilter.MedianFilter(3))   # no JPEG specks
+    k = max(9, (min(img.size) // 90) | 1)
+    paper = img.filter(ImageFilter.MaxFilter(k))                  # the lightest nearby value: the paper there
+    lines = ImageChops.subtract(paper, img).point(lambda v: 0 if v > 45 else 255, "L")
+    # solid black: small blobs stay filled, big areas stay outlines (found on a quarter-size copy: fast)
+    dark = img.point(lambda v: 0 if v < 60 else 255, "L")
+    small = dark.resize((max(1, dark.width // 4), max(1, dark.height // 4)), Image.NEAREST)
+    big = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9))      # opening: only big dark areas
+    big = big.resize(dark.size, Image.NEAREST)
+    blobs = ImageChops.lighter(dark, ImageOps.invert(big))       # dark AND not part of a big area
+    return ImageChops.darker(lines, blobs)
+
+
 def to_line_art(data: bytes):
     """Pure black-and-white page (8.5x11 at 300 DPI) with the drawing fitted inside the margins.
     -> (PIL image mode '1', ink share). Raises BookError if it isn't usable line art."""
     from PIL import Image, ImageFilter, ImageOps
-    img = Image.open(io.BytesIO(data)).convert("L")
-    img = ImageOps.autocontrast(img, cutoff=1)
-    hist = img.histogram()
-    grey = sum(hist[70:191]) / max(1, img.width * img.height)
-    if grey > 0.08:      # clean line art is ~2% grey (soft line edges); shaded or painted pictures are far more
-        raise BookError(f"it came out with grey shading ({grey:.0%} grey), not clean outlines")
-    img = img.filter(ImageFilter.MedianFilter(3))       # drop JPEG specks before deciding black or white
-    bw = img.point(lambda v: 0 if v < 170 else 255, "L")
+    bw = extract_lines(Image.open(io.BytesIO(data)))
     box = ImageOps.invert(bw).getbbox()               # trim white space around the drawing
     if not box:
         raise BookError("the picture came out blank")
@@ -176,7 +187,7 @@ def to_line_art(data: bytes):
     hist = page.histogram()
     ink = sum(hist[:128]) / (W * H)
     if ink > 0.30:
-        raise BookError("too much black to color in (it came out shaded or filled)")
+        raise BookError("too much black to colour in, even after cleaning (it came out as a dark, busy picture)")
     if ink < 0.004:
         raise BookError("almost nothing drawn")
     return page.convert("1"), ink

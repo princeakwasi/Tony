@@ -101,3 +101,35 @@ def test_never_an_empty_reply(memory, embedder):
 def test_empty_after_a_tool_passes_on_the_result(memory, embedder):
     a, _, reg = agent(memory, embedder, [call("calculator", '{"expression": "6*7"}'), ""])
     assert a.run("what is 6 times 7") == "Here's what I got:\n6*7 = 42"
+
+
+def test_book_status_answers(memory):
+    import json
+    import time
+
+    from jarvis.skills.coloring import JOB_KEY, book_status
+    assert "not making a coloring book" in book_status(memory)
+    memory.kv_set(JOB_KEY, json.dumps({"theme": "safari", "status": "running", "step": "making page 7 of 25",
+                                       "started": time.time() - 360}))
+    assert book_status(memory).startswith("Yes: I'm making your book about “safari” right now (making page 7 of 25), started 6")
+    memory.kv_set(JOB_KEY, json.dumps({"theme": "safari", "status": "done", "title": "Safari Fun", "pages_done": 25,
+                                       "where": "C:/Docs/Tony Books/safari", "started": time.time()}))
+    assert book_status(memory).startswith("It's ready: “Safari Fun”, 25 pages.")
+    memory.kv_set(JOB_KEY, json.dumps({"theme": "safari", "status": "failed", "step": "no picture service answered",
+                                       "started": time.time()}))
+    assert "stopped: no picture service answered" in book_status(memory)
+
+
+def test_are_you_designing_gets_the_status_directly(memory, embedder):
+    a, llm, _ = agent(memory, embedder, [])
+    assert a.run("Are you designing the color book").startswith("I'm not making a coloring book right now")
+    assert llm.calls == []                                                   # answered without the model
+
+
+def test_try_again_later_is_not_accepted(memory, embedder):
+    a, llm, _ = agent(memory, embedder, [
+        "I'm having trouble with the picture. I'm going to try one more time, please bear with me.",
+        "That picture didn't come out clean: the service kept adding grey. Want a different animal?"])
+    out = a.run("design one coloring page")
+    assert out.startswith("That picture didn't come out clean") and "Don't promise a later attempt" in \
+        llm.calls[1]["messages"][-1]["content"]

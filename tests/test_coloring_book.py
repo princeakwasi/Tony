@@ -34,7 +34,7 @@ PLAN = {"title": "Friendly Farm Animals", "subtitle": "Fun and Easy Coloring Pag
 def test_clean_line_art_and_rejects():
     page, ink = cb.to_line_art(line_drawing())
     assert page.mode == "1" and page.size == (2550, 3300) and 0.004 < ink < 0.30
-    with pytest.raises(cb.BookError, match="too much black"):
+    with pytest.raises(cb.BookError, match="blank"):          # all shading, no lines: nothing to colour
         cb.to_line_art(line_drawing(dark=True))
     with pytest.raises(cb.BookError, match="blank"):
         cb.to_line_art(line_drawing(blank=True))

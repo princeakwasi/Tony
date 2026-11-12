@@ -34,11 +34,34 @@ def shaded():
     return png(im)
 
 
-def test_clean_scene_passes_shading_is_rejected():
+def shaded_with_outlines():
+    im = Image.new("L", (1024, 1365), 245)
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 1000, 1024, 1365], fill=170)                          # grey ground
+    d.ellipse([250, 350, 780, 880], fill=150, outline=0, width=8)         # shaded body with an outline
+    d.ellipse([560, 520, 600, 560], fill=0)                               # a small black eye
+    d.rectangle([700, 150, 950, 300], fill=10)                            # a big solid black shape
+    return png(im)
+
+
+def test_clean_scene_passes_and_shading_is_cleaned_not_rejected():
     page, ink = cb.to_line_art(clean_scene())
     assert page.size == (2550, 3300) and ink < 0.30
-    with pytest.raises(cb.BookError, match="grey shading"):
-        cb.to_line_art(shaded())
+    page, ink = cb.to_line_art(shaded_with_outlines())
+    lines = cb.extract_lines(Image.open(io.BytesIO(shaded_with_outlines())))
+    assert lines.getpixel((515, 700)) == 255                              # inside the shaded body: now white
+    assert lines.getpixel((580, 540)) == 0                                # the small eye stays solid black
+    assert lines.getpixel((825, 225)) == 255 and lines.getpixel((702, 225)) == 0   # big black area -> outline
+    assert lines.getpixel((500, 1200)) == 255                             # grey ground gone
+
+
+def test_the_users_example_stays_clean_and_keeps_its_details():
+    import os
+    ex = "/root/.claude/uploads/8faf41c6-d4f0-53da-b759-40c8c37d64a3/006831d3-image.jpg"
+    if not os.path.exists(ex):
+        pytest.skip("example picture not on this machine")
+    page, ink = cb.to_line_art(open(ex, "rb").read())
+    assert 0.08 < ink < 0.20
 
 
 def test_prompt_describes_the_house_style():
