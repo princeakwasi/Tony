@@ -30,3 +30,11 @@ def confirm(desc: str) -> bool:
 def ask(question: str, options: list[str]) -> str | None:
     ch = _current.get()
     return ch.ask(question, options) if ch else None
+
+
+def send_file(path: str, caption: str = "") -> str | None:
+    """Give the user a file (screenshot, document, song) where they're talking to Tony. Returns where it went
+    ("Telegram", "the dashboard", ...), or None if this conversation has no way to deliver files."""
+    ch = _current.get()
+    fn = getattr(ch, "send_file", None) if ch else None
+    return fn(path, caption) if fn else None

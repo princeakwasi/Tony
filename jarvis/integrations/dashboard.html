@@ -155,6 +155,16 @@ function speakText(t){
   sayNow(clean.slice(0,600));updateSpeakBtn();
 }
 function updateSpeakBtn(){const b=$("speakbtn");if(b){b.textContent=SPEAK?("🔊 Voice on"+(voiceLabel()?" · "+voiceLabel():"")):"🔈 Voice";b.style.color=SPEAK?"var(--accent)":"var(--muted)";}}
+function showFiles(files){
+  (files || []).forEach(f => {
+    const d = document.createElement("div"); d.className = "msg tony file";
+    const a = document.createElement("a"); a.href = f.url; a.target = "_blank"; a.rel = "noopener"; a.download = f.name;
+    if (f.image){ const i = document.createElement("img"); i.src = f.url; i.alt = f.name;
+      i.style.cssText = "max-width:100%;border-radius:8px;display:block"; a.appendChild(i); }
+    else a.textContent = "📎 " + f.name;
+    d.appendChild(a); $("thread").appendChild(d); $("thread").scrollTop = $("thread").scrollHeight;
+  });
+}
 function addMsg(text, cls, quiet){
   const d = document.createElement("div");
   d.className = "msg " + cls; d.textContent = text;
@@ -239,6 +249,7 @@ async function pollTurn(turnId){
     if (t.status === "done" || t.status === "error"){
       if (shown) shown.remove();
       addMsg(t.answer, "tony");
+      showFiles(t.files);
       loadState();
       return;
     }

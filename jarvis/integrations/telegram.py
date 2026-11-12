@@ -68,6 +68,29 @@ class TelegramAPI:
         if not r.json().get("ok"):
             raise RuntimeError(f"sendVoice failed: {r.text[:200]}")
 
+    IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+    def send_file(self, chat_id: int, path: str, caption: str = "") -> str:
+        """Images as a photo (seen right in the chat; falls back to a file if Telegram refuses it), others as a file.
+        -> "photo" or "file"."""
+        p = Path(path)
+        size = p.stat().st_size
+        if size > 50 * 2**20:
+            raise RuntimeError(f"{p.name} is {size / 2**20:.0f} MB; Telegram bots can only send files up to 50 MB")
+        if p.suffix.lower() in self.IMAGE_EXT and size <= 10 * 2**20:
+            with open(p, "rb") as f:
+                r = self.http.post(f"{self.base}/sendPhoto", data={"chat_id": chat_id, "caption": caption[:1000]},
+                                   files={"photo": (p.name, f, "image/png" if p.suffix.lower() == ".png" else "image/jpeg")},
+                                   timeout=120)
+            if r.json().get("ok"):
+                return "photo"
+        with open(p, "rb") as f:
+            r = self.http.post(f"{self.base}/sendDocument", data={"chat_id": chat_id, "caption": caption[:1000]},
+                               files={"document": (p.name, f, "application/octet-stream")}, timeout=300)
+        if not r.json().get("ok"):
+            raise RuntimeError(f"Telegram didn't take the file: {r.text[:200]}")
+        return "file"
+
     def download(self, file_id: str) -> bytes:
         path = self.call("getFile", file_id=file_id)["file_path"]
         r = self.http.get(f"{self.file_base}/{path}", timeout=60)
@@ -103,6 +126,10 @@ class TelegramChannel:
         self.bot.send(self.chat_id, f"⚠️ {self.bot.name} wants to {desc}\nAllow?",
                       buttons=[[("✅ Yes", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
         return bool(self.bot.wait(token, default=False))
+
+    def send_file(self, path: str, caption: str = "") -> str:
+        self.bot.api.send_file(self.chat_id, path, caption)
+        return "Telegram"
 
     def ask(self, question: str, options: list[str]) -> str | None:
         token = self.bot.new_pending(self.chat_id, "ask", options)

@@ -45,6 +45,12 @@ class Turn:
         self.pending: dict | None = None  # {kind: confirm|ask, text, options}
         self.event = threading.Event()
         self.response = None
+        self.files: list[dict] = []      # files Tony handed the user in this reply (screenshots, documents)
+
+
+# Files handed to the browser, by random id. Only these are ever served, never an arbitrary path.
+SHARED: dict[str, str] = {}
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
 class WebChannel:
@@ -65,6 +71,16 @@ class WebChannel:
 
     def confirm(self, desc: str) -> bool:
         return self._await({"kind": "confirm", "text": desc}) is True
+
+    def send_file(self, path: str, caption: str = "") -> str:
+        token = uuid.uuid4().hex
+        SHARED[token] = str(path)
+        while len(SHARED) > 100:                           # keep the most recent only
+            SHARED.pop(next(iter(SHARED)))
+        name = Path(path).name
+        self.turn.files.append({"name": name, "url": f"/api/file?id={token}", "caption": caption,
+                                "image": name.lower().endswith(IMAGE_EXT)})
+        return "the dashboard"
 
     def ask(self, question: str, options: list[str]) -> str | None:
         return self._await({"kind": "ask", "text": question, "options": options})
@@ -270,6 +286,7 @@ class Dashboard:
         if not t:
             return None
         return {"status": t.status, "answer": t.answer, "pending": t.pending, "progress": getattr(t, "progress", ""),
+                "files": getattr(t, "files", []),
                 "took": getattr(t, "took", None), "model": getattr(t, "model", ""), "parts": getattr(t, "parts", "")}
 
     def respond(self, turn_id: str, value) -> bool:
@@ -325,11 +342,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(self.path.split("?", 1)[0][len("/static/"):])
         if self.path == "/api/state":
             return self._json(self.dash.state())
+        if self.path.startswith("/api/file?id="):
+            return self._shared_file(self.path.split("id=", 1)[1].split("&")[0])
         if self.path.startswith("/api/turn"):
             tid = self.path.split("id=", 1)[1] if "id=" in self.path else ""
             st = self.dash.turn_state(tid)
             return self._json(st) if st else self._json({"error": "unknown turn"}, 404)
         self._json({"error": "not found"}, 404)
+
+    def _shared_file(self, token: str):
+        import mimetypes
+        path = SHARED.get(token)
+        if not path:
+            return self._json({"error": "unknown file"}, 404)
+        try:
+            data = Path(path).read_bytes()
+        except OSError:
+            return self._json({"error": "file is gone"}, 404)
+        return self._send(200, data, mimetypes.guess_type(path)[0] or "application/octet-stream")
 
     def _transcribe(self):
         n = int(self.headers.get("Content-Length") or 0)

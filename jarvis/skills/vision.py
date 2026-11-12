@@ -16,7 +16,8 @@ def _need_router(ctx):
 
 class LookAtScreen(Skill):
     name = "look_at_screen"
-    description = "Take a screenshot of the user's screen and answer a question about what's on it (errors, text, what's open)."
+    description = ("LOOK at the user's screen with an AI vision model and answer a question about it (errors, text, what's "
+                   "open). This doesn't give the user the picture: to SEND them a screenshot, use send_screenshot.")
     keywords = "screenshot screen display see look monitor showing what's on my error message"
     parameters = {
         "type": "object",
@@ -33,20 +34,24 @@ class LookAtScreen(Skill):
 
     def run(self, question: str = "Describe what's on the screen in detail, including any visible text.", monitor: int = 1) -> str:
         router = _need_router(self.ctx)
-        try:
-            import mss
-            import mss.tools
+        return ask_vision(router, question, grab_screen(monitor))
 
-            with mss.mss() as sct:
-                if monitor >= len(sct.monitors):
-                    raise SkillError(f"monitor {monitor} not found ({len(sct.monitors) - 1} available)")
-                shot = sct.grab(sct.monitors[monitor])
-                png = mss.tools.to_png(shot.rgb, shot.size)
-        except SkillError:
-            raise
-        except Exception as e:
-            raise SkillError(f"screenshot failed: {e}") from e
-        return ask_vision(router, question, png)
+
+def grab_screen(monitor: int = 1) -> bytes:
+    """A PNG of the screen (1 = main monitor, 0 = all of them)."""
+    try:
+        import mss
+        import mss.tools
+
+        with mss.mss() as sct:
+            if monitor >= len(sct.monitors):
+                raise SkillError(f"monitor {monitor} not found ({len(sct.monitors) - 1} available)")
+            shot = sct.grab(sct.monitors[monitor])
+            return mss.tools.to_png(shot.rgb, shot.size)
+    except SkillError:
+        raise
+    except Exception as e:
+        raise SkillError(f"screenshot failed: {e}") from e
 
 
 class DescribeImage(_FileSkill):

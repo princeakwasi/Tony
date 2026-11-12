@@ -50,6 +50,10 @@ class UI:
             return options[int(ans) - 1]
         return ans
 
+    def send_file(self, path: str, caption: str = "") -> str:
+        console.print(f"\n[cyan]📎 {caption or 'File'}:[/cyan] {path}")
+        return "this window (saved at " + str(path) + ")"
+
     def confirm(self, desc: str) -> bool:
         console.print()
         return Confirm.ask(f"[yellow]⚠ {self.name} wants to[/yellow] [bold]{desc}[/bold]. Allow?", default=False)
