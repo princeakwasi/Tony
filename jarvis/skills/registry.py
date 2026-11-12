@@ -101,7 +101,7 @@ class SkillRegistry:
         pinned += [s for s in self.skills.values()
                    if not s.always_offer and s.triggers and re.search(s.triggers, query, re.I)]
         pinned += [self.skills[n] for n in dict.fromkeys(sticky) if n in self.skills and self.skills[n] not in pinned]
-        rest = [s for s in self.skills.values() if s not in pinned]
+        rest = [s for s in self.skills.values() if s not in pinned and not getattr(s, "trigger_only", False)]
         if len(rest) <= k:
             return pinned + rest
         lex = [self.lexical_score(query, s) for s in rest]

@@ -13,24 +13,33 @@ from .base import Skill, SkillError
 
 class MakeColoringBook(Skill):
     name = "make_coloring_book"
-    description = ("MAKE a children's coloring book for Amazon KDP, start to finish: plans the pages, draws each one as "
-                   "clean black line art, builds the print-ready interior PDF (8.5x11, 300 DPI) and the cover PDF at "
-                   "KDP's exact size, and writes the listing (title, description, 7 keywords, categories, AI "
-                   "disclosure, price). Runs in the background (10-25 min) and reports when done. Do it, don't just "
-                   "describe the steps.")
+    description = ("MAKE a kids' coloring / color-by-number / activity book, start to finish, in the background (10-25 "
+                   "min), and report when done. kind: coloring | color_by_number (numbered areas, colour key, answer "
+                   "key) | activity (colouring + colour-by-number + mazes + word tracing). format: printable (DEFAULT: "
+                   "Letter + A4 PDFs to sell as instant downloads on Etsy/Gumroad, 4 listing pictures, listing text "
+                   "with 13 tags, zip) | paperback (Amazon KDP interior + cover PDFs). Do it; don't list steps.")
     keywords = ("coloring colouring book kids children kdp amazon print on demand activity book pages passive income "
                 "make create design publish")
-    triggers = r"\bcolou?ring (book|pages?)\b|\bactivity book\b|\bkdp\b"
+    triggers = (r"\bcolou?ring (book|pages?)\b|\bactivity (book|pages?)\b|\bkdp\b|\bcolou?r[- ]by[- ]numbers?\b"
+                r"|\bmazes?\b.*\b(book|pages?|kids)\b|\bprintables?\b|\betsy\b")
     parameters = {"type": "object", "properties": {
         "theme": {"type": "string", "description": "e.g. 'farm animals', 'cute dinosaurs', 'African animals'"},
         "pictures": {"type": "integer", "minimum": 10, "maximum": 50, "default": 25},
-        "age": {"type": "string", "default": "4-8"}}, "required": ["theme"]}
+        "age": {"type": "string", "default": "4-8"},
+        "kind": {"type": "string", "enum": ["coloring", "color_by_number", "activity"], "default": "activity"},
+        "format": {"type": "string", "enum": ["printable", "paperback"], "default": "printable"}},
+        "required": ["theme"]}
     risky = True
+    trigger_only = True
 
     def describe_call(self, args: dict) -> str:
         n = int(args.get("pictures") or 25)
-        return (f"make a {n}-picture coloring book about “{args.get('theme')}” (ages {args.get('age') or '4-8'}): about "
-                f"{n + 1} AI pictures and 10-25 minutes in the background; files go to Documents/Tony Books")
+        kind = {"coloring": "coloring", "color_by_number": "colour-by-number",
+                "activity": "activity (colouring, colour-by-number, mazes, tracing)"}[args.get("kind") or "activity"]
+        fmt = ("printable download (Letter + A4 PDFs, listing pictures and text for Etsy/Gumroad)"
+               if (args.get("format") or "printable") == "printable" else "Amazon KDP paperback (interior + cover PDFs)")
+        return (f"make a {n}-page {kind} book about “{args.get('theme')}” (ages {args.get('age') or '4-8'}) as a {fmt}: "
+                f"AI pictures, 10-25 minutes in the background; files go to Documents/Tony Books")
 
     def precheck(self, args: dict) -> str | None:
         from jarvis.coloring_book import trademark_in
@@ -40,9 +49,16 @@ class MakeColoringBook(Skill):
                     "account. Suggest an original theme instead (e.g. 'friendly dinosaurs').")
         if not getattr(self.ctx, "router", None):
             return "no AI model is available to plan the book"
+        if (args.get("kind") or "activity") != "coloring":
+            try:
+                import numpy  # noqa: F401
+            except ImportError:
+                return ("colour-by-number pages need the numpy package: tell the user to run  pip install numpy  (or "
+                        "update Tony, which installs it), or make a plain coloring book (kind=coloring) now")
         return None
 
-    def run(self, theme: str, pictures: int = 25, age: str = "4-8") -> str:
+    def run(self, theme: str, pictures: int = 25, age: str = "4-8", kind: str = "activity",
+            format: str = "printable") -> str:
         from jarvis.coloring_book import BookError, make_book
         slug = re.sub(r"[^A-Za-z0-9]+", "-", theme).strip("-")[:40] or "coloring-book"
         folder = Path.home() / "Documents" / "Tony Books" / slug
@@ -52,7 +68,8 @@ class MakeColoringBook(Skill):
 
         def job():
             try:
-                info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age)
+                info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age, kind=kind,
+                                 fmt=format)
             except (BookError, Exception) as e:
                 msg = f"📕 I couldn't finish the coloring book about “{theme}”: {e}"
                 return say(msg, alert=True) if say else None
@@ -61,26 +78,30 @@ class MakeColoringBook(Skill):
                 say(msg, alert=True)
             send = getattr(ch, "send_file", None)
             if send and type(ch).__name__ == "TelegramChannel":     # on the phone: the files themselves too
-                for f in ("cover", "interior", "listing"):
+                keys = (("letter", "a4", "listing") if info.get("format") == "printable" else ("cover", "interior", "listing"))
+                files = [info[k] for k in keys if info.get(k)] + (info.get("images") or [])[:1]
+                for f in files:
                     try:
-                        send(info[f], Path(info[f]).name)
+                        send(f, Path(f).name)
                     except Exception:
                         pass
 
         if say:
             threading.Thread(target=job, daemon=True, name="coloring-book").start()
-            return (f"Started: your {int(pictures)}-picture coloring book about “{theme}”. I'm drawing it in the "
+            return (f"Started: your {int(pictures)}-page book about “{theme}”. I'm making it in the "
                     "background (about 10-25 minutes) and I'll message you when the files are ready. You can keep "
                     "using me meanwhile.")
         try:                                                            # no way to report later: do it now
             info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age,
-                             progress=channels.progress)
+                             progress=channels.progress, kind=kind, fmt=format)
         except BookError as e:
             raise SkillError(str(e)) from e
         return done_message(info)
 
 
 def done_message(info: dict) -> str:
+    if info.get("format") == "printable":
+        return printable_message(info)
     skipped = (f"\n({len(info['skipped'])} planned picture(s) didn't come out clean and were left out.)"
                if info["skipped"] else "")
     return (f"📕 Your coloring book is ready: “{info['title']}”, {info['pictures']} pictures, {info['pages']} pages.\n"
@@ -90,3 +111,18 @@ def done_message(info: dict) -> str:
             f"At ${info['price']:.2f} you'd make about ${info['royalty']:.2f} per copy (check KDP's calculator)."
             f"{skipped}\nNext: look through the pages, then upload at kdp.amazon.com (Create > Paperback). When KDP asks "
             "about AI-generated content, answer Yes for images.")
+
+
+def printable_message(info: dict) -> str:
+    skipped = (f"\n({len(info['skipped'])} planned page(s) didn't come out clean and were left out.)"
+               if info["skipped"] else "")
+    big = (f"\n⚠ {', '.join(info['too_big'])} is over Etsy's 20 MB per file: sell it on Gumroad, or make a shorter book."
+           if info.get("too_big") else "")
+    answers = f" plus an answer key" if info.get("answers") else ""
+    return (f"📕 Your printable book is ready: “{info['title']}”, {info['pictures']} pages{answers}.\n"
+            f"• PDFs to sell (upload both): {info['letter']} and {info['a4']}\n"
+            f"• The same two in one zip: {info['zip']}\n"
+            f"• Listing pictures (upload 1-cover first): {Path(info['images'][0]).parent if info['images'] else ''}\n"
+            f"• Title, description, 13 tags, price and the AI note: {info['listing']}{skipped}{big}\n"
+            "Next: look through the PDF, then create a digital listing on Etsy (or Gumroad), add the pictures and "
+            "the two PDFs, and paste in the listing text.")

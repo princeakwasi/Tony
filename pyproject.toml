@@ -20,6 +20,7 @@ dependencies = [
   "python-docx>=1.1",
   "mss>=9.0",
   "pillow>=10.0",
+  "numpy>=1.24",                # colour-by-number pages
   "pyperclip>=1.8",
   "youtube-transcript-api>=1.0",
   "icalendar>=5.0",

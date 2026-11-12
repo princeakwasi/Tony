@@ -22,6 +22,8 @@ class Skill:
     parameters: ClassVar[dict[str, Any]] = {"type": "object", "properties": {}}
     risky: ClassVar[bool] = False       # requires user confirmation before running
     always_offer: ClassVar[bool] = False  # bypass relevance selection (keep this rare)
+    trigger_only: ClassVar[bool] = False  # offered only when `triggers` match (a niche tool whose wording would
+                                          # otherwise crowd out everyday tools in the relevance ranking)
     keywords: ClassVar[str] = ""          # extra retrieval terms/synonyms; not shown to the model
     triggers: ClassVar[str] = ""          # regex (case-insensitive): always offer this skill when the request matches
     direct: ClassVar[str] = ""            # regex: answer matching requests by running this skill itself (no model);
