@@ -732,8 +732,9 @@ def test_draft_limit_questions_get_the_truth_not_the_model(ctx, signed_in):
     ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=12, blogger_save_spacing_seconds=1200)
     out = blog.BlogQueueStatus(ctx).run()
     assert "no 5-a-day rule" in out and "12 drafts per 24 hours" in out and "MY OWN safety setting" in out
-    for q in ("why can you only send 5 drafts a day to blogger?", "how many drafts are waiting", "what's the blogger limit"):
+    for q in ("why can you only send 5 drafts a day to blogger?", "what's the blogger limit"):
         assert re.search(blog.BlogQueueStatus.direct, q, re.I), q
+    assert re.search(blog.COUNT_DIRECT, "how many drafts are waiting", re.I)        # a count question: the numbers
     assert not re.search(blog.BlogQueueStatus.direct, "write a blog draft about the Black Stars", re.I)
 
 

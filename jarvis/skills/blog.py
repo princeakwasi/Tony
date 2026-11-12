@@ -1206,25 +1206,78 @@ def sync_schedule_text(ctx) -> str:
             + f" At this pace that's about {max(1, -(-left // max(1, cap)))} day(s).")
 
 
+def blogger_draft_posts(ctx, limit: int = 500) -> list[dict]:
+    """Drafts sitting in Blogger right now (not published), straight from Blogger."""
+    params: dict[str, Any] = {"status": "draft", "view": "ADMIN", "fetchBodies": "false", "maxResults": 50}
+    out: list[dict] = []
+    while len(out) < limit:
+        res = blogger_request(ctx, "GET", "/posts", params=params)
+        out += [{"id": str(it.get("id", "")), "title": it.get("title") or "(untitled)"} for it in res.get("items") or []]
+        if not res.get("nextPageToken"):
+            break
+        params["pageToken"] = res["nextPageToken"]
+    return out[:limit]
+
+
+def blog_counts_text(ctx) -> str:
+    """'How many drafts are in Blogger?': the numbers first, in plain words."""
+    waiting = len(local_only_drafts(ctx))
+    try:
+        in_blogger = len(blogger_draft_posts(ctx))
+        try:
+            live = int(((blogger_request(ctx, "GET", "") or {}).get("posts") or {}).get("totalItems"))
+        except (SkillError, TypeError, ValueError):
+            live = None
+        head = (f"Right now in Blogger: {in_blogger} draft{'' if in_blogger == 1 else 's'} (not published)"
+                + (f" and {live} published post{'' if live == 1 else 's'}" if live is not None else "") + ".")
+    except SkillError as e:
+        mine = len([p for p in personal(ctx.memory).blog_posts("draft", limit=500) if p.get("remote_id")])
+        head = (f"I couldn't check Blogger just now ({str(e)[:100]}). By my records, {mine} draft(s) are in Blogger.")
+    if not waiting:
+        return head + " Every draft I've written is already in Blogger."
+    wait = next_save_in(ctx)
+    when = "now" if wait <= 0 else (f"in about {wait / 60:.0f} minutes" if wait < 5400 else f"in about {wait / 3600:.0f} hours")
+    return (head + f" On this computer: {waiting} more draft{'' if waiting == 1 else 's'} not in Blogger yet; I send "
+            f"them in automatically, the next one {when}.")
+
+
 def blog_queue_status(ctx) -> str:
     """The truth about sending drafts to Blogger: the limit (Tony's own setting), what's been sent, what's waiting."""
     b = blog_cfg(ctx)
     cap, gap = int(b.get("blogger_saves_per_day", 12)), float(b.get("blogger_save_spacing_seconds", 1200))
     sent = len([t for t in _save_log(ctx) if t > time.time() - 86400])
-    head = (f"Blogger itself has no 5-a-day rule. The limit is MY OWN safety setting: {cap} drafts per 24 hours, at least "
-            f"{gap / 60:.0f} minutes apart, so Google never sees a burst (a burst got the blog flagged before). "
+    head = (f"My pace for putting drafts into Blogger is MY OWN safety setting (Blogger has no 5-a-day rule): {cap} "
+            f"drafts per 24 hours, at least {gap / 60:.0f} minutes apart, so Google never sees a burst. "
             f"Sent in the last 24 hours: {sent} of {cap}. ")
     return head + sync_schedule_text(ctx) + (" To allow more: jarvis set blog.blogger_saves_per_day 20 (I'd stay at 20 "
                                              "or below)." if cap < 20 else "")
 
 
+LIMIT_WORDS = r"limit|per day|a day|daily|quota|allowed|pace|how often|next one|how fast|speed up|slow"
+COUNT_DIRECT = (rf"^(?!.*\b({LIMIT_WORDS}|this week|today|views?|viewers|visitors|earn\w*|can you (send|upload|save))\b)"
+                r".*(\bhow many\b.*\b(drafts?|posts?)\b|\b(drafts?|posts?)\b.*\bhow many\b|\bnumber of (drafts|posts)\b"
+                r"|\bcount (of |the |my )?(drafts|posts)\b|\b(drafts?|posts?)\b.*\b(waiting|pending|left)\b)")
+
+
+class BlogDraftCount(Skill):
+    name = "blog_draft_count"
+    description = ("Count of blog drafts in Blogger right now (from Blogger itself), published posts, and drafts still "
+                   "waiting on this computer.")
+    keywords = "count number drafts blogger posts waiting pending"
+    direct = COUNT_DIRECT
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        return blog_counts_text(self.ctx)
+
+
 class BlogQueueStatus(Skill):
     name = "blog_queue_status"
-    description = ("How many blog drafts Tony can send to Blogger per day, how many went today, how many are waiting and "
-                   "when the next goes. Use for ANY question about the draft limit or the drafts waiting to go to Blogger.")
-    keywords = "blogger limit drafts per day how many waiting queue sync pending daily limit"
-    direct = (r"\b(limit|how many|per day|a day|daily|quota|waiting|pending|left|queue)\b.*\b(drafts?|blogger|blog posts?)\b"
-              r"|\b(drafts?|blogger)\b.*\b(limit|per day|a day|daily|quota|waiting|pending|left|queue)\b")
+    description = ("Tony's own pace for putting drafts into Blogger (how many per day, how far apart), how many went in "
+                   "the last 24 hours and when the next goes. Use for questions about the limit or the pace.")
+    keywords = "blogger limit drafts per day pace queue sync daily limit when next how fast"
+    direct = (rf"\b({LIMIT_WORDS}|when.*next)\b.*\b(drafts?|blogger)\b"
+              rf"|\b(drafts?|blogger)\b.*\b({LIMIT_WORDS})\b")
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
