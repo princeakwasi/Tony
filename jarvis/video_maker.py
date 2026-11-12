@@ -175,14 +175,25 @@ def full_image_prompt(scene: dict, characters: dict, style_text: str) -> str:
 
 # ---- 2. pictures -----------------------------------------------------------------------------
 
-def image_gemini(prompt: str, w: int, h: int, model: str, http=httpx) -> bytes:
+GEMINI_ASPECTS = {"1:1": 1.0, "2:3": 2 / 3, "3:2": 1.5, "3:4": 0.75, "4:3": 4 / 3, "4:5": 0.8, "5:4": 1.25,
+                  "9:16": 9 / 16, "16:9": 16 / 9}
+
+
+def image_gemini(prompt: str, w: int, h: int, model: str, http=httpx, ref: bytes | None = None) -> bytes:
+    """A picture from Gemini. `ref`: an example picture to copy the STYLE of (a new picture is drawn)."""
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise VideoError("no GEMINI_API_KEY")
-    aspect = "16:9" if w > h else "9:16"
+    aspect = min(GEMINI_ASPECTS, key=lambda a: abs(GEMINI_ASPECTS[a] - w / h))
+    parts = [{"text": f"{prompt}. Aspect ratio {aspect}."}]
+    if ref:
+        mime = "image/png" if ref[:4] == b"\x89PNG" else "image/jpeg"
+        parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(ref).decode()}},
+                 {"text": "Use the attached picture ONLY as a style example (its line weight, cute cartoon look and "
+                          "full-page layout). Draw a completely NEW picture, don't copy its subject. " + parts[0]["text"]}]
     r = http.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                   params={"key": key}, timeout=120,
-                  json={"contents": [{"parts": [{"text": f"{prompt}. Aspect ratio {aspect}."}]}],
+                  json={"contents": [{"parts": parts}],
                         "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect}}})
     if r.status_code != 200:
         raise VideoError(f"Gemini image {r.status_code}: {r.text[:200]}")

@@ -335,8 +335,14 @@ class TelegramBot:
             else:
                 self.jobs.put((chat_id, lambda: self._voice_in(chat_id, f["file_id"], False)))
             return
+        doc = msg.get("document") or {}
+        if msg.get("photo") or str(doc.get("mime_type", "")).startswith("image/"):
+            f = msg["photo"][-1] if msg.get("photo") else doc          # the largest size Telegram has
+            caption = (msg.get("caption") or "").strip()
+            self.jobs.put((chat_id, lambda: self._photo_in(chat_id, f["file_id"], caption)))
+            return
         if not text:
-            self.send(chat_id, "I can read text and voice notes.")
+            self.send(chat_id, "I can read text, voice notes and photos.")
             return
         from jarvis.config import find_secret
         if find_secret(text) or __import__("re").search(r"\bEAA[A-Za-z0-9]{40,}", text):   # a key: remove it from the chat
@@ -505,6 +511,23 @@ class TelegramBot:
             self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text, speak_reply=True)))
         else:
             self._agent_turn(chat_id, text, speak_reply=True)
+
+    def _photo_in(self, chat_id: int, file_id: str, caption: str) -> None:
+        """A photo from the user: saved to Pictures/Tony Telegram, then handled with its caption as a normal message
+        (e.g. "make my coloring books like this" uses it as the style example)."""
+        import datetime as dt
+        try:
+            data = self.api.download(file_id)
+        except Exception as e:
+            self.send(chat_id, f"I couldn't download that photo: {e}")
+            return
+        folder = Path.home() / "Pictures" / "Tony Telegram"
+        folder.mkdir(parents=True, exist_ok=True)
+        ext = ".png" if data[:4] == b"\x89PNG" else ".jpg"
+        path = folder / f"photo-{dt.datetime.now():%Y%m%d-%H%M%S}{ext}"
+        path.write_bytes(data)
+        note = f"[The user sent a photo, saved at {path}]"
+        self._agent_turn(chat_id, f"{note} {caption}" if caption else f"{note} (no caption: ask what to do with it)")
 
     def _publish(self, chat_id: int, draft_id: int) -> None:
         from jarvis.skills.base import SkillContext, SkillError

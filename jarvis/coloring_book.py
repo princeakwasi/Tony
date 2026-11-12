@@ -50,8 +50,11 @@ def trademark_in(theme: str) -> str | None:
 PLAN = """Plan a children's coloring book.
 Theme: {theme}
 Ages: {age}
-Pages: exactly {n} pictures, each a different, simple, cute subject that fits the theme (one main subject per page,
-easy to color, no text in the picture). No characters from films, TV, games or brands; original ones only.
+Pages: exactly {n} pictures. Each page is ONE cute main character doing something, in its own scene that fits
+the theme, written as one line, e.g. "a happy lion cub standing in a jungle with palm trees, big leaves and hanging
+vines" or "a smiling elephant splashing in a river with reeds, lily pads and a rainbow". Every page a different
+character or action and a different scene. No text in the pictures. No characters from films, TV, games or brands;
+original ones only.
 {extra}Write the shop listing too: honest, no claims you can't back (no "bestselling", no "award-winning").
 Reply with JSON only:
 {{"title": "max 60 chars", "subtitle": "max 120 chars, e.g. 'Fun and Easy Coloring Pages for Kids Ages 4-8'",
@@ -98,27 +101,47 @@ def plan_book(router, theme: str, n: int, age: str, kind: str = "coloring") -> d
 
 # ---- pictures -> clean line art ------------------------------------------------------------------------------
 
-LINE_ART = ("Black and white coloring book page for young children: {subject}. Thick clean black outlines on a pure "
-            "white background, simple large shapes, cute and friendly, the whole subject in frame and centered. No "
-            "shading, no grey, no color, no text, no border, no background clutter.")
+# The house style (from the user's example: a cute lion in a jungle scene that fills the page)
+STYLE = ("Cute kawaii cartoon style: a big friendly character with large shiny eyes and a happy smile, in the middle of "
+         "the page, with its scene drawn all around it so the picture fills the whole portrait page edge to edge. "
+         "Clean bold black outlines of even, medium thickness; every shape closed so it can be coloured; large areas "
+         "to colour. {detail}")
+DETAIL = {"young": "Only a few big background elements (ages 2-4).",
+          "kids": "A rich but uncluttered background: trees, big leaves, plants, ground, a few small details.",
+          "older": "A detailed background with more small elements to colour (ages 8-12)."}
+LINE_ART = ("Black and white children's coloring book page: {subject}. " + STYLE +
+            " Pure white inside every shape: no shading, no grey, no hatching, no solid black areas except tiny eyes "
+            "and nose, no text, no letters, no border, no watermark.")
+FLAT_COLOUR = ("Children's colour-by-number picture: {subject}. " + STYLE +
+               " Filled with 5 to 8 bright FLAT colours (no gradients, no shading, no texture), bold black outlines "
+               "between the colour areas, no text, no letters, no border.")
+COVER = ("Bright, colourful children's book cover illustration: {theme}. " + STYLE.format(detail=DETAIL["kids"]) +
+         " Bright flat colours, no text, no letters.")
 
 
-FLAT_COLOUR = ("Simple flat-colour cartoon for a children's colour-by-number page: {subject}. A few big simple parts, "
-               "5 to 8 bright flat colours, no gradients, no shading, no texture, thick black outlines, plain white "
-               "background, the whole subject in frame and centered, no text.")
+def detail_for(age: str) -> str:
+    a = str(age)
+    if any(x in a for x in ("2-4", "3-5", "toddler", "2-", "3-")):
+        return DETAIL["young"]
+    if any(x in a for x in ("8-12", "9-", "10", "11", "12", "teen")):
+        return DETAIL["older"]
+    return DETAIL["kids"]
 
 
 def draw(subject: str, seed: int, cfg: dict, style: str = "line") -> bytes:
-    """One picture from the configured providers (Gemini, then free Pollinations, then the offline model)."""
+    """One picture from the configured providers (Gemini, then free Pollinations, then the offline model).
+    cfg["_style_ref"]: an example picture whose style Gemini copies; cfg["_detail"]: how busy the scene is."""
     from jarvis import video_maker as vm
-    prompt = (FLAT_COLOUR if style == "colour" else LINE_ART).format(subject=subject)
+    prompt = (FLAT_COLOUR if style == "colour" else LINE_ART).format(subject=subject,
+                                                                   detail=cfg.get("_detail") or DETAIL["kids"])
     errors = []
     for prov in vm.picture_order(cfg):
         try:
             if prov == "gemini":
-                return vm.image_gemini(prompt, 768, 1024, cfg.get("gemini_image_model", "gemini-2.5-flash-image"))
+                return vm.image_gemini(prompt, 768, 1024, cfg.get("gemini_image_model", "gemini-2.5-flash-image"),
+                                       ref=cfg.get("_style_ref"))
             if prov == "pollinations":
-                return vm.image_pollinations(prompt, 1024, 1325, seed)
+                return vm.image_pollinations(prompt, 1020, 1360, seed)
             if prov == "local":
                 return vm.image_local(prompt, 768, 1024, seed, cfg)
         except Exception as e:
@@ -132,6 +155,11 @@ def to_line_art(data: bytes):
     from PIL import Image, ImageFilter, ImageOps
     img = Image.open(io.BytesIO(data)).convert("L")
     img = ImageOps.autocontrast(img, cutoff=1)
+    hist = img.histogram()
+    grey = sum(hist[70:191]) / max(1, img.width * img.height)
+    if grey > 0.08:      # clean line art is ~2% grey (soft line edges); shaded or painted pictures are far more
+        raise BookError(f"it came out with grey shading ({grey:.0%} grey), not clean outlines")
+    img = img.filter(ImageFilter.MedianFilter(3))       # drop JPEG specks before deciding black or white
     bw = img.point(lambda v: 0 if v < 170 else 255, "L")
     box = ImageOps.invert(bw).getbbox()               # trim white space around the drawing
     if not box:
@@ -368,7 +396,7 @@ def make_pages(kind: str, plan: dict, age: str, vcfg: dict, folder: Path, draw_f
 
 def make_book(theme: str, router, cfg: dict, folder: Path, pictures: int = 25, age: str = "4-8",
               progress: Callable[[str], None] = lambda m: None, draw_fn=None, kind: str = "coloring",
-              fmt: str = "paperback") -> dict:
+              fmt: str = "paperback", style_image: str = "") -> dict:
     """The whole book. -> {"folder", "files", "pages", "pictures", "skipped", "title", ...}"""
     hit = trademark_in(theme)
     if hit:
@@ -378,7 +406,12 @@ def make_book(theme: str, router, cfg: dict, folder: Path, pictures: int = 25, a
     fmt = fmt if fmt in FORMATS else "printable"
     draw_fn = draw_fn or draw
     n = max(MIN_PICTURES, min(MAX_PICTURES, int(pictures)))
-    vcfg = cfg.get("video") or {}
+    vcfg = {**(cfg.get("video") or {}), "_detail": detail_for(age)}
+    if style_image:
+        try:
+            vcfg["_style_ref"] = Path(style_image).expanduser().read_bytes()
+        except OSError:
+            pass
     progress("planning the pages")
     plan = plan_book(router, theme, n, age, kind)
     folder.mkdir(parents=True, exist_ok=True)
@@ -391,8 +424,7 @@ def make_book(theme: str, router, cfg: dict, folder: Path, pictures: int = 25, a
     art = None
     try:
         from jarvis import video_maker as vm
-        art, _ = vm.make_picture(f"Colorful cheerful children's book cover illustration: {theme}. Bright colors, cute, "
-                                 "no text, no letters", theme, 1024, 1325, 7, vcfg)
+        art, _ = vm.make_picture(COVER.format(theme=theme), theme, 1020, 1360, 7, vcfg)
     except Exception:
         art = None
     extra = answer_pages([a for _, a in answers])

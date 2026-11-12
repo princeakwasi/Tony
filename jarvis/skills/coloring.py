@@ -27,7 +27,9 @@ class MakeColoringBook(Skill):
         "pictures": {"type": "integer", "minimum": 10, "maximum": 50, "default": 25},
         "age": {"type": "string", "default": "4-8"},
         "kind": {"type": "string", "enum": ["coloring", "color_by_number", "activity"], "default": "activity"},
-        "format": {"type": "string", "enum": ["printable", "paperback"], "default": "printable"}},
+        "format": {"type": "string", "enum": ["printable", "paperback"], "default": "printable"},
+        "style_image": {"type": "string", "description": "path of an example picture to copy the drawing STYLE of "
+                                                         "(e.g. a photo the user sent); remembered for next time"}},
         "required": ["theme"]}
     risky = True
     trigger_only = True
@@ -57,8 +59,19 @@ class MakeColoringBook(Skill):
                         "update Tony, which installs it), or make a plain coloring book (kind=coloring) now")
         return None
 
+    def _style(self, style_image: str = "") -> str:
+        """The example picture to draw like: the one given now (remembered), else the last one the user gave."""
+        mem = getattr(self.ctx, "memory", None)
+        if style_image and Path(style_image).expanduser().is_file():
+            if mem is not None:
+                mem.kv_set("coloring:style_image", str(Path(style_image).expanduser()))
+            return str(Path(style_image).expanduser())
+        saved = mem.kv_get("coloring:style_image", "") if mem is not None else ""
+        return saved if saved and Path(saved).is_file() else ""
+
     def run(self, theme: str, pictures: int = 25, age: str = "4-8", kind: str = "activity",
-            format: str = "printable") -> str:
+            format: str = "printable", style_image: str = "") -> str:
+        style_image = self._style(style_image)
         from jarvis.coloring_book import BookError, make_book
         slug = re.sub(r"[^A-Za-z0-9]+", "-", theme).strip("-")[:40] or "coloring-book"
         folder = Path.home() / "Documents" / "Tony Books" / slug
@@ -69,7 +82,7 @@ class MakeColoringBook(Skill):
         def job():
             try:
                 info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age, kind=kind,
-                                 fmt=format)
+                                 fmt=format, style_image=style_image)
             except (BookError, Exception) as e:
                 msg = f"📕 I couldn't finish the coloring book about “{theme}”: {e}"
                 return say(msg, alert=True) if say else None
@@ -88,12 +101,13 @@ class MakeColoringBook(Skill):
 
         if say:
             threading.Thread(target=job, daemon=True, name="coloring-book").start()
-            return (f"Started: your {int(pictures)}-page book about “{theme}”. I'm making it in the "
+            styled = " in the style of your example picture" if style_image else ""
+            return (f"Started: your {int(pictures)}-page book about “{theme}”{styled}. I'm making it in the "
                     "background (about 10-25 minutes) and I'll message you when the files are ready. You can keep "
                     "using me meanwhile.")
         try:                                                            # no way to report later: do it now
             info = make_book(theme, self.ctx.router, self.ctx.config or {}, folder, pictures, age,
-                             progress=channels.progress, kind=kind, fmt=format)
+                             progress=channels.progress, kind=kind, fmt=format, style_image=style_image)
         except BookError as e:
             raise SkillError(str(e)) from e
         return done_message(info)
