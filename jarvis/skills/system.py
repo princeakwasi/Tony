@@ -50,36 +50,22 @@ class OpenUrl(Skill):
 
 class OpenApp(Skill):
     name = "open_app"
-    keywords = "launch start open application program app"
-    description = "Launch a desktop application on the computer, e.g. Spotify, VS Code, calculator, terminal, file manager."
+    keywords = "launch start open application program app whatsapp spotify word excel calculator settings camera"
+    description = ("Open (launch) any app installed on the computer by its name: WhatsApp, Spotify, Word, Excel, "
+                   "Calculator, Settings, Camera, VS Code... (Start-menu apps and Store apps). To close one: close_app.")
+    from jarvis.integrations.apps import APP_WORDS_RE as _APPS
+    triggers = rf"\b(open|launch|start)\b(?! (a |the )?(new )?(tab|folder|file|page|plan|publishing)).{{0,20}}\b{_APPS}\b"
     parameters = {"type": "object", "properties": {"app": {"type": "string", "description": "application name"}}, "required": ["app"]}
 
     def run(self, app: str) -> str:
-        app = app.strip()
-        if not re.fullmatch(r"[\w .+-]{1,60}", app):
-            raise SkillError("invalid application name")
-        system = platform.system()
+        from jarvis.integrations.apps import AppError, open_app
         try:
-            if system == "Darwin":
-                r = subprocess.run(["open", "-a", app], capture_output=True, text=True, timeout=15)
-                if r.returncode:
-                    raise SkillError(f"couldn't open '{app}': {r.stderr.strip()}")
-            elif system == "Windows":
-                os.startfile(app)  # type: ignore[attr-defined]  # resolves PATH and registered App Paths
-            else:
-                candidates = [app, app.lower(), app.lower().replace(" ", "-"), app.lower().replace(" ", "")]
-                exe = next((shutil.which(c) for c in candidates if shutil.which(c)), None)
-                if exe:
-                    subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-                elif shutil.which("gtk-launch"):
-                    r = subprocess.run(["gtk-launch", candidates[2]], capture_output=True, text=True, timeout=15)
-                    if r.returncode:
-                        raise SkillError(f"couldn't find an app called '{app}'")
-                else:
-                    raise SkillError(f"couldn't find an app called '{app}'")
+            found = open_app(app)
+        except AppError as e:
+            raise SkillError(str(e)) from e
         except OSError as e:
             raise SkillError(f"couldn't open '{app}': {e}") from e
-        return f"Opened {app}."
+        return f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
 
 
 def now_string() -> str:

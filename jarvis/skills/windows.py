@@ -94,3 +94,43 @@ class ControlWindow(Skill):
             raise SkillError(f"couldn't {action} {sw.describe(best)}: {e}") from e
         extra = " If it had unsaved work, it's asking on the screen whether to save." if action == "close" else ""
         return f"{WORDS[action]} {sw.describe(best)}.{extra}"
+
+
+class CloseApp(Skill):
+    name = "close_app"
+    description = ("CLOSE (quit) an app completely: all its windows are closed like clicking X (unsaved work still gets "
+                   "its 'save?' question). Apps that keep running in the system tray (WhatsApp, Spotify, Telegram...) "
+                   "are only stopped completely with force=true. Use for 'close WhatsApp', 'quit Spotify', 'close "
+                   "Chrome'. For one window only, use control_window.")
+    keywords = "close quit exit app application program completely shut down stop whatsapp spotify chrome word"
+    from jarvis.integrations.apps import APP_WORDS_RE as _APPS
+    triggers = rf"\b(close|quit|exit|shut)\b.{{0,20}}\b{_APPS}\b|\bforce (close|quit)\b"
+    parameters = {"type": "object", "properties": {
+        "app": {"type": "string", "description": "the app's name, e.g. 'WhatsApp', 'Spotify', 'Word'"},
+        "force": {"type": "boolean", "default": False,
+                  "description": "also stop it if it keeps running in the background (and frozen apps)"}},
+        "required": ["app"]}
+    risky = True                                   # closing can lose work: ask first
+
+    def describe_call(self, args: dict) -> str:
+        return (f"close {args.get('app')} completely" + (" (and force-stop it if it keeps running)" if args.get("force")
+                                                         else " (its windows, like clicking X)"))
+
+    def run(self, app: str, force: bool = False) -> str:
+        from jarvis.integrations.apps import close_app
+        try:
+            res = close_app(app, force=bool(force))
+        except Exception as e:
+            raise SkillError(f"couldn't close {app}: {e}") from e
+        if not res["found"]:
+            return f"{app} isn't open."
+        parts = []
+        if res["windows"]:
+            parts.append(f"closed {res['windows']} window(s) of {app}")
+        if res["stopped"]:
+            parts.append(f"stopped {app} completely")
+        out = ("Done: " + " and ".join(parts) + ".") if parts else f"Asked {app} to close."
+        if res["still_running"]:
+            out += (f" It's still running in the background ({', '.join(res['still_running'])}), e.g. in the system tray "
+                    "or waiting on a 'save?' question. Say 'force close " + app + "' to stop it completely.")
+        return out
