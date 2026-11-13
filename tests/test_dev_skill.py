@@ -25,7 +25,7 @@ def test_writes_a_whole_project_in_one_go(ctx):
         {"path": "README.md", "content": "# Bye Bye Blur\n"}])
     root = home / "Documents" / "Projects" / "Bye-Bye-Blur"
     assert (root / "lib" / "main.dart").read_text() == "void main() {}\n" and "Wrote 3 file(s)" in out
-    assert "NOT built or tested" in out and WriteAppProject.risky
+    assert "NOT run or tested" in out and "build_project" in out and "Claude" not in out and WriteAppProject.risky
 
 
 def test_project_files_cannot_escape_the_project_or_reach_secrets(ctx):
@@ -51,7 +51,12 @@ def test_claude_code_prompt_is_saved_with_the_project(ctx, monkeypatch):
         DraftClaudeCodePrompt(c).run("build it")
 
 
-def test_offered_when_asked_to_build_an_app():
-    for q in ("let's build an app for both android and ios", "make me a website for my blog", "create a game"):
-        assert re.search(WriteAppProject.triggers, q, re.I), q
-    assert not re.search(WriteAppProject.triggers, "what's the weather in Kumasi", re.I)
+def test_build_requests_go_to_the_builder_and_file_writing_only_when_asked():
+    from jarvis.skills.dev import BuildProject
+    for q in ("make me a website for my blog", "create a game", "build a program that renames my photos"):
+        assert re.search(BuildProject.triggers, q, re.I), q
+        assert not re.search(WriteAppProject.triggers, q, re.I), q
+        assert not re.search(DraftClaudeCodePrompt.triggers, q, re.I), q
+    assert re.search(WriteAppProject.triggers, "just write the code files for it", re.I)
+    assert re.search(DraftClaudeCodePrompt.triggers, "give me a prompt for Claude Code", re.I)
+    assert not re.search(BuildProject.triggers, "what's the weather in Kumasi", re.I)
