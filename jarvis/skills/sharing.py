@@ -14,26 +14,74 @@ NO_CHANNEL = ("(I can only send it while you're chatting with me on Telegram or 
               "just saved.)")
 
 
-class SendScreenshot(Skill):
+_sleep = __import__("time").sleep     # tests make waiting instant
+
+
+class SendScreenshot(_FileSkill):
     name = "send_screenshot"
     description = ("Take a screenshot and SEND THE PICTURE to the user (on Telegram as a photo, on the dashboard under the "
-                   "reply). If they name a window or app ('the terminal', 'cmd', 'Chrome', 'the ollama download'), pass it "
-                   "as `window` so ONLY that window is captured; leave it empty for the whole screen. It doesn't describe "
-                   "it: only use look_at_screen if they also ask what's on it.")
-    keywords = "send screenshot screen shot picture of my screen capture show me my screen send it here photo of screen"
-    triggers = (r"\bscreen ?shot\b|\b(snap|capture|grab|send|show)\b.*\bscreen\b|\b(picture|photo|image) of (my|the) "
-                r"screen\b")
+                   "reply). To show them something that isn't open yet, pass `open`: a folder ('Downloads', "
+                   "'C:\\TonyApps'), 'command line' (with `command` to run in it, e.g. 'dir' or 'ipconfig'), a file, or "
+                   "an app; Tony opens it, waits for its window and captures ONLY that window. For a window that's "
+                   "already open, pass `window` ('the terminal', 'Chrome', words from its title). Neither = the whole "
+                   "screen. It doesn't describe it: use look_at_screen only if they also ask what's on it.")
+    keywords = ("send screenshot screen shot picture of my screen capture show me my screen send it here photo of screen "
+                "open folder command line cmd terminal and screenshot it")
+    triggers = (r"\bscreen ?shot\b|\b(snap|capture|grab|send|show)\b.*\bscreen\b|\b(picture|photo|image) of (my|the|that"
+                r"|this) (screen|folder|window|command|terminal)\b")
     parameters = {"type": "object", "properties": {
-        "window": {"type": "string", "description": "only this window: 'terminal', 'cmd', 'chrome', or words from its "
-                                                    "title; empty = whole screen"},
+        "open": {"type": "string", "description": "open this first, then capture its window: a folder name or path, "
+                                                  "'command line', a file path, or an app name"},
+        "command": {"type": "string", "description": "with open='command line': a command to run in it first, e.g. "
+                                                     "'dir C:\\TonyApps' or 'ipconfig'"},
+        "window": {"type": "string", "description": "an already-open window: 'terminal', 'cmd', 'chrome', or words from "
+                                                    "its title"},
+        "wait_seconds": {"type": "number", "default": 2, "minimum": 0, "maximum": 60,
+                         "description": "how long to let it load or the command run before the picture"},
         "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "1 = main screen, 0 = all screens"}}}
 
+    def is_risky(self, args: dict) -> bool:          # running a command is an action: ask first
+        return bool((args.get("command") or "").strip())
+
     def describe_call(self, args: dict) -> str:
+        if args.get("command"):
+            return f"open the command line, run  {args['command']}  in it, and send you a screenshot of that window"
+        if args.get("open"):
+            return f"open {args['open']} and send you a screenshot of its window"
         return f"send you a screenshot of {args.get('window') or 'your screen'}"
 
-    def run(self, window: str = "", monitor: int = 1) -> str:
-        from .vision import grab
-        png, what = grab(window, monitor)
+    def run(self, window: str = "", monitor: int = 1, open: str = "", command: str = "", wait_seconds: float = 2) -> str:
+        from jarvis.integrations import screen_windows as sw
+
+        from .vision import grab, grab_screen
+        if command and not open:
+            open = "command line"
+        if open:
+            from jarvis.integrations.opener import OpenError, open_thing
+            before = {w["hwnd"] for w in sw.list_windows()} if sw.supported() else set()
+            try:
+                got = open_thing(open, command, check_path=self.resolve)
+            except OpenError as e:
+                raise SkillError(f"couldn't open '{open}': {e}") from e
+            wait = max(0.0, min(float(wait_seconds or 0), 60.0)) + (2.0 if command else 0.0)
+            if sw.supported():
+                win = sw.wait_for_window(window or got["find"], before)
+                if win is None:
+                    raise SkillError(f"I opened {got['label']}, but its window didn't appear, so I took no picture "
+                                     "(I won't send the whole screen instead). Try again, or name the window.")
+                sw.bring_to_front(win)
+                _sleep(1.0 + wait)
+                try:
+                    png = sw.capture(win)
+                except Exception as e:
+                    raise SkillError(f"opened {got['label']} but couldn't capture its window: {e}") from e
+                what = f"{got['label']}: just that window, {sw.describe(win)}"
+            else:
+                _sleep(1.5 + wait)
+                png = grab_screen(monitor)
+                what = f"your whole screen, with {got['label']} opened on it (single windows can only be captured on Windows)"
+        else:
+            png, what = grab(window, monitor)
         folder = expand((self.ctx.config or {}).get("python", {}).get("workdir", "~/jarvis-workspace")) / "screenshots"
         folder.mkdir(parents=True, exist_ok=True)
         now = dt.datetime.now()
@@ -48,6 +96,26 @@ class SendScreenshot(Skill):
             return (f"Sent a screenshot of {what} to the user on {where}. Tell them exactly that (whole screen or which "
                     "window); don't describe it unless they asked what's on it.")
         return f"Took a screenshot of {what} and saved it to {path}. {NO_CHANNEL}"
+
+
+class OpenFolder(_FileSkill):
+    name = "open_folder"
+    description = ("Open a folder in File Explorer on the computer so the user can see it ('open my Downloads folder', "
+                   "'open C:\\TonyApps'). To also SEND them a picture of it, use send_screenshot with open=<folder> "
+                   "instead (it opens it and captures that window).")
+    keywords = "open folder file explorer show folder directory downloads documents desktop pictures"
+    triggers = r"\bopen\b.{0,40}\b(folder|directory|file explorer|explorer)\b"
+    parameters = {"type": "object", "properties": {"folder": {"type": "string", "description": "a folder name or path"}},
+                  "required": ["folder"]}
+
+    def run(self, folder: str) -> str:
+        from jarvis.integrations.opener import folder_path, open_folder
+        p = folder_path(folder)
+        if p is None:
+            raise SkillError(f"there's no folder '{folder}' (search_files can find it by name)")
+        p = self.resolve(str(p))
+        open_folder(p)
+        return f"Opened {p} in File Explorer."
 
 
 class SendFileToMe(_FileSkill):

@@ -57,6 +57,11 @@ def grab(window: str = "", monitor: int = 1) -> tuple[bytes, str]:
         raise SkillError("I can only capture a single window on Windows; say if the whole screen is fine")
     wins = sw.list_windows()
     best, hits = sw.match_window(window, wins)
+    if best is None:                     # it may have just been opened: give it a few seconds to appear
+        best = sw.wait_for_window(window, set(), timeout=6)
+        wins = sw.list_windows()
+        if best is not None:
+            hits = [best]
     if best is None:
         names = "; ".join(sw.describe(w) for w in wins[:15]) or "none"
         raise SkillError(f"no open window matches '{window}'. Open windows: {names}. Call again with words from the "

@@ -275,3 +275,36 @@ def capture(w: dict) -> bytes:
     finally:
         if was_min:
             user32.ShowWindow(hwnd, 6)         # SW_MINIMIZE: put it back as it was
+
+
+# ---- opening something and finding ITS window ------------------------------------------------------------------
+
+def bring_to_front(w: dict) -> None:
+    """Restore and raise a window so it's on top for the picture."""
+    if not supported():
+        return
+    user32, _, _ = _api()
+    hwnd = w["hwnd"]
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)                       # SW_RESTORE
+    user32.keybd_event(0x12, 0, 0, 0)                    # a tap of Alt lets a background program raise a window
+    user32.SetForegroundWindow(hwnd)
+    user32.keybd_event(0x12, 0, 2, 0)
+
+
+def wait_for_window(query: str, before: set, timeout: float = 12.0, lister=None, sleep=time.sleep) -> dict | None:
+    """The window that `query` names, preferring one that wasn't open before (`before` = hwnds open then): a folder
+    that was already open just comes back, a new command line is a new window. None if nothing matches in time."""
+    lister = lister or list_windows
+    end = time.monotonic() + timeout
+    best_old = None
+    while True:
+        wins = lister()
+        fresh = [w for w in wins if w["hwnd"] not in before]
+        hit, _ = match_window(query, fresh)
+        if hit is not None:
+            return hit
+        best_old, _ = match_window(query, wins)
+        if time.monotonic() >= end:
+            return best_old
+        sleep(0.4)
