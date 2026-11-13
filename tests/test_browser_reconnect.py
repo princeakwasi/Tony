@@ -131,6 +131,6 @@ def test_agent_tries_again_instead_of_asking_the_user(memory, embedder):
     answer = agent.run("what are my shifts this week?")
     assert "check the schedule yourself" not in answer
     note = llm.calls[1]["messages"][-1]["content"]
-    assert "don't hand the page back" in note
+    assert "don't ask the user to click, open or read" in note
     offered = {t["function"]["name"] for t in llm.calls[1]["tools"]}
     assert {"browser_tabs", "browser_switch_tab", "browser_read"} <= offered

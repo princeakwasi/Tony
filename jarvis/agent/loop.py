@@ -167,7 +167,9 @@ def claims_done(text: str) -> bool:
 
 
 _HAND_BACK = re.compile(
-    r"\b(check|look at|read|open|view) (it|them|that|this|the [\w ]{1,25}?) (yourself|for me)\b"
+    r"\b(click|tap|press|select|scroll|open|type)\b[^.?!\n]{0,40}\byourself\b"
+    r"|\b(could|can|would|will) you (please )?(click|tap|press|select|scroll|open|go to)\b"
+    r"|\b(check|look at|read|open|view) (it|them|that|this|the [\w ]{1,25}?) (yourself|for me)\b"
     r"|\b(could|can|would|will) you (please )?(check|look at|read|look up|copy|paste|send me|type out|tell me|"
     r"let me know)\b[^.?!\n]{0,80}\b(schedule|shifts?|rota|roster|dates?|page|window|tab|site|screen|what (they|it) "
     r"(are|is|says?))\b"
@@ -530,16 +532,18 @@ class Agent:
                     step += 1
                     continue
                 browsing = any(u in BROWSER_TOOLS or u.startswith("browser_") for u in used)
-                if not nudged and (browsing or schedule_turn) and hands_back(answer):
+                if not nudged and (browsing or schedule_turn or used) and hands_back(answer):
                     nudged = True
                     activity.info("turn: reply handed the page back to the user; retrying with the browser")
-                    for name in BROWSER_TOOLS:
+                    for name in BROWSER_TOOLS + ("click_on_screen", "keyboard_input", "send_screenshot"):
                         sk = self.registry.get(name)
                         if sk is not None and name not in known:
                             tools.append(sk.schema())
                             known.add(name)
                     messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
-                        "(System note, not from the user: don't hand the page back to the user to read for you. The "
+                        "(System note, not from the user: don't ask the user to click, open or read anything for you: "
+                        "you can click in ANY window with click_on_screen (and type with keyboard_input), and work on "
+                        "web pages in your own browser with browse_web + browser_click. The "
                         "browser now reconnects by itself, and reopens Tony's Edge window (same sign-ins, last page) "
                         "if it was closed. Try again now: browser_tabs, then browser_switch_tab to their page (or "
                         "browse_web to its address), then browser_read / browser_look. Only if it still fails: tell "

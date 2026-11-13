@@ -219,3 +219,62 @@ class KeyboardInput(Skill):
             raise SkillError(f"couldn't type: {e}") from e
         done = " and ".join(x for x in ((f"typed {len(text)} characters" if text else ""), (f"pressed {keys}" if keys else "")) if x)
         return f"Done: {done} in {target}."
+
+
+class ClickOnScreen(Skill):
+    name = "click_on_screen"
+    description = ("CLICK something Tony can see in any window or on the screen, by describing it: 'the Stats link in "
+                   "the Chrome window', 'the Save button in Word', 'OK in that dialog'. Tony brings the window forward, "
+                   "finds the thing with the vision model and clicks it (double or right click too; scroll to see more). "
+                   "For pages in TONY'S browser use browser_click instead (exact).")
+    keywords = ("click press tap button link icon menu on screen window chrome app dialog ok save stats double click "
+                "right click scroll mouse")
+    triggers = r"\b(click|tap|double[- ]click|right[- ]click|press the|hit the)\b|\bscroll\b.{0,20}\b(down|up)\b"
+    parameters = {"type": "object", "properties": {
+        "target": {"type": "string", "description": "what to click, as seen: 'the Stats link in the left menu'"},
+        "window": {"type": "string", "description": "the window it's in ('chrome', 'blogger', 'word', words from its "
+                                                    "title); empty = the screen"},
+        "monitor": {"type": "integer", "minimum": 1, "default": 1, "description": "screen to look at if no window"},
+        "button": {"type": "string", "enum": ["left", "right"], "default": "left"},
+        "double": {"type": "boolean", "default": False},
+        "scroll": {"type": "integer", "description": "instead of clicking: scroll this many notches (negative = "
+                                                     "down) over the window"}},
+        "required": []}
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        if args.get("scroll"):
+            return f"scroll {'down' if int(args['scroll']) < 0 else 'up'} in {args.get('window') or 'the screen'}"
+        kind = "double-click" if args.get("double") else ("right-click" if args.get("button") == "right" else "click")
+        return f"{kind} {args.get('target')} in {args.get('window') or 'the screen'}"
+
+    def run(self, target: str = "", window: str = "", monitor: int = 1, button: str = "left", double: bool = False,
+            scroll: int = 0) -> str:
+        from jarvis.integrations import control, pointer
+        from jarvis.integrations import screen_windows as sw
+        if scroll:
+            if not sw.supported():
+                raise SkillError("scrolling from here only works on Windows")
+            win, _ = sw.match_window(window, sw.list_windows()) if window else (None, [])
+            if window and win is None:
+                raise SkillError(f"no open window matches '{window}'")
+            x = y = None
+            if win is not None:
+                sw.bring_to_front(win)
+                left, top, right, bottom = sw._rect(win["hwnd"])
+                x, y = (left + right) // 2, (top + bottom) // 2
+            control.scroll(int(scroll), x, y)
+            return f"Scrolled {'down' if int(scroll) < 0 else 'up'} {abs(int(scroll))} notch(es)."
+        if not (target or "").strip():
+            raise SkillError("say what to click, as it looks on the screen")
+        if self.ctx.router is None or not self.ctx.router.chains.get("vision"):
+            raise SkillError("no vision model is set up, so I can't see where to click")
+        try:
+            got = pointer.click_on(self.ctx.router, target, window, monitor, button, double)
+        except pointer.PointerError as e:
+            raise SkillError(str(e)) from e
+        extra = f" The window now shows: “{got['after']}”." if got["after"] else ""
+        warn = (f" ({got['others']} other thing(s) looked similar: check with send_screenshot that it was the right "
+                "one.)" if got["others"] else "")
+        return (f"Clicked “{got['clicked']}” in {got['where']}.{extra}{warn} To show the user the result, use "
+                "send_screenshot with that window.")

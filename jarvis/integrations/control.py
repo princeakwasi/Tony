@@ -209,3 +209,36 @@ def brightness(level: int, runner=subprocess.run) -> str:
     if code != 0:
         raise RuntimeError("this screen doesn't let programs change its brightness (external monitors usually don't)")
     return f"set the brightness to {lvl}%"
+
+
+# ---- mouse ----------------------------------------------------------------------------------------------------------
+
+def click(x: int, y: int, button: str = "left", double: bool = False, sleep=time.sleep) -> None:
+    """Move the mouse to (x, y) on the screen (real pixels, any monitor) and click."""
+    if not WIN:
+        raise RuntimeError("clicking on the screen from here only works on Windows")
+    import ctypes
+    u = ctypes.windll.user32
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)          # same real-pixel coordinates as the screenshots
+    except Exception:
+        pass
+    u.SetCursorPos(int(x), int(y))
+    sleep(0.08)
+    down, up = (0x0008, 0x0010) if button == "right" else (0x0002, 0x0004)
+    for _ in range(2 if double else 1):
+        u.mouse_event(down, 0, 0, 0, 0)
+        sleep(0.04)
+        u.mouse_event(up, 0, 0, 0, 0)
+        sleep(0.08)
+
+
+def scroll(amount: int, x: int | None = None, y: int | None = None) -> None:
+    """Scroll the mouse wheel (positive = up) over (x, y) if given."""
+    if not WIN:
+        raise RuntimeError("scrolling from here only works on Windows")
+    import ctypes
+    u = ctypes.windll.user32
+    if x is not None and y is not None:
+        u.SetCursorPos(int(x), int(y))
+    u.mouse_event(0x0800, 0, 0, int(amount) * 120, 0)
