@@ -16,7 +16,7 @@ from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.system import now_string
 
 from .parsing import StreamGate, coerce_args, parse_arguments, parse_text_tool_calls
-from .prompts import SYSTEM_PROMPT, address_line, memory_block
+from .prompts import SYSTEM_PROMPT, address_line, memory_block, topic_rules
 
 log = logging.getLogger(__name__)
 activity = logging.getLogger("jarvis.activity")
@@ -434,6 +434,7 @@ class Agent:
 
     def _run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         t_start = time.monotonic()
+        wait0, fail0 = getattr(self.router, "waited_total", 0.0), getattr(self.router, "failovers", 0)
         t_llm = t_tools = 0.0
         llm_calls = 0
         saved = self._intercept_secret(user_text)
@@ -475,6 +476,7 @@ class Agent:
                                       address=address_line(getattr(self, "address_as", "")),
                                       memory_block=memory_block(facts, self.summary) + self._learned(user_text),
                                       schedule_block=extra)
+        system += topic_rules(known, user_text)
         history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
@@ -660,7 +662,16 @@ class Agent:
         self.timings.append({"total": round(time.monotonic() - t_start, 1), "prep": round(t_prep, 1), "llm": round(t_llm, 1),
                              "llm_calls": llm_calls, "tools": round(t_tools, 1), "tool_names": list(used),
                              "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role,
-                             "at": time.strftime("%H:%M")})
+                             "at": time.strftime("%H:%M"),
+                             "waited": round(getattr(self.router, "waited_total", 0.0) - wait0, 1),
+                             "failovers": getattr(self.router, "failovers", 0) - fail0,
+                             "prompt_tokens": len(system) // 4 + sum(len(str(m.get("content") or "")) for m in messages[1:]) // 4,
+                             "tools_offered": len(known)})
+        try:
+            from jarvis.speed import save_timing
+            save_timing(self.memory, self.timings[-1])
+        except Exception:
+            log.debug("couldn't save the timing", exc_info=True)
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
                                  "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role})

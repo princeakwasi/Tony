@@ -130,6 +130,8 @@ class Router:
         self.state: dict[str, BackendState] = {}
         self._modes: dict[str, dict[str, list[ChatBackend]]] = {}
         self.mode: str = "online"
+        self.waited_total = 0.0       # seconds spent waiting for busy models (for "why are you slow?")
+        self.failovers = 0            # times a model failed and the next one had to answer
 
     def set_mode(self, mode: str) -> None:
         """Switch between 'online' (cloud models) and 'offline' (local Ollama) at runtime. The swap is visible to
@@ -235,6 +237,7 @@ class Router:
                             st.cooldown_until, st.reason = now + TRANSIENT_COOLDOWN, "unreachable"
                         st.last_error, st.last_error_at = f"{kind}: {error_detail(e)[:140]}", now
                         errors.append(f"{b.label}: {kind}: {error_detail(e)[:160]}")
+                        self.failovers += 1
                         break
             now = self.clock()
             waits = []
@@ -254,6 +257,7 @@ class Router:
             log.info("all providers for %s busy; waiting %.1fs", role, pause)
             self.sleep(pause + 0.05)
             waited += pause + 0.05
+            self.waited_total += pause + 0.05
         quota = [b.label for b in chain if self._budget_wait(b, self._st(b), self.clock()) == float("inf")]
         detail = "\n  ".join(errors + [f"{q}: daily request budget used up" for q in quota]) or "every provider is cooling down"
         err = AllProvidersFailed(f"all providers failed for '{role}':\n  {detail}")

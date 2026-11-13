@@ -68,6 +68,20 @@ class OpenApp(Skill):
         return f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
 
 
+class SpeedReport(Skill):
+    name = "speed_report"
+    description = ("Why Tony is slow, from his own measurements of his recent replies: how long they took, where the time "
+                   "went (AI, waiting for busy free models, tools), which models answered, and what would help.")
+    keywords = "why slow speed fast taking long delay performance lag response time"
+    direct = (r"\bwhy (are|is) (you|tony|he|it) (so |very |that )?(slow|taking (so )?long)|\b(so|very|too) slow\b"
+              r"|\bspeed (report|check|test)\b|\bhow fast are you\b|\bwhy (do|does) (you|tony|he) take so long\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis.speed import recent, report
+        return report(recent(self.ctx.memory)) if self.ctx.memory is not None else "I can't read my timings right now."
+
+
 def now_string() -> str:
     """Injected into the system prompt so the model always knows the date without a tool call."""
     return dt.datetime.now().astimezone().strftime("%A %d %B %Y, %H:%M %Z")

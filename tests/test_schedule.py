@@ -223,7 +223,7 @@ def test_system_prompt_says_act_now_and_ask_only_when_stuck(memory, embedder):
     reg = SkillRegistry.discover(SkillContext(memory=memory), embedder)
     Agent(Router({"chat": [llm], "utility": [ScriptedLLM(['{}'])]}), reg, memory, lambda d: True, learn=False).run("hi")
     system = llm.calls[0]["messages"][0]["content"]
-    assert "DO IT NOW" in system and "ONLY if you truly cannot act" in system
+    assert "do it NOW" in system and "ONLY if you truly can't act" in system
     assert "ask_user" in [t["function"]["name"] for t in llm.calls[0]["tools"]]   # still there for when he's truly stuck
 
 
