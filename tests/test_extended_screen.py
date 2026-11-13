@@ -71,3 +71,44 @@ def test_each_screen_is_sent_as_its_own_picture(screens, tmp_path):
     assert out.startswith("3 screen(s)") and len(sent) == 3 and len(fake.grabbed) == 3
     assert sent[0].startswith("Your main screen") and sent[1].startswith("Your second (extended) screen")
     assert sent[2].startswith("Screen 3")
+
+
+def _send(tmp_path, **kw):
+    from jarvis import channels
+    from jarvis.skills import SkillContext
+    from jarvis.skills.sharing import SendScreenshot
+    sent = []
+    ch = type("C", (), {"send_file": lambda self, p, c="": sent.append(c) or "Telegram", "confirm": lambda s, d: True,
+                        "ask": lambda s, q, o: None})()
+    channels.use(ch)
+    try:
+        out = SendScreenshot(SkillContext(config={"python": {"workdir": str(tmp_path)}})).run(**kw)
+    finally:
+        channels.use(None)
+    return out, sent
+
+
+def test_a_plain_screenshot_with_two_screens_sends_both(screens, tmp_path):
+    screens(2)
+    out, sent = _send(tmp_path)
+    assert len(sent) == 2 and sent[0].startswith("Your main screen") and sent[1].startswith("Your second (extended)")
+
+
+def test_naming_one_screen_sends_only_that_one(screens, tmp_path):
+    screens(2)
+    out, sent = _send(tmp_path, monitor=1)
+    assert len(sent) == 1 and sent[0].startswith("Your main screen")
+    out, sent = _send(tmp_path, monitor=2)
+    assert len(sent) == 1 and sent[0].startswith("Your second (extended)")
+
+
+def test_one_screen_still_one_picture(screens, tmp_path):
+    screens(1)
+    out, sent = _send(tmp_path)
+    assert len(sent) == 1 and sent[0].startswith("Your whole screen") and out.startswith("Sent a screenshot")
+
+
+def test_looking_with_no_screen_named_sees_both(screens):
+    fake = screens(2)
+    png, what = vision.grab("", None)
+    assert what == "all your screens together" and fake.grabbed[-1]["width"] == 3840

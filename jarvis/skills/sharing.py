@@ -40,7 +40,7 @@ class SendScreenshot(_FileSkill):
                          "description": "how long to let it load or the command run before the picture"},
         "each_screen": {"type": "boolean", "default": False,
                         "description": "send every screen as its own picture (for 'all my screens')"},
-        "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "which screen: 1 = the main (laptop) screen, 2 = the second / extended screen (3 = a third), 0 = all screens in one picture"}}}
+        "monitor": {"type": "integer", "minimum": 0, "description": "ONLY if they name one screen: 1 = the main (laptop) screen, 2 = the second / extended screen, 3 = a third, 0 = all in one wide picture. Leave it out otherwise: with two or more screens, every screen is sent"}}}
 
     def is_risky(self, args: dict) -> bool:          # running a command is an action: ask first
         return bool((args.get("command") or "").strip())
@@ -52,13 +52,15 @@ class SendScreenshot(_FileSkill):
             return f"open {args['open']} and send you a screenshot of its window"
         return f"send you a screenshot of {args.get('window') or 'your screen'}"
 
-    def run(self, window: str = "", monitor: int = 1, open: str = "", command: str = "", wait_seconds: float = 2,
-            each_screen: bool = False) -> str:
+    def run(self, window: str = "", monitor: int | None = None, open: str = "", command: str = "",
+            wait_seconds: float = 2, each_screen: bool = False) -> str:
         from jarvis.integrations import screen_windows as sw
 
         from .vision import _SCREENS, grab, grab_screen, screen_name
-        if each_screen and not (open or window):
-            first = grab_screen(1)
+        if not (open or window or command) and (each_screen or monitor is None):
+            first = grab_screen(1)                       # no screen named: every screen, one picture each
+            if _SCREENS["count"] <= 1:
+                return self._send(first, screen_name(1))
             outs = [self._send(first, screen_name(1))]
             for n in range(2, _SCREENS["count"] + 1):
                 outs.append(self._send(grab_screen(n), screen_name(n)))
@@ -87,10 +89,10 @@ class SendScreenshot(_FileSkill):
                 what = f"{got['label']}: just that window, {sw.describe(win)}"
             else:
                 _sleep(1.5 + wait)
-                png = grab_screen(monitor)
-                what = f"{screen_name(monitor)}, with {got['label']} opened on it (single windows can only be captured on Windows)"
+                png = grab_screen(0 if monitor is None else monitor)
+                what = f"{screen_name(0 if monitor is None else monitor)}, with {got['label']} opened on it (single windows can only be captured on Windows)"
         else:
-            png, what = grab(window, monitor)
+            png, what = grab(window, 1 if monitor is None else monitor)
         return self._send(png, what)
 
     def _send(self, png: bytes, what: str) -> str:

@@ -29,7 +29,7 @@ class LookAtScreen(Skill):
         "type": "object",
         "properties": {
             "question": {"type": "string", "default": "Describe what's on the screen in detail, including any visible text."},
-            "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "which screen: 1 = the main (laptop) screen, 2 = the second / extended screen (3 = a third), 0 = all screens in one picture"},
+            "monitor": {"type": "integer", "minimum": 0, "description": "ONLY if they name one screen: 1 = the main (laptop) screen, 2 = the second / extended screen, 3 = a third, 0 = all in one wide picture. Leave it out otherwise: with two or more screens, every screen is sent"},
             "window": {"type": "string", "description": "only this window, e.g. 'terminal', 'chrome', words from its "
                                                         "title; empty = whole screen"},
         },
@@ -41,17 +41,25 @@ class LookAtScreen(Skill):
         target = vision_target(self.ctx.router) if self.ctx.router else "?"
         return f"take a screenshot and send it to {target}"
 
-    def run(self, question: str = "Describe what's on the screen in detail, including any visible text.", monitor: int = 1,
-            window: str = "") -> str:
+    def run(self, question: str = "Describe what's on the screen in detail, including any visible text.",
+            monitor: int | None = None, window: str = "") -> str:
         router = _need_router(self.ctx)
         png, what = grab(window, monitor)
         return f"(Looked at {what}.)\n" + ask_vision(router, question, png)
 
 
-def grab(window: str = "", monitor: int = 1) -> tuple[bytes, str]:
-    """-> (PNG, what it shows in words). With `window`, ONLY that window (never quietly the whole screen)."""
+def grab(window: str = "", monitor: int | None = 1) -> tuple[bytes, str]:
+    """-> (PNG, what it shows in words). With `window`, ONLY that window (never quietly the whole screen).
+    monitor None = every screen (one wide picture when there are two or more)."""
     if not (window or "").strip():
-        png = grab_screen(monitor)
+        if monitor is None:
+            png = grab_screen(1)
+            if _SCREENS["count"] > 1:
+                png, monitor = grab_screen(0), 0
+            else:
+                monitor = 1
+        else:
+            png = grab_screen(monitor)
         return png, screen_name(monitor)
     from jarvis.integrations import screen_windows as sw
     if not sw.supported():
