@@ -29,7 +29,7 @@ class LookAtScreen(Skill):
         "type": "object",
         "properties": {
             "question": {"type": "string", "default": "Describe what's on the screen in detail, including any visible text."},
-            "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "1 = primary, 0 = all monitors"},
+            "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "which screen: 1 = the main (laptop) screen, 2 = the second / extended screen (3 = a third), 0 = all screens in one picture"},
             "window": {"type": "string", "description": "only this window, e.g. 'terminal', 'chrome', words from its "
                                                         "title; empty = whole screen"},
         },
@@ -51,7 +51,8 @@ class LookAtScreen(Skill):
 def grab(window: str = "", monitor: int = 1) -> tuple[bytes, str]:
     """-> (PNG, what it shows in words). With `window`, ONLY that window (never quietly the whole screen)."""
     if not (window or "").strip():
-        return grab_screen(monitor), "your whole screen"
+        png = grab_screen(monitor)
+        return png, screen_name(monitor)
     from jarvis.integrations import screen_windows as sw
     if not sw.supported():
         raise SkillError("I can only capture a single window on Windows; say if the whole screen is fine")
@@ -74,6 +75,19 @@ def grab(window: str = "", monitor: int = 1) -> tuple[bytes, str]:
     return png, f"just the window {sw.describe(best)}{others}"
 
 
+_SCREENS = {"count": 1}       # how many screens the last capture saw
+
+
+def screen_name(monitor: int, count: int | None = None) -> str:
+    """What the picture shows, in words (never 'your whole screen' for just the second one)."""
+    count = _SCREENS["count"] if count is None else count
+    if monitor == 0:
+        return "all your screens together" if count > 1 else "your whole screen"
+    if count <= 1:
+        return "your whole screen"
+    return {1: "your main screen", 2: "your second (extended) screen"}.get(monitor, f"screen {monitor}")
+
+
 def grab_screen(monitor: int = 1) -> bytes:
     """A PNG of the screen (1 = main monitor, 0 = all of them)."""
     try:
@@ -82,7 +96,11 @@ def grab_screen(monitor: int = 1) -> bytes:
 
         with mss.mss() as sct:
             if monitor >= len(sct.monitors):
-                raise SkillError(f"monitor {monitor} not found ({len(sct.monitors) - 1} available)")
+                n = len(sct.monitors) - 1
+                raise SkillError(f"there's no screen {monitor}: Windows sees {n} screen{'' if n == 1 else 's'} right now"
+                                 + (" (is the extended screen plugged in and switched on, and set to 'Extend' in "
+                                    "Windows display settings?)" if n == 1 else ""))
+            _SCREENS["count"] = len(sct.monitors) - 1
             shot = sct.grab(sct.monitors[monitor])
             return mss.tools.to_png(shot.rgb, shot.size)
     except SkillError:

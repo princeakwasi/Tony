@@ -38,7 +38,9 @@ class SendScreenshot(_FileSkill):
                                                     "its title"},
         "wait_seconds": {"type": "number", "default": 2, "minimum": 0, "maximum": 60,
                          "description": "how long to let it load or the command run before the picture"},
-        "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "1 = main screen, 0 = all screens"}}}
+        "each_screen": {"type": "boolean", "default": False,
+                        "description": "send every screen as its own picture (for 'all my screens')"},
+        "monitor": {"type": "integer", "minimum": 0, "default": 1, "description": "which screen: 1 = the main (laptop) screen, 2 = the second / extended screen (3 = a third), 0 = all screens in one picture"}}}
 
     def is_risky(self, args: dict) -> bool:          # running a command is an action: ask first
         return bool((args.get("command") or "").strip())
@@ -50,10 +52,17 @@ class SendScreenshot(_FileSkill):
             return f"open {args['open']} and send you a screenshot of its window"
         return f"send you a screenshot of {args.get('window') or 'your screen'}"
 
-    def run(self, window: str = "", monitor: int = 1, open: str = "", command: str = "", wait_seconds: float = 2) -> str:
+    def run(self, window: str = "", monitor: int = 1, open: str = "", command: str = "", wait_seconds: float = 2,
+            each_screen: bool = False) -> str:
         from jarvis.integrations import screen_windows as sw
 
-        from .vision import grab, grab_screen
+        from .vision import _SCREENS, grab, grab_screen, screen_name
+        if each_screen and not (open or window):
+            first = grab_screen(1)
+            outs = [self._send(first, screen_name(1))]
+            for n in range(2, _SCREENS["count"] + 1):
+                outs.append(self._send(grab_screen(n), screen_name(n)))
+            return f"{len(outs)} screen(s): " + " | ".join(outs)
         if command and not open:
             open = "command line"
         if open:
@@ -79,9 +88,12 @@ class SendScreenshot(_FileSkill):
             else:
                 _sleep(1.5 + wait)
                 png = grab_screen(monitor)
-                what = f"your whole screen, with {got['label']} opened on it (single windows can only be captured on Windows)"
+                what = f"{screen_name(monitor)}, with {got['label']} opened on it (single windows can only be captured on Windows)"
         else:
             png, what = grab(window, monitor)
+        return self._send(png, what)
+
+    def _send(self, png: bytes, what: str) -> str:
         folder = expand((self.ctx.config or {}).get("python", {}).get("workdir", "~/jarvis-workspace")) / "screenshots"
         folder.mkdir(parents=True, exist_ok=True)
         now = dt.datetime.now()
