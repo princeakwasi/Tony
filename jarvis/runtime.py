@@ -68,6 +68,7 @@ class Runtime:
         if self.app.cfg.get("blog", {}).get("auto_sync", True):
             self._start_blog_drip()
         self._start_publish_plan()
+        self._start_school_watch()
         try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
             from jarvis.integrations import google_auth
             from jarvis.skills.google_connect import connected_message
@@ -157,6 +158,39 @@ class Runtime:
 
         self._publish_plan_tick = tick
         threading.Thread(target=loop, daemon=True, name="publish-plan").start()
+        self._stoppers.append(stop.set)
+
+    def _start_school_watch(self, interval: float = 60) -> None:
+        """The optional daily school-portal check (school_portal action=daily): a message only when there's news."""
+        import threading
+
+        from jarvis import school
+
+        stop = threading.Event()
+
+        def tick() -> None:
+            if not school.due_auto_check(self.app.memory):
+                return
+            from jarvis.skills.base import SkillContext
+            skills = getattr(getattr(self.app, "registry", None), "skills", {}) or {}
+            ctx = getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(  # same browser as chats
+                config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            res = school.check(ctx)
+            if res["status"] == "login":
+                self.say("🎓 I tried your daily school-portal check, but it wants you to sign in again: sign in once "
+                         "in my Edge window and I'll read it next time.", alert=False, remember=True)
+            elif res["status"] == "ok" and res["new"]:
+                self.say(school.report(res, only_new=True), alert=True, remember=True)
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    tick()
+                except Exception:
+                    log.exception("school portal check failed")
+
+        self._school_tick = tick
+        threading.Thread(target=loop, daemon=True, name="school-watch").start()
         self._stoppers.append(stop.set)
 
     def _blog_job(self) -> None:
