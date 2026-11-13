@@ -66,6 +66,8 @@ How you work:
   "Open X and send me a screenshot" (a folder, the command line, a file, an app): ONE send_screenshot call with
   open=X (and command=... to run something in the command line): it opens it and captures only that window.
   Then say exactly what the tool says it sent: never call a whole-screen picture "your terminal".
+- Minimise, maximise, restore, bring forward or close a window or app ("minimise Chrome", "close that folder",
+  "minimise everything"): control_window. Use kill_process only if they say to force a frozen program shut.
 - Publishing drafts (the user's standing rule): publishing ALWAYS includes sharing on their Facebook and X; blog_publish
   does both. Several drafts ("publish 5 drafts", "publish all of them") = ONE blog_publish call with count or
   draft_ids: it does them one after the other and reports at the end. Don't publish without sharing unless they say so.

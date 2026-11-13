@@ -97,6 +97,8 @@ def _api():
     sig(u.IsWindow, W.BOOL, W.HWND)
     sig(u.ShowWindow, W.BOOL, W.HWND, ctypes.c_int)
     sig(u.SetForegroundWindow, W.BOOL, W.HWND)
+    sig(u.PostMessageW, W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+    sig(u.IsZoomed, W.BOOL, W.HWND)
     sig(u.GetWindowRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
     sig(u.GetWindowDC, W.HDC, W.HWND)
     sig(u.ReleaseDC, ctypes.c_int, W.HWND, W.HDC)
@@ -308,3 +310,37 @@ def wait_for_window(query: str, before: set, timeout: float = 12.0, lister=None,
         if time.monotonic() >= end:
             return best_old
         sleep(0.4)
+
+
+# ---- minimise / maximise / restore / close -----------------------------------------------------------------------
+
+SW = {"minimize": 6, "maximize": 3, "restore": 9}      # ShowWindow commands
+WM_CLOSE = 0x0010
+SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}   # desktop and taskbar: never
+
+
+def window_action(w: dict, action: str) -> None:
+    """Do one thing to one window. close = ask it politely to close (like clicking X: the app can still ask to save)."""
+    if not supported():
+        raise RuntimeError("controlling windows only works on Windows")
+    user32, _, _ = _api()
+    hwnd = w["hwnd"]
+    if not user32.IsWindow(hwnd):
+        raise RuntimeError("that window has already closed")
+    if action == "close":
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    elif action == "focus":
+        bring_to_front(w)
+    elif action in SW:
+        user32.ShowWindow(hwnd, SW[action])
+        if action != "minimize":
+            bring_to_front(w)
+    else:
+        raise RuntimeError(f"unknown action '{action}'")
+
+
+def is_tony(w: dict) -> bool:
+    """Tony's own windows (his console, his dashboard page): closing them would switch Tony off."""
+    exe = (w.get("exe") or "").lower()
+    title = (w.get("title") or "").lower()
+    return exe in ("python.exe", "pythonw.exe", "py.exe") or bool(re.search(r"\btony\b.*(dashboard|hud)|\bjarvis\b", title))
