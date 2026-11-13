@@ -61,7 +61,7 @@ def test_risky_tool_denied(memory, embedder):
     asked = []
     agent = make_agent(memory, embedder, llm, confirm=lambda d: asked.append(d) or False)
     agent.run("delete everything")
-    assert asked == ["run: rm -rf ~"]
+    assert asked == ["run in Command Prompt:  rm -rf ~"]
     assert "declined" in tool_msgs(llm)[0]["content"]
 
 

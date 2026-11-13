@@ -1,0 +1,221 @@
+"""Doing things on the computer at the user's word: install and uninstall apps, power (lock, sleep, restart, shut down),
+volume and brightness, and typing / key presses into a window. Everything that changes something asks first."""
+from __future__ import annotations
+
+from .base import Skill, SkillError
+
+
+def _winget():
+    from jarvis.integrations import winget
+    if not winget.available():
+        raise SkillError("winget (Windows' app installer) isn't on this computer. It comes with Windows 10/11 as "
+                         "'App Installer' from the Microsoft Store: ask the user to install or update that once")
+    return winget
+
+
+class InstallApp(Skill):
+    name = "install_app"
+    description = ("INSTALL an app/program on the computer (Windows, from Microsoft's winget catalogue and the Store): "
+                   "'install VLC', 'install Zoom', 'get me Python'. Finds the exact package, shows it in the approval, "
+                   "installs it silently. Use instead of telling the user to download installers.")
+    keywords = "install app program software download setup get winget vlc zoom python chrome whatsapp"
+    triggers = r"\b(install|reinstall|download and install)\b(?!.{0,20}\b(tools|update)\b)"
+    parameters = {"type": "object", "properties": {
+        "app": {"type": "string", "description": "the app's name, e.g. 'VLC', 'Zoom', 'Python 3.12', or a winget id"}},
+        "required": ["app"]}
+    risky = True
+
+    def _find(self, app: str) -> dict:
+        wg = _winget()
+        rows = wg.search(app)
+        pkg = wg.pick(app, rows)
+        if pkg is None:
+            raise SkillError(f"I couldn't find an app called '{app}' to install (winget has nothing by that name). "
+                             "Ask the user for the exact name, or the website it comes from")
+        return pkg
+
+    def describe_call(self, args: dict) -> str:
+        try:
+            p = self._find(args.get("app", ""))
+            return (f"install {p['name']} (package {p['id']}, version {p.get('version') or '?'}, from "
+                    f"{p.get('source') or 'winget'})")
+        except SkillError:
+            return f"install {args.get('app')}"
+
+    def run(self, app: str) -> str:
+        pkg = self._find(app)
+        from jarvis import channels
+        channels.progress(f"installing {pkg['name']} (a few minutes)")
+        ok, what = _winget().install(pkg)
+        if not ok:
+            raise SkillError(f"{pkg['name']} wasn't installed: {what}")
+        return f"{pkg['name']} is {what}." + (" You'll find it in the Start menu; say 'open " + pkg["name"] + "'."
+                                              if what == "installed" else "")
+
+
+# what Tony himself runs on: Python (any version), Git (his updates), winget itself
+NEEDED = __import__("re").compile(r"^python\b|^python\.python|^git\b|^git\.git|app installer|desktopappinstaller|"
+                                  r"\bjarvis\b|\btony\b", __import__("re").I)
+
+
+class UninstallApp(Skill):
+    name = "uninstall_app"
+    description = "UNINSTALL (remove) an app/program from the computer: 'uninstall WinRAR', 'remove Zoom'."
+    keywords = "uninstall remove delete app program software get rid of"
+    from jarvis.integrations.apps import APP_WORDS_RE as _APPS
+    triggers = (r"\b(uninstall|un-install)\b|\b(remove|get rid of|delete)\b.{0,30}(\b(app|program|software)\b|"
+                rf"\bfrom (my |the )?(computer|laptop|pc)\b|\b{_APPS}\b)")
+    parameters = {"type": "object", "properties": {"app": {"type": "string", "description": "the installed app's name"}},
+                  "required": ["app"]}
+    risky = True
+
+    def _find(self, app: str) -> dict:
+        wg = _winget()
+        pkg = wg.pick(app, wg.installed(app))
+        if pkg is None:
+            raise SkillError(f"'{app}' isn't in the list of installed apps. Call list_installed_apps to see the exact "
+                             "names, or the user can remove it in Settings > Apps")
+        return pkg
+
+    def describe_call(self, args: dict) -> str:
+        try:
+            p = self._find(args.get("app", ""))
+            return f"UNINSTALL {p['name']} (version {p.get('version') or '?'}) from this computer"
+        except SkillError:
+            return f"uninstall {args.get('app')}"
+
+    def run(self, app: str) -> str:
+        pkg = self._find(app)
+        if NEEDED.search(pkg["name"]) or NEEDED.search(pkg["id"]):
+            raise SkillError(f"{pkg['name']} is something I run on: removing it would break me (or my updates). Tell "
+                             "the user that; if they really want it gone, they can remove it in Settings > Apps")
+        ok, what = _winget().uninstall(pkg)
+        if not ok:
+            raise SkillError(f"{pkg['name']} wasn't removed: {what}")
+        return f"{pkg['name']} is uninstalled."
+
+
+class ListInstalledApps(Skill):
+    name = "list_installed_apps"
+    description = "List the apps installed on the computer (optionally only those matching a name), with versions."
+    keywords = "installed apps programs list software versions which apps are installed"
+    triggers = r"\b(installed|what apps|which apps|what programs)\b"
+    parameters = {"type": "object", "properties": {"filter": {"type": "string", "default": ""}}}
+
+    def run(self, filter: str = "") -> str:
+        rows = _winget().installed(filter)
+        if not rows:
+            return "No installed apps match that." if filter else "I couldn't read the list of installed apps."
+        return "Installed:\n" + "\n".join(f"- {r['name']} {r.get('version', '')}".rstrip() for r in rows[:80]) + (
+            f"\n…and {len(rows) - 80} more" if len(rows) > 80 else "")
+
+
+class ComputerPower(Skill):
+    name = "computer_power"
+    description = ("Lock the computer, put it to sleep, restart or shut it down (with a delay that can be cancelled), "
+                   "sign out, or cancel a pending restart/shutdown.")
+    keywords = "lock sleep restart reboot shut down shutdown turn off power off sign out log off cancel shutdown"
+    triggers = r"\b(lock|sleep|restart|reboot|shut ?down|turn off|power off|sign out|log ?off)\b.{0,25}\b(computer|laptop|pc|it|screen|now|in)\b|\bcancel (the )?(shutdown|restart)\b"
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["lock", "sleep", "restart", "shutdown", "sign_out", "cancel"]},
+        "delay_seconds": {"type": "integer", "minimum": 0, "maximum": 3600, "default": 60,
+                          "description": "restart/shutdown: wait this long first (it can be cancelled meanwhile)"}},
+        "required": ["action"]}
+
+    def is_risky(self, args: dict) -> bool:
+        return args.get("action") in ("sleep", "restart", "shutdown", "sign_out")
+
+    def describe_call(self, args: dict) -> str:
+        a, d = args.get("action"), args.get("delay_seconds", 60)
+        if a in ("restart", "shutdown"):
+            return (f"{'RESTART' if a == 'restart' else 'SHUT DOWN'} the computer in {d} seconds. Unsaved work in "
+                    "open apps may be lost, and I stop too" + (" until the computer starts again" if a == "restart" else ""))
+        if a == "sign_out":
+            return "SIGN OUT of Windows now (open apps close, and I stop)"
+        return f"{a} the computer"
+
+    def run(self, action: str, delay_seconds: int = 60) -> str:
+        from jarvis.integrations import control
+        try:
+            control.power(action, delay_seconds)
+        except Exception as e:
+            raise SkillError(f"couldn't {action}: {e}") from e
+        return {"lock": "Locked the computer.", "sleep": "Putting the computer to sleep now.",
+                "restart": f"The computer restarts in {delay_seconds} seconds (say 'cancel the restart' to stop it).",
+                "shutdown": f"The computer shuts down in {delay_seconds} seconds (say 'cancel the shutdown' to stop it).",
+                "sign_out": "Signing out of Windows.", "cancel": "Cancelled the pending restart/shutdown."}[action]
+
+
+class SoundAndScreen(Skill):
+    name = "sound_and_screen"
+    description = "Change the computer's volume (up, down, mute, set to a %) or the laptop screen's brightness (%)."
+    keywords = "volume louder quieter mute unmute sound brightness screen dim brighter"
+    triggers = r"\b(volume|louder|quieter|mute|unmute|brightness|brighter|dimmer|dim the screen)\b"
+    parameters = {"type": "object", "properties": {
+        "what": {"type": "string", "enum": ["volume", "brightness"]},
+        "action": {"type": "string", "enum": ["up", "down", "mute", "set"], "default": "set"},
+        "level": {"type": "integer", "minimum": 0, "maximum": 100, "description": "for set: 0-100"}},
+        "required": ["what"]}
+
+    def run(self, what: str, action: str = "set", level: int | None = None) -> str:
+        from jarvis.integrations import control
+        try:
+            if what == "brightness":
+                if level is None:
+                    raise ValueError("say the brightness level (0-100)")
+                return control.brightness(level).capitalize() + "."
+            return control.volume(action, level).capitalize() + "."
+        except Exception as e:
+            raise SkillError(str(e)) from e
+
+
+class KeyboardInput(Skill):
+    name = "keyboard_input"
+    description = ("Type text or press keys in a window, as if on the keyboard: 'type hello in Notepad', 'press "
+                   "ctrl+s in Word', 'press enter'. Brings the named window to the front first.")
+    keywords = "type text write into press key keyboard shortcut ctrl enter save hotkey"
+    triggers = r"\b(type|write|press|hit)\b.{0,40}\b(in|into|on|key|keys|enter|ctrl|alt|shift|tab|esc)\b"
+    parameters = {"type": "object", "properties": {
+        "window": {"type": "string", "description": "the window to type into (app or words from its title); empty = "
+                                                    "the one in front"},
+        "text": {"type": "string", "description": "text to type"},
+        "keys": {"type": "string", "description": "keys to press after the text, e.g. 'enter', 'ctrl+s', 'alt+f4'"}}}
+    risky = True
+
+    def describe_call(self, args: dict) -> str:
+        bits = []
+        if args.get("text"):
+            bits.append(f"type “{str(args['text'])[:80]}”")
+        if args.get("keys"):
+            bits.append(f"press {args['keys']}")
+        return " and ".join(bits or ["press nothing"]) + f" in {args.get('window') or 'the window in front'}"
+
+    def run(self, window: str = "", text: str = "", keys: str = "") -> str:
+        import time
+
+        from jarvis.integrations import control
+        from jarvis.integrations import screen_windows as sw
+        if not (text or keys):
+            raise SkillError("say what to type or which keys to press")
+        target = "the window in front"
+        if window:
+            if not sw.supported():
+                raise SkillError("typing into a window only works on Windows")
+            best, _ = sw.match_window(window, sw.list_windows())
+            if best is None:
+                raise SkillError(f"no open window matches '{window}' (open it first with open_app)")
+            if sw.is_tony(best):
+                raise SkillError("that's my own window: I won't type into it")
+            sw.bring_to_front(best)
+            time.sleep(0.6)
+            target = sw.describe(best)
+        try:
+            if text:
+                control.type_text(text)
+            for combo in [k for k in (keys or "").split(",") if k.strip()]:
+                control.press(combo.strip())
+                time.sleep(0.2)
+        except Exception as e:
+            raise SkillError(f"couldn't type: {e}") from e
+        done = " and ".join(x for x in ((f"typed {len(text)} characters" if text else ""), (f"pressed {keys}" if keys else "")) if x)
+        return f"Done: {done} in {target}."
