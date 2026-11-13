@@ -200,6 +200,28 @@ def offers_tool_instead(text: str, tools: set[str]) -> str | None:
     return None
 
 
+CAN_DO = [   # what a refusal talks about -> the tools that do exactly that
+    (r"\b(click|tap|press|button|link|scroll|mouse)\b", ["click_on_screen", "keyboard_input", "send_screenshot"]),
+    (r"\b(type|typing|keyboard|key ?press|shortcut)\b", ["keyboard_input"]),
+    (r"\b(install|uninstall|software|program)\b", ["install_app", "uninstall_app"]),
+    (r"\b(powershell|command prompt|cmd|terminal|command line|run (a|the|this) command)\b", ["run_shell"]),
+    (r"\b(screen ?shot|screen|monitor|display)\b", ["send_screenshot", "look_at_screen"]),
+    (r"\b(window|minimi[sz]e|maximi[sz]e)\b", ["control_window"]),
+    (r"\b(open|launch|close|quit)\b.{0,20}\b(app|application|program)\b", ["open_app", "close_app"]),
+    (r"\b(restart|shut ?down|lock|sleep|volume|brightness)\b", ["computer_power", "sound_and_screen"]),
+    (r"\b(tab|tabs)\b", ["browser_switch_tab", "browser_tabs"]),
+]
+
+
+def refused_tools(text: str) -> list[str]:
+    """The tools that do what a refusal says can't be done ('I can't click...' -> click_on_screen ...)."""
+    out: list[str] = []
+    for pat, names in CAN_DO:
+        if re.search(pat, text or "", re.I):
+            out += [n for n in names if n not in out]
+    return out
+
+
 def nudge_note(answer: str, more: list[str]) -> str:
     if promises_retry(answer):
         return ("(System note, not from the user: you said you'd try again or asked them to wait, but nothing happens "
@@ -224,7 +246,8 @@ def nudge_note(answer: str, more: list[str]) -> str:
                 "wants...' (e.g. 'User wants each blog post to cover one story only, no unrelated news'). If a tool can "
                 "do what they asked right now (fix a draft, redo something), do that too. Then say in one sentence what "
                 "you saved and did.)")
-    what = ("You said you can't, but you have many tools; more are offered now" if says_cant(answer)
+    what = ("You said you can't, but you CAN: you control the user's computer (clicking, typing, installing, "
+            "commands, windows, screenshots); the tools for it are offered now" if says_cant(answer)
             else "You said you'd do it but called no tool, so nothing happened")
     return (f"(System note, not from the user: {what}" + (f" (new: {', '.join(more)})" if more else "") + ". "
             "Do the user's request NOW by calling the right tool, then say in one sentence what you did. Only if no tool "
@@ -560,6 +583,10 @@ class Agent:
                     # the few offered. Offer many more and make it act, once.
                     nudged = True
                     extra = [sk for sk in self.registry.select(user_text, 12 if lean else 18) if sk.name not in known]
+                    for name in reversed(refused_tools(f"{user_text}\n{answer}")):   # the ability it denied, first
+                        sk = self.registry.get(name)
+                        if sk is not None and name not in known:
+                            extra = [sk] + [e for e in extra if e.name != name]
                     if self.registry.get("remember") and "remember" not in known and promises_future(answer):
                         extra.insert(0, self.registry.get("remember"))
                     for sk in extra:
