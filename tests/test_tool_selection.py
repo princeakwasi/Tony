@@ -46,7 +46,7 @@ COMMANDS = [
  ("download any song and play it", "download_free_music"), ("download the song on this page", "browser_download"),
  ("go to a free music website and download a song", "download_free_music"), ("download sarkodie song to the machine", "download_free_music"), ("pause the music", "media_control"), ("turn the volume up", "media_control"),
  ("what's on my screen", "look_at_screen"), ("take a screenshot of my screen", "look_at_screen"),
- ("how much battery do I have", "system_status"), ("why is my laptop slow", "top_processes"), ("close chrome", "kill_process"),
+ ("how much battery do I have", "system_status"), ("why is my laptop slow", "top_processes"), ("close chrome", "close_app"), ("force quit chrome, it is frozen", "kill_process"),
  ("am I connected to the internet", "network_status"), ("copy this to my clipboard", "copy_to_clipboard"),
  ("write a blog post about tithing", "blog_draft_post"), ("publish the draft", "blog_publish"), ("how many drafts are waiting", "blog_draft_count"), ("what is the daily limit for drafts", "blog_queue_status"),
  ("how much have I earned from adsense", "adsense_earnings"), ("post this on facebook", "share_to_facebook_page"), ("tweet this", "share_to_x"),

@@ -99,30 +99,55 @@ class BrowserTabs(Skill):
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
+        from jarvis.integrations import desktop_tabs
+        from jarvis.integrations import screen_windows as sw
+        err, tabs = "", []
         try:
             tabs = _browser(self.ctx).tabs()
         except BrowserError as e:
-            raise SkillError(str(e)) from e
-        if not tabs:
-            return "No tabs are open."
-        return "Open tabs:\n" + "\n".join(f"{t['n']}. {t['title']} — {t['url']}" for t in tabs) + UNTRUSTED
+            err = str(e)
+        others = desktop_tabs.describe_windows() if sw.supported() else []
+        out = ("Tabs in Tony's browser:\n" + "\n".join(f"{t['n']}. {t['title']} — {t['url']}" for t in tabs)
+               if tabs else ("Tony's browser has no tabs open." if not err else f"(Tony's browser: {err})"))
+        if others:
+            out += ("\n\nThe user's own browser windows (only the tab in front shows; browser_switch_tab can step "
+                    "through their other tabs):\n" + "\n".join(f"- {o}" for o in others))
+        if err and not others:
+            raise SkillError(err)
+        return out + UNTRUSTED
 
 
 class BrowserSwitchTab(Skill):
     name = "browser_switch_tab"
     triggers = TRIGGERS
-    description = ("Go to one of the open tabs (by its number from browser_tabs, or words from its title/address) and read "
-                   "it. After this, browser_read/browser_click/browser_type work in that tab.")
+    description = ("FIND and switch to a browser tab: by number ('3', 'the second tab', 'the last tab') or by what it is "
+                   "('my Gmail tab', 'the Blogger one', words from its title/address), and read it. Looks in Tony's "
+                   "browser first, then steps through the tabs of the user's own Chrome/Edge windows. After switching "
+                   "in Tony's browser, browser_read/browser_click/browser_type work in that tab.")
     keywords = "browser switch go to tab open that tab focus tab gmail tab youtube tab edge"
     parameters = {"type": "object", "properties": {"tab": {"type": "string", "description": "tab number or words from its title"}},
                   "required": ["tab"]}
 
     def run(self, tab: str) -> str:
+        from jarvis.integrations import desktop_tabs
+        from jarvis.integrations import screen_windows as sw
         try:
             r = _browser(self.ctx).switch(tab)
+            return f"Tab {r['n']}: " + show(r, mode=_mode(self.ctx))
         except BrowserError as e:
-            raise SkillError(str(e)) from e
-        return f"Tab {r['n']}: " + show(r, mode=_mode(self.ctx))
+            first_err = str(e)
+        if sw.supported():                       # not in Tony's browser: look in the user's own browser windows
+            try:
+                got = desktop_tabs.switch_to(tab)
+            except Exception as e:
+                got, first_err = None, f"{first_err}; and stepping through your browser windows failed: {e}"
+            if got:
+                return (f"Brought the tab “{got['title']}” to the front in the user's own {got['browser']} window. That "
+                        "browser isn't Tony's, so its page can't be read or clicked by number: see it with "
+                        f"look_at_screen / send_screenshot window='{got['browser'].lower()}', type or press keys with "
+                        "keyboard_input, or open its address in Tony's browser with browse_web to work in it fully.")
+            first_err += " It isn't in the user's own browser windows either."
+        raise SkillError(first_err)
 
 
 class BrowserRead(Skill):

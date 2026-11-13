@@ -168,7 +168,7 @@ def list_windows() -> list[dict]:
                     exe = psutil.Process(pid.value).name()
                 except Exception:
                     pass
-            out.append({"hwnd": hwnd, "title": title.value, "class": cls.value, "exe": exe,
+            out.append({"hwnd": hwnd, "title": title.value, "class": cls.value, "exe": exe, "pid": pid.value,
                         "minimized": bool(user32.IsIconic(hwnd))})
         except Exception:
             pass

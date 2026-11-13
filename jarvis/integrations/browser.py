@@ -345,14 +345,63 @@ def op_tabs(ctx) -> list[dict]:
     return out
 
 
-def find_tab(tabs: list[dict], which: str) -> int:
-    """'3' -> tab 3; otherwise the first tab whose title or address contains the words. -> index into ctx.pages"""
+SITE_WORDS = {   # what people call a site -> words found in its address
+    "gmail": "mail.google", "email": "mail", "mail": "mail", "youtube": "youtube", "facebook": "facebook",
+    "fb": "facebook", "whatsapp": "web.whatsapp", "instagram": "instagram", "twitter": "x.com", "x": "x.com",
+    "blogger": "blogger", "blog": "blogger", "drive": "drive.google", "docs": "docs.google", "sheets": "docs.google",
+    "calendar": "calendar.google", "maps": "google.com/maps", "linkedin": "linkedin", "chatgpt": "chatgpt",
+    "claude": "claude.ai", "github": "github", "outlook": "outlook", "portal": "portal", "moodle": "moodle",
+    "canvas": "canvas", "classroom": "classroom.google", "netflix": "netflix", "spotify": "spotify",
+    "tiktok": "tiktok", "telegram": "web.telegram", "amazon": "amazon", "jumia": "jumia", "adsense": "adsense"}
+TAB_STOP = {"tab", "tabs", "the", "my", "a", "an", "to", "go", "switch", "open", "find", "page", "one", "that", "this",
+            "on", "in", "with", "where", "of", "please", "sir", "browser", "window", "chrome", "edge", "site", "website",
+            "show", "me", "and", "it", "is", "has", "use", "work", "operate", "select", "click"}
+ORDINALS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5,
+            "5th": 5, "sixth": 6, "6th": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+
+
+def tab_score(which: str, title: str, url: str = "") -> int:
+    """How well a tab fits what the user called it ('my gmail tab', 'the blogger one', 'the cedi article'). 0 = no."""
+    words = [w for w in re.findall(r"[a-z0-9.+#-]+", (which or "").lower()) if w not in TAB_STOP and len(w) >= 2]
+    t, u = (title or "").lower(), (url or "").lower()
+    host = re.sub(r"^https?://(www\.)?", "", u).split("/")[0]
+    s = 0
+    for w in words:
+        site = SITE_WORDS.get(w)
+        if site and site in u:
+            s += 5
+        if re.search(rf"\b{re.escape(w)}", t):
+            s += 3
+        if w in host:
+            s += 3
+        elif len(w) >= 4 and w in u:
+            s += 1
+    return s
+
+
+def ordinal_tab(which: str, count: int) -> int | None:
+    """'3', 'tab 3', 'the second tab', 'the last one' -> index, else None."""
     w = str(which).strip().lower()
-    if w.isdigit() and 1 <= int(w) <= len(tabs):
-        return int(w) - 1
-    for i, t in enumerate(tabs):
-        if w and (w in t["title"].lower() or w in t["url"].lower()):
-            return i
+    m = re.fullmatch(r"(?:tab\s*)?#?(\d{1,3})(?:st|nd|rd|th)?(?:\s*tab)?", w)
+    if m and 1 <= int(m.group(1)) <= count:
+        return int(m.group(1)) - 1
+    if re.search(r"\blast\b", w) and count:
+        return count - 1
+    for word, n in ORDINALS.items():
+        if re.search(rf"\b{word}\b", w) and n <= count:
+            return n - 1
+    return None
+
+
+def find_tab(tabs: list[dict], which: str) -> int:
+    """'3' / 'the second tab' / 'my gmail tab' / words from its title or address -> index into ctx.pages"""
+    i = ordinal_tab(which, len(tabs))
+    if i is not None:
+        return i
+    scored = [(tab_score(which, t["title"], t["url"]), -k, k) for k, t in enumerate(tabs)]
+    best = max(scored, default=(0, 0, 0))
+    if best[0] > 0:
+        return best[2]
     raise BrowserError(f"no tab matches '{which}'. Open tabs: " + "; ".join(f"{t['n']}. {t['title']}" for t in tabs))
 
 
