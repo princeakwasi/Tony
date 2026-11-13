@@ -102,6 +102,8 @@ SECRET_SHAPES = [   # (setting name, what the key looks like)
     ("NVIDIA_API_KEY", r"\bnvapi-[A-Za-z0-9_-]{30,}"),
     ("GITHUB_TOKEN", r"\bgithub_pat_[A-Za-z0-9_]{40,}|\bghp_[A-Za-z0-9]{30,}"),
     ("GEMINI_API_KEY", r"\bAIza[A-Za-z0-9_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}"),
+    # Mistral keys have no prefix (32 letters/digits): only recognised next to the word "mistral"
+    ("MISTRAL_API_KEY", r"(?i)\bmistral\b[^\n]{0,40}?(?<![A-Za-z0-9])([A-Za-z0-9]{32})(?![A-Za-z0-9])"),
 ]
 
 
@@ -111,7 +113,7 @@ def find_secret(text: str) -> tuple[str, str] | None:
     for name, pat in SECRET_SHAPES:
         m = _re.search(pat, text or "")
         if m:
-            return name, m.group(0)
+            return name, (m.group(1) if m.re.groups else m.group(0))
     return None
 
 
@@ -125,7 +127,8 @@ def not_a_key(value: str) -> str | None:
         return "that looks like a file path or web address, not a key"
     if len(v.split()) >= 4:
         return "that looks like a sentence, not a key"
-    if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN", "CEREBRAS_API_KEY"):
+    if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN", "CEREBRAS_API_KEY",
+                     "MISTRAL_API_KEY", "NVIDIA_API_KEY"):
         return "that's the name of the setting, not the key"
     return None
 
