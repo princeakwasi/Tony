@@ -8,8 +8,11 @@ How a build goes (a fixed harness; the AI only writes and repairs Dart code):
   2. The model returns JSON: the Dart files under lib/ and the pub packages it needs. Packages are added with
      `flutter pub add`, so versions always resolve.
   3. `flutter analyze` (seconds) finds code errors; the model repairs them, a few rounds at most.
-  4. `flutter build apk` (minutes). If it fails, the error goes back to the model for one or two repairs.
-  5. The APK is copied to the Desktop and Tony says so. If he can't get it to build, he says why.
+  4. `flutter build apk` (minutes). A failure is DIAGNOSED from Gradle's "What went wrong" block: build-environment
+     problems get their known fix (memory limit, Java 17, SDK levels, licences, locks, caches, downloads, lint, an
+     outdated package) and the build runs again; Dart errors go back to the model; anything else goes to the model
+     with the Android build files it may edit (a short allowed list). No outside tool is needed.
+  5. The APK is copied to the Desktop and Tony says so. If he can't get it to build, he says why and what he tried.
 
 Only Android: iPhone apps can only be compiled on a Mac. Paths: the toolkit must live in a folder WITHOUT spaces
 (Flutter refuses otherwise), so on Windows it defaults to C:\\TonyTools and projects to C:\\TonyApps.
@@ -187,6 +190,35 @@ def _extract(archive: Path, into: Path) -> None:
 
 # ---- one-time setup --------------------------------------------------------------------------
 
+def own_jdk(cfg: dict) -> Path:
+    return tools_dir(cfg) / "jdk"
+
+
+def install_jdk17(cfg: dict, say: Callable[[str], None] = print) -> Path:
+    """Tony's own Java 17 (the version Flutter's Android builds are made for), in the tools folder."""
+    t = tools_dir(cfg)
+    system = {"Windows": "windows", "Darwin": "mac", "Linux": "linux"}.get(platform.system(), "linux")
+    say("Downloading Java 17 (about 190 MB)...")
+    arch = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    url = f"https://api.adoptium.net/v3/binary/latest/17/ga/{system}/{arch}/jdk/hotspot/normal/eclipse"
+    archive = t / ("jdk.zip" if WIN else "jdk.tar.gz")
+    t.mkdir(parents=True, exist_ok=True)
+    download(url, archive, say)
+    tmp = t / "jdk-unpack"
+    shutil.rmtree(tmp, ignore_errors=True)
+    _extract(archive, tmp)
+    inner = next((p for p in tmp.iterdir() if p.is_dir()), None)
+    if inner is None:
+        raise AppBuildError("the Java download didn't unpack properly; run this again")
+    if system == "mac" and (inner / "Contents" / "Home").is_dir():
+        inner = inner / "Contents" / "Home"
+    shutil.rmtree(own_jdk(cfg), ignore_errors=True)
+    shutil.move(str(inner), str(own_jdk(cfg)))
+    shutil.rmtree(tmp, ignore_errors=True)
+    archive.unlink(missing_ok=True)
+    return own_jdk(cfg)
+
+
 def setup(cfg: dict, say: Callable[[str], None] = print) -> bool:
     """Install everything needed to build Android apps. Safe to run again: finished steps are skipped."""
     t = tools_dir(cfg)
@@ -211,23 +243,7 @@ def setup(cfg: dict, say: Callable[[str], None] = print) -> bool:
 
     # 2. Java (only if this computer has none that's new enough)
     if java_home(cfg) is None:
-        say("2/4 Downloading Java 17 (about 190 MB)...")
-        arch = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-        url = f"https://api.adoptium.net/v3/binary/latest/17/ga/{system}/{arch}/jdk/hotspot/normal/eclipse"
-        archive = t / ("jdk.zip" if WIN else "jdk.tar.gz")
-        download(url, archive, say)
-        tmp = t / "jdk-unpack"
-        shutil.rmtree(tmp, ignore_errors=True)
-        _extract(archive, tmp)
-        inner = next((p for p in tmp.iterdir() if p.is_dir()), None)
-        if inner is None:
-            raise AppBuildError("the Java download didn't unpack properly; run this again")
-        if system == "mac" and (inner / "Contents" / "Home").is_dir():
-            inner = inner / "Contents" / "Home"
-        shutil.rmtree(t / "jdk", ignore_errors=True)
-        shutil.move(str(inner), str(t / "jdk"))
-        shutil.rmtree(tmp, ignore_errors=True)
-        archive.unlink(missing_ok=True)
+        install_jdk17(cfg, say)
     else:
         say("2/4 Java: already on this computer.")
 
@@ -269,6 +285,9 @@ def setup(cfg: dict, say: Callable[[str], None] = print) -> bool:
     left = missing(cfg)
     if left:
         raise AppBuildError("still missing after setup: " + ", ".join(left))
+    jh = java_home(cfg)
+    if jh:   # Flutter prefers Android Studio's Java over JAVA_HOME: pin the one we checked
+        run([flutter_bin(cfg), "config", "--jdk-dir", str(jh)], cfg, timeout=300)
     say(f"Done. Tony can now build Android apps (tools are in {t}).")
     return True
 
@@ -303,7 +322,7 @@ Errors from `{stage}`:
 Return JSON only, in the same shape as before, containing EVERY file under lib/ in full (not just the changed ones):
 {{"dependencies": ["all pub packages imported"], "files": {{"lib/main.dart": "full corrected source", ...}}}}
 Fix the reported errors properly (don't delete features to hide them). If a package is the problem, replace it with
-plain Flutter code or a well-known package."""
+plain Flutter code or a well-known package.{avoid}"""
 
 
 def parse_code(text: str) -> dict | None:
@@ -357,12 +376,298 @@ def error_lines(output: str, limit: int = 60) -> str:
     return "\n".join(keep[:limit]) or "\n".join(lines[-40:])
 
 
+# ---- reading a failed build ---------------------------------------------------------------------
+
+def failure_text(output: str, limit: int = 45) -> str:
+    """What actually went wrong: Gradle's whole "What went wrong" block(s), Dart/Kotlin error lines, and Flutter's own
+    error lines. (Keeping only the line that SAYS "What went wrong" hid the reason from everyone.)"""
+    lines = (output or "").splitlines()
+    picked: list[str] = []
+    i = 0
+    while i < len(lines):
+        if re.match(r"\s*\*\s*What went wrong", lines[i]):
+            j = i + 1
+            while j < len(lines) and not re.match(r"\s*\*\s*(Try|Get more help|Exception is)\b", lines[j]):
+                if lines[j].strip():
+                    picked.append(lines[j].rstrip())
+                j += 1
+            i = j
+            continue
+        ln = lines[i]
+        if re.search(r"(lib[/\\][^\s:]+\.dart:\d+:\d+: ?Error)|^\s*e: |^\s*Error: |\berror: |\[!\]|^ERROR:|"
+                     r"Because .* depends on|version solving failed|No space left|not enough space", ln):
+            picked.append(ln.rstrip())
+        i += 1
+    picked = [p for p in dict.fromkeys(picked) if p.strip()]
+    return "\n".join(picked[:limit]) or error_lines(output, limit)
+
+
+_KINDS = [   # (kind, pattern): checked in this order
+    ("disk", r"No space left on device|not enough space on the disk|There is not enough space"),
+    ("dart", r"lib[/\\][^\s:]+\.dart:\d+:\d+: ?Error|compileFlutterBuildRelease|Dart compiler exited"),
+    ("memory", r"OutOfMemoryError|Java heap space|Metaspace|GC overhead limit|daemon disappeared|daemon has terminated|"
+               r"Could not reserve enough space|insufficient memory|paging file is too small|Native memory allocation"),
+    ("java", r"Unsupported class file major version|incompatible with Java|requires Java \d+|Java \d+ (is|or higher)|"
+             r"Inconsistent JVM-target|JVM target compatibility|compiled by a more recent version of the Java|"
+             r"Could not open cp_settings|BUG! exception in phase|Unsupported Java|invalid source release"),
+    ("license", r"licen[cs]es? (for|have) .{0,80}not (been )?accepted|You have not accepted the licen"),
+    ("lock", r"Timeout waiting to lock|currently in use by another Gradle|Gradle could not start your build|"
+             r"Could not create service of type|it is currently in use"),
+    ("cache", r"Could not read workspace metadata|zip END header not found|error in opening zip file|invalid (LOC|CEN) "
+              r"header|Corrupt(ed)? |is not a valid zip|Could not read .{0,60}\.bin|Unable to delete directory|"
+              r"Failed to transform|Could not isolate"),
+    ("sdk", r"minSdkVersion \d+ cannot be smaller than version \d+|requires a higher minSdkVersion|"
+            r"compile against version \d+|compileSdk(Version)? (of )?\d+ or (later|higher)|minCompileSdk|"
+            r"requires Android NDK|NDK version|ndkVersion|requires compileSdk"),
+    ("plugin", r"Namespace not specified|package attribute .{0,40}is (no longer|not) supported|"
+               r"A problem occurred (configuring|evaluating) project ':(?!app\b)[\w-]+'|"
+               r"Execution failed for task ':(?!app:)[\w-]+:"),
+    ("lint", r"lintVital\w*Release|Lint found fatal errors"),
+    ("network", r"Could not (resolve|download|GET|HEAD|get resource)|Read timed out|Connect(ion)? timed out|"
+                r"Connection (reset|refused)|Remote host terminated|Unknown host|No such host|handshake|PKIX|"
+                r"unable to find valid certification|Network is unreachable|Failed to download|SocketException"),
+]
+
+
+def diagnose(output: str) -> dict:
+    """-> {"kind", "text", ...details}. kind: disk, dart, memory, java, license, lock, cache, sdk, plugin, lint,
+    network or unknown."""
+    text = failure_text(output)
+    hay = (output or "")[-60000:]
+    for kind, pat in _KINDS:
+        if re.search(pat, hay, re.I):
+            d = {"kind": kind, "text": text}
+            if kind == "sdk":
+                mins = [int(x) for x in re.findall(r"cannot be smaller than version (\d+)|minSdkVersion (?:of )?(\d+)",
+                                                   hay) for x in x if x]
+                comps = [int(x) for x in re.findall(r"compile against version (\d+)|compileSdk(?:Version)? (?:of )?(\d+)"
+                                                    r"|minCompileSdk[^\d]{0,20}(\d+)", hay) for x in x if x]
+                ndk = re.findall(r"(\d{2}\.\d+\.\d{4,})", hay)
+                d.update(min_sdk=max(mins) if mins else None, compile_sdk=max(comps) if comps else None,
+                         ndk=max(ndk, key=lambda v: [int(p) for p in v.split(".")]) if ndk else None)
+            if kind == "plugin":
+                m = re.search(r"project ':([\w-]+)'|task ':([\w-]+):", hay)
+                d["package"] = (m.group(1) or m.group(2)) if m else None
+            return d
+    return {"kind": "unknown", "text": text}
+
+
+# ---- fixing the build environment (no AI needed) -----------------------------------------------------
+
+def _app_gradle(project: Path) -> Path | None:
+    for name in ("build.gradle.kts", "build.gradle"):
+        p = project / "android" / "app" / name
+        if p.is_file():
+            return p
+    return None
+
+
+def _set_android_value(text: str, key: str, value: str, kts: bool) -> str:
+    """Set minSdk / compileSdk / ndkVersion in the app's android { } block (Groovy or Kotlin script)."""
+    names = {"minSdk": r"minSdk(?:Version)?", "compileSdk": r"compileSdk(?:Version)?", "ndkVersion": r"ndkVersion"}[key]
+    line = f"{key} = {value}" if kts else f"{key} {value}"
+    pat = re.compile(rf"^(\s*){names}\b\s*=?\s*[^\n]*$", re.M)
+    if pat.search(text):
+        return pat.sub(lambda m: m.group(1) + line, text, count=1)
+    return re.sub(r"(android\s*\{\s*\n)", lambda m: m.group(1) + f"    {line}\n", text, count=1)
+
+
+def set_sdk_levels(project: Path, min_sdk: int | None = None, compile_sdk: int | None = None,
+                   ndk: str | None = None) -> list[str]:
+    f = _app_gradle(project)
+    if f is None:
+        return []
+    kts, text, done = f.suffix == ".kts", f.read_text(encoding="utf-8"), []
+    if min_sdk:
+        text = _set_android_value(text, "minSdk", str(min_sdk), kts)
+        done.append(f"minSdk {min_sdk}")
+    if compile_sdk:
+        text = _set_android_value(text, "compileSdk", str(compile_sdk), kts)
+        done.append(f"compileSdk {compile_sdk}")
+    if ndk:
+        text = _set_android_value(text, "ndkVersion", f'"{ndk}"', kts)
+        done.append(f"NDK {ndk}")
+    f.write_text(text, encoding="utf-8")
+    return done
+
+
+def disable_release_lint(project: Path) -> bool:
+    f = _app_gradle(project)
+    if f is None:
+        return False
+    text = f.read_text(encoding="utf-8")
+    if "checkReleaseBuilds" in text:
+        return False
+    block = ("    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n" if f.suffix == ".kts"
+             else "    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n")
+    new = re.sub(r"(android\s*\{\s*\n)", lambda m: m.group(1) + block, text, count=1)
+    f.write_text(new, encoding="utf-8")
+    return new != text
+
+
+def gradle_memory_gb(ram: int | None = None) -> int:
+    """How much memory Gradle may take on this computer (Flutter's template asks for 8 GB: too much on 12 GB with
+    Tony, the browser and maybe a local AI model running too)."""
+    if ram is None:
+        try:
+            from jarvis.llm.client import ram_bytes
+            ram = ram_bytes()
+        except Exception:
+            ram = 0
+    gb = ram / 2**30 if ram else 8
+    return 2 if gb < 10 else 3 if gb < 20 else 4
+
+
+def fit_gradle_memory(project: Path, gb: int | None = None, low: bool = False) -> bool:
+    """Cap Gradle's memory in android/gradle.properties (low=True after it ran out: smaller, no daemon, 1 worker)."""
+    f = project / "android" / "gradle.properties"
+    if not f.parent.is_dir():
+        return False
+    try:
+        text = f.read_text(encoding="utf-8") if f.is_file() else ""
+    except OSError:
+        return False
+    gb = gb or gradle_memory_gb()
+    if low:
+        gb = max(1, gb - 1)
+    want = {"org.gradle.jvmargs": f"-Xmx{gb}g -XX:MaxMetaspaceSize=768m -XX:+HeapDumpOnOutOfMemoryError "
+                                  "-Dfile.encoding=UTF-8",
+            "kotlin.daemon.jvmargs": "-Xmx1g"}
+    if low:
+        want.update({"org.gradle.daemon": "false", "org.gradle.workers.max": "1", "org.gradle.parallel": "false"})
+    cur = re.search(r"^org\.gradle\.jvmargs=.*-Xmx(\d+)([gGmM])", text, re.M)
+    if cur and not low:
+        have_gb = int(cur.group(1)) / (1024 if cur.group(2).lower() == "m" else 1)
+        if have_gb <= gb:
+            want.pop("org.gradle.jvmargs")          # already modest: leave it
+    new = text
+    for k, v in want.items():
+        pat = re.compile(rf"^{re.escape(k)}=.*$", re.M)
+        new = pat.sub(f"{k}={v}", new) if pat.search(new) else new.rstrip("\n") + f"\n{k}={v}\n"
+    if new != text:
+        try:
+            f.write_text(new.lstrip("\n"), encoding="utf-8")
+        except OSError:
+            return False
+        return True
+    return False
+
+
+def stop_gradle(project: Path, cfg: dict, logf: Path) -> None:
+    gw = project / "android" / ("gradlew.bat" if WIN else "gradlew")
+    if gw.is_file():
+        run([gw, "--stop"], cfg, cwd=project / "android", timeout=120, log_file=logf)
+
+
+def clean_caches(project: Path, cfg: dict, logf: Path) -> None:
+    run([flutter_bin(cfg), "clean"], cfg, cwd=project, timeout=600, log_file=logf)
+    caches = tools_dir(cfg) / "gradle" / "caches"
+    for d in list(caches.glob("transforms-*")) + list(caches.glob("*/transforms")) + list(caches.glob("journal-*")):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def use_jdk17(cfg: dict, say: Callable[[str], None], logf: Path) -> bool:
+    if not (own_jdk(cfg) / "bin" / ("java.exe" if WIN else "java")).is_file():
+        install_jdk17(cfg, say)
+    code, _ = run([flutter_bin(cfg), "config", "--jdk-dir", str(own_jdk(cfg))], cfg, timeout=300, log_file=logf)
+    return code == 0
+
+
+ANDROID_EDITABLE = ("android/app/build.gradle", "android/app/build.gradle.kts", "android/build.gradle",
+                    "android/build.gradle.kts", "android/settings.gradle", "android/settings.gradle.kts",
+                    "android/gradle.properties", "android/gradle/wrapper/gradle-wrapper.properties",
+                    "android/app/src/main/AndroidManifest.xml")
+
+FIX_ANDROID_PROMPT = """This Flutter app's Android build fails, and it isn't the Dart code. Fix the Android build
+configuration.
+
+The app: {description}
+Packages it uses: {deps}
+
+Errors from `flutter build apk`:
+{errors}
+
+The current Android build files:
+{files}
+
+Return JSON only: {{"android_files": {{"<path from the list above>": "the FULL new content", ...}},
+                    "remove_packages": ["pub packages to drop because they can't build, if any"]}}
+Only change what the errors need (versions, SDK levels, settings). Keep the Flutter plugin lines as they are. Don't add
+signing keys, repositories you're not sure exist, or anything that downloads scripts."""
+
+
+def ask_android_fix(router, project: Path, description: str, deps: list[str], errors: str) -> dict:
+    files = []
+    for rel in ANDROID_EDITABLE:
+        p = project / rel
+        if p.is_file():
+            files.append(f"--- {rel} ---\n{p.read_text(encoding='utf-8', errors='replace')[:6000]}")
+    prompt = FIX_ANDROID_PROMPT.format(description=description[:1500], deps=", ".join(deps) or "none",
+                                       errors=errors[:5000], files="\n\n".join(files)[:20000])
+    for role in ("writer", "chat"):
+        if not getattr(router, "chains", {}).get(role):
+            continue
+        try:
+            r = router.chat(role, [{"role": "user", "content": prompt}], json_mode=True, temperature=0.1, max_wait=120,
+                            skip_local=True)
+        except Exception:
+            continue
+        m = re.search(r"\{.*\}", r.content or "", re.S)
+        try:
+            d = json.loads(m.group(0)) if m else {}
+        except ValueError:
+            continue
+        out = {k: v for k, v in (d.get("android_files") or {}).items()
+               if str(k).replace("\\", "/") in ANDROID_EDITABLE and isinstance(v, str) and v.strip()}
+        drop = [x for x in (d.get("remove_packages") or []) if re.fullmatch(r"[a-z0-9_]{2,40}", str(x))]
+        if out or drop:
+            return {"files": out, "remove": drop}
+    return {"files": {}, "remove": []}
+
+
 # ---- one build, start to finish -----------------------------------------------------------------
 
 def package_name(name: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
     s = s or "tony_app"
     return ("app_" + s if s[0].isdigit() else s)[:40]
+
+
+META = ".tony_app.json"
+
+
+def previous_description(cfg: dict, name: str) -> str:
+    """What an earlier build of this app was asked to make (to carry on with 'build PureStatus again')."""
+    pkg = package_name(name)
+    project = apps_dir(cfg) / pkg
+    try:
+        return json.loads((project / META).read_text(encoding="utf-8")).get("description", "")
+    except (OSError, ValueError):
+        pass
+    try:                                       # older builds: the log starts with the description
+        head = (apps_dir(cfg) / f"{pkg}.build.log").read_text(encoding="utf-8", errors="replace").split("\n$ ", 1)[0]
+        return "\n".join(head.splitlines()[1:]).strip()
+    except OSError:
+        return ""
+
+
+def existing_code(project: Path) -> dict | None:
+    """The app's current Dart files and packages, if it was written before."""
+    lib = project / "lib"
+    if not (lib / "main.dart").is_file():
+        return None
+    files = {str(p.relative_to(project)).replace("\\", "/"): p.read_text(encoding="utf-8", errors="replace")
+             for p in lib.rglob("*.dart")}
+    deps = []
+    try:
+        spec = (project / "pubspec.yaml").read_text(encoding="utf-8")
+        block = re.search(r"^dependencies:\s*\n((?:[ \t]+.*\n?)*)", spec, re.M)
+        if block:
+            deps = [m for m in re.findall(r"^  ([a-z0-9_]+):", block.group(1), re.M)
+                    if m not in ("flutter", "cupertino_icons")]
+    except OSError:
+        pass
+    return {"files": files, "dependencies": deps}
 
 
 def write_files(project: Path, code: dict) -> None:
@@ -418,10 +723,14 @@ def _with_cloud(res: dict, project: Path, pkg: str, desktop: Path | None, say: C
     return res
 
 
+_sleep = time.sleep          # tests make waiting instant
+MAX_BUILDS = 7               # full `flutter build apk` runs per request (each 5-25 minutes)
+
+
 def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str], None] = print,
               desktop: Path | None = None, ios: bool = True) -> dict:
-    """Description -> installable APK. Returns {"ok", "apk", "project", "rounds", "note"}; raises AppBuildError when the
-    tools aren't installed or the AI can't produce code at all."""
+    """Description -> installable APK. Returns {"ok", "apk", "project", "rounds", "note", "tried"}; raises
+    AppBuildError when the tools aren't installed or the AI can't produce code at all."""
     if not ready(cfg):
         raise AppBuildError("the app-building tools aren't installed yet (missing: " + ", ".join(missing(cfg))
                             + "). Install them once with:  jarvis app-setup")
@@ -431,6 +740,7 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
         raise AppBuildError(f"the apps folder '{root}' has a space in its path; set another with: jarvis set appbuilder.apps_dir C:/TonyApps")
     project = root / pkg
     root.mkdir(parents=True, exist_ok=True)
+    before = previous_description(cfg, name)
     logf = root / f"{pkg}.build.log"
     logf.write_text(f"Build of '{name}' started {time.strftime('%Y-%m-%d %H:%M')}\n{description}\n", encoding="utf-8")
     t0 = time.time()
@@ -442,14 +752,26 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
         if code:
             raise AppBuildError("couldn't create the project: " + error_lines(out, 8))
     shutil.rmtree(project / "test", ignore_errors=True)     # the template's test refers to the template's app
+    try:
+        (project / META).write_text(json.dumps({"name": name, "description": description}), encoding="utf-8")
+    except OSError:
+        pass
 
-    say("Writing the code…")
-    code_ = ask_code(router, WRITE_PROMPT.format(description=description))
-    rounds, note = 0, ""
+    code_ = existing_code(project) if before and before.strip() == description.strip() else None
+    if code_:
+        say("Carrying on with the code I wrote last time…")
+    else:
+        say("Writing the code…")
+        code_ = ask_code(router, WRITE_PROMPT.format(description=description))
+    rounds, note, banned = 0, "", set()
 
     def repair(stage: str, errors: str) -> dict:
         files = "\n\n".join(f"--- {p} ---\n{c}" for p, c in code_["files"].items())[:24000]
-        return ask_code(router, FIX_PROMPT.format(description=description, files=files, stage=stage, errors=errors[:5000]))
+        avoid = (f"\nDon't use these packages (they don't build here): {', '.join(sorted(banned))}." if banned else "")
+        fixed = ask_code(router, FIX_PROMPT.format(description=description, files=files, stage=stage,
+                                                   errors=errors[:5000], avoid=avoid))
+        fixed["dependencies"] = [d for d in fixed["dependencies"] if d not in banned]
+        return fixed
 
     # check (fast) and repair
     for attempt in range(MAX_ANALYZE_FIXES + 1):
@@ -457,7 +779,7 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
         problems = add_packages(project, code_["dependencies"], cfg, logf)
         if not problems:
             code, out = run([flutter_bin(cfg), "pub", "get"], cfg, cwd=project, timeout=900, log_file=logf)
-            problems = "" if code == 0 else error_lines(out, 20)
+            problems = "" if code == 0 else failure_text(out, 20)
         if not problems:
             say("Checking the code…")
             code, out = run([flutter_bin(cfg), "analyze", "--no-fatal-infos", "--no-fatal-warnings"], cfg, cwd=project,
@@ -468,13 +790,20 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
             break
         if attempt == MAX_ANALYZE_FIXES:
             note = "the code still had errors after several repairs:\n" + problems[:600]
-            return {"ok": False, "apk": "", "project": str(project), "rounds": rounds, "note": note, "log": str(logf)}
+            return {"ok": False, "apk": "", "project": str(project), "rounds": rounds, "note": note, "log": str(logf),
+                    "tried": []}
         rounds += 1
         say(f"Fixing {len(problems.splitlines())} problem(s) in the code (round {rounds})…")
         code_ = repair("flutter analyze", problems)
 
-    # build (slow) and repair
-    for attempt in range(MAX_BUILD_FIXES + 1):
+    # build (slow): diagnose each failure and fix its real cause
+    if fit_gradle_memory(project):
+        log.info("capped Gradle's memory for this computer")
+    tried: list[str] = []
+    done: set[str] = set()
+    counts: dict[str, int] = {}
+    diag: dict = {"kind": "unknown", "text": ""}
+    for attempt in range(MAX_BUILDS):
         say("Building the Android app (this is the slow part: 5-25 minutes)…")
         code, out = run([flutter_bin(cfg), "build", "apk", "--release"], cfg, cwd=project, timeout=3 * 3600, log_file=logf)
         apk = project / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
@@ -486,21 +815,108 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
                 shutil.copy(apk, dest)
             except OSError:
                 dest = apk
+            extra = f" (on the way I {'; '.join(tried)})" if tried else ""
             return _with_cloud({"ok": True, "apk": str(dest), "project": str(project), "rounds": rounds, "log": str(logf),
-                                "note": f"built in {(time.time() - t0) / 60:.0f} minutes",
+                                "note": f"built in {(time.time() - t0) / 60:.0f} minutes{extra}", "tried": tried,
                                 "mb": round(dest.stat().st_size / 1e6, 1)}, project, pkg, desktop, say, ios)
-        problems = error_lines(out, 40)
-        if attempt == MAX_BUILD_FIXES:
+        diag = diagnose(out)
+        kind = diag["kind"]
+        counts[kind] = counts.get(kind, 0) + 1
+        log.info("app build failed (%s): %s", kind, diag["text"][:300])
+        if kind == "disk":
             return _with_cloud({"ok": False, "apk": "", "project": str(project), "rounds": rounds, "log": str(logf),
-                                "note": "the build kept failing:\n" + problems[:600]}, project, pkg, desktop, say, ios)
+                                "tried": tried, "note": "the computer's disk is full, so the build can't finish. Free "
+                                "at least 5 GB on the C: drive (empty the Recycle Bin, Disk Clean-up, delete big "
+                                "downloads), then tell me to build it again; I'll carry on from here."},
+                               project, pkg, desktop, say, ios)
+        fixed = fix_environment(diag, project, cfg, logf, say, done, counts)
+        if fixed is None and kind == "plugin" and diag.get("package") in code_["dependencies"] \
+                and diag["package"] not in banned:
+            banned.add(diag["package"])
+            run([flutter_bin(cfg), "pub", "remove", diag["package"]], cfg, cwd=project, timeout=600, log_file=logf)
+            code_ = repair("flutter build apk", f"The package '{diag['package']}' can't be built with this Android "
+                                                f"setup. Rewrite without it.\n{diag['text']}")
+            write_files(project, code_)
+            add_packages(project, code_["dependencies"], cfg, logf)
+            fixed = f"replaced the package '{diag['package']}', which doesn't build any more"
+        if fixed is None and kind == "dart" and counts["dart"] <= MAX_BUILD_FIXES:
+            code_ = repair("flutter build apk", diag["text"])
+            write_files(project, code_)
+            add_packages(project, code_["dependencies"], cfg, logf)
+            fixed = "fixed errors in the app's code"
+        if fixed is None and counts.get("android-ai", 0) < 2:
+            counts["android-ai"] = counts.get("android-ai", 0) + 1
+            got = ask_android_fix(router, project, description, code_["dependencies"], diag["text"])
+            for rel, content in got["files"].items():
+                (project / rel).write_text(content, encoding="utf-8")
+            removed = [d for d in got["remove"] if d in code_["dependencies"] and d not in banned]
+            for d in removed:
+                banned.add(d)
+                run([flutter_bin(cfg), "pub", "remove", d], cfg, cwd=project, timeout=600, log_file=logf)
+            if removed:
+                code_ = repair("flutter build apk", f"These packages were removed: {', '.join(removed)}. Rewrite "
+                                                    f"without them.\n{diag['text']}")
+                write_files(project, code_)
+                add_packages(project, code_["dependencies"], cfg, logf)
+            if got["files"] or removed:
+                fixed = ("adjusted the Android build settings (" + ", ".join(sorted(got["files"])) + ")"
+                         if got["files"] else f"dropped {', '.join(removed)}")
+        if fixed is None:
+            break
         rounds += 1
-        say(f"The build failed; repairing (round {rounds})…")
-        code_ = repair("flutter build apk", problems)
-        write_files(project, code_)
-        extra = add_packages(project, code_["dependencies"], cfg, logf)
-        if extra:
-            log.warning("package problem during build repair: %s", extra)
-    return {"ok": False, "apk": "", "project": str(project), "rounds": rounds, "note": "gave up", "log": str(logf)}
+        tried.append(fixed)
+        say(f"The build failed ({kind}); I {fixed}. Building again…")
+    what = diag["text"].strip()[:700] or "(no error text)"
+    note = (f"the build kept failing. What went wrong:\n{what}\nWhat I tried: "
+            + ("; ".join(tried) if tried else "nothing I know fixes this one") + ".")
+    return _with_cloud({"ok": False, "apk": "", "project": str(project), "rounds": rounds, "log": str(logf),
+                        "note": note, "tried": tried, "kind": diag["kind"]}, project, pkg, desktop, say, ios)
+
+
+def fix_environment(diag: dict, project: Path, cfg: dict, logf: Path, say: Callable[[str], None], done: set[str],
+                    counts: dict[str, int]) -> str | None:
+    """The known fix for a build-environment failure, applied. -> what was done in words, or None (no known fix
+    left for it)."""
+    kind = diag["kind"]
+    if kind == "memory" and "memory" not in done:
+        done.add("memory")
+        stop_gradle(project, cfg, logf)
+        fit_gradle_memory(project, low=True)
+        return "gave the build less memory to work with (this laptop ran out)"
+    if kind == "java" and "java" not in done:
+        done.add("java")
+        stop_gradle(project, cfg, logf)
+        use_jdk17(cfg, say, logf)
+        return "switched the build to Java 17 (the Java on this computer didn't match)"
+    if kind == "license" and "license" not in done:
+        done.add("license")
+        run([sdkmanager_bin(cfg), f"--sdk_root={sdk_dir(cfg)}", "--licenses"], cfg, input_text="y\n" * 80,
+            timeout=900, log_file=logf)
+        return "accepted the Android licences"
+    if kind == "lock" and counts.get("lock", 0) <= 2:
+        stop_gradle(project, cfg, logf)
+        _sleep(20)
+        return "stopped a stuck earlier build that was holding its files"
+    if kind == "cache" and "cache" not in done:
+        done.add("cache")
+        stop_gradle(project, cfg, logf)
+        clean_caches(project, cfg, logf)
+        return "cleared damaged build caches"
+    if kind == "sdk":
+        key = f"sdk:{diag.get('min_sdk')}:{diag.get('compile_sdk')}:{diag.get('ndk')}"
+        if key not in done and (diag.get("min_sdk") or diag.get("compile_sdk") or diag.get("ndk")):
+            done.add(key)
+            what = set_sdk_levels(project, diag.get("min_sdk"), diag.get("compile_sdk"), diag.get("ndk"))
+            if what:
+                return "raised the Android version settings a package needs (" + ", ".join(what) + ")"
+    if kind == "lint" and "lint" not in done:
+        done.add("lint")
+        if disable_release_lint(project):
+            return "turned off the release lint check that was blocking the build"
+    if kind == "network" and counts.get("network", 0) <= 3:
+        _sleep(60 * counts["network"])
+        return "waited and tried again (downloads from Google/Maven failed)"
+    return None
 
 
 def _desktop() -> Path:
@@ -543,7 +959,7 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
                        "phone and open it to install (allow 'install unknown apps' when asked)." + ios_line)
             else:
                 notify(f"📱 I couldn't finish building '{name}': {res['note']}\nThe project is in {res['project']} "
-                       f"and the full log is {res['log']}. A stronger coding tool (Claude Code) can finish it from there."
+                       f"and the full log is {res['log']}. Say 'build {name} again' and I'll carry on from there."
                        + ios_line)
         except Exception as e:
             job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}

@@ -125,9 +125,11 @@ class BuildAndroidApp(_FileSkill):
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "short app name, e.g. 'Expense Tracker'"},
-            "description": {"type": "string", "description": "everything the app should do, screen by screen"},
+            "description": {"type": "string", "description": "everything the app should do, screen by screen. To build "
+                                                             "an app again / carry on after a failed build, give its "
+                                                             "name and leave this empty"},
         },
-        "required": ["name", "description"],
+        "required": ["name"],
     }
     risky = True
 
@@ -139,11 +141,14 @@ class BuildAndroidApp(_FileSkill):
         return (f"{extra}build the app '{args.get('name')}' {where} myself (in the background; uses a good part of "
                 "today's AI allowance)")
 
-    def run(self, name: str, description: str) -> str:
+    def run(self, name: str, description: str = "") -> str:
         from jarvis import appbuilder as ab
         cfg = self.ctx.config or {}
         if len((description or "").split()) < 8:
-            raise SkillError("the description is too short to build from: say what the app does, screen by screen")
+            before = ab.previous_description(cfg, name)   # "build PureStatus again": carry on with the earlier one
+            if not before:
+                raise SkillError("the description is too short to build from: say what the app does, screen by screen")
+            description = before
         first = "" if ab.ready(cfg) else ("First I'm installing the app-building tools (one time: 5-8 GB, roughly 30-90 "
                                          "minutes), then the build starts by itself. ")
         app = getattr(self.ctx, "app", None)
