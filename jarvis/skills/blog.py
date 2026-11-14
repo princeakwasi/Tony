@@ -1285,6 +1285,56 @@ class BlogQueueStatus(Skill):
         return blog_queue_status(self.ctx)
 
 
+class BlogFiles(Skill):
+    name = "blog_files"
+    description = ("The blog draft FILES in the user's Blogger folders (Desktop / Documents): action=status says what "
+                   "each file really is (published with its link, already a draft in Blogger, waiting on this "
+                   "computer, or new); action=import adds the new ones as drafts, which then go into Blogger at the "
+                   "safe pace. Use for 'sync/upload my Blogger files', 'what's the status of my files'. Never guess "
+                   "a file's status, and never offer to write a script for this.")
+    keywords = ("blogger folder files sync upload import status drafts txt documents desktop which files are in "
+                "blogger")
+    triggers = (r"\b(blogger|blog|draft)\b.{0,30}\b(files?|folders?)\b|\b(files?|folders?)\b.{0,30}\b(blogger|"
+                r"blog)\b|\bsync\b.{0,30}\b(files?|blogger)\b")
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["status", "import"], "default": "status"},
+        "folder": {"type": "string", "description": "another folder to look in (default: the Blogger folders on the "
+                                                    "Desktop and in Documents)"}}}
+
+    def is_risky(self, args: dict) -> bool:
+        return args.get("action") == "import"
+
+    def describe_call(self, args: dict) -> str:
+        if args.get("action") != "import":
+            return "check the blog draft files"
+        try:
+            from jarvis import blog_files
+            new = [f for f in blog_files.scan(self.ctx, args.get("folder", ""))["files"] if f["state"] == "new"]
+            names = "\n  ".join(Path(f["file"]).name for f in new[:15])
+            return (f"import {len(new)} new file(s) as blog drafts (they then go into Blogger as PRIVATE drafts at "
+                    f"the safe pace; nothing is published):\n  {names}")
+        except Exception:
+            return "import the new blog draft files as drafts"
+
+    def run(self, action: str = "status", folder: str = "") -> str:
+        from jarvis import blog_files
+        res = blog_files.scan(self.ctx, folder)
+        if action != "import":
+            return report(blog_files.report(res))
+        imported = blog_files.import_new(self.ctx, res["files"])
+        sync = ""
+        if imported and blog_cfg(self.ctx).get("blogger_blog_id"):
+            sent = []
+            try:
+                r = sync_next_draft(self.ctx, oldest_first=True)
+                if r:
+                    sent.append(r["title"])
+            except SkillError as e:
+                sync = f"Blogger refused the first one just now: {e}. "
+            sync += (f"Sent “{sent[0]}” into Blogger now; " if sent else "") + sync_schedule_text(self.ctx)
+        return report(blog_files.report(res, imported, sync))
+
+
 PLAN_TRIGGERS = (r"\b(publish\w*|posting|post)\b.{0,40}\b(schedule|plan|every \d+|every (one|two|three|four|six|"
                  r"eight|twelve) hours?|per day|a day|times a day|intervals?)\b"
                  r"|\b(schedule|plan)\b.{0,30}\b(publish\w*|posting|posts?)\b"

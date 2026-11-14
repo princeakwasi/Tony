@@ -159,6 +159,45 @@ _WATCH = re.compile(r"\bI(?:'ll| will)\s+(?:keep an eye on|keep track of|monitor
                     re.I)
 
 
+CLAIMS = [   # a past-tense claim in the reply -> tools that can actually have done it
+    (r"(synced|synchroni[sz]ed|uploaded|pushed|imported|sent|saved|copied|added)\b[^.\n]{0,50}\b(to|into|in) "
+     r"(your |the )?(blogger|blog)\b", {"blog_sync_drafts", "blog_files", "blog_draft_post", "blog_draft_batch",
+                                         "blog_publish", "blog_fix_drafts"}),
+    (r"\b(published|posted)\b(?![^.\n]{0,20}\b(?:by you|yourself)\b)",
+     {"blog_publish", "share_blog_post", "share_to_facebook_page", "share_to_x"}),
+    (r"\bshared\b[^.\n]{0,40}\b(facebook|x|twitter)\b", {"blog_publish", "share_blog_post", "share_to_facebook_page",
+                                                            "share_to_x"}),
+    (r"\b(moved|renamed|deleted|removed|created|copied|organi[sz]ed)\b[^.\n]{0,40}\b(files?|folders?|documents?)\b",
+     {"move_file", "delete_file", "create_folder", "write_file", "copy_file", "rename_file", "organize_folder",
+      "run_shell", "build_project", "blog_export_drafts"}),
+    (r"\b(sent|emailed)\b[^.\n]{0,30}\b(email|e-mail|mail|message)\b", {"send_email", "reply_email"}),
+    (r"\b(installed|uninstalled)\b", {"install_app", "uninstall_app", "run_shell", "app_tools"}),
+]
+_CLAIMER = re.compile(r"\b(I|I've|I'd|we|we've|have been|has been|were|was|are now|is now|all|both)\b", re.I)
+
+
+def unbacked_claims(text: str, ok_tools: set[str]) -> list[str]:
+    """Things the reply says were done ('I've synced 15 files to Blogger', 'Synced them to Blogger.') that no
+    successful tool in this reply could have done. -> the claims, as written."""
+    out = []
+    t = text or ""
+    for pat, tools in CLAIMS:
+        for m in re.finditer(pat, t, re.I):
+            sentence = re.split(r"[.!?\n]", t[:m.start()])[-1]
+            if re.search(r"\b(not|n't|never|no|haven't|didn't|wasn't|weren't|can|could|will|would|should|to)\b",
+                         sentence, re.I):
+                continue                                     # "I haven't synced", "I can sync", "to publish"
+            if sentence.strip() and not _CLAIMER.search(sentence):
+                continue                                     # someone/something else did it
+            around = sentence + t[m.end():m.end() + 40].split(".")[0]
+            if re.search(r"\b(earlier|yesterday|last (time|week|night|month)|previously|on (mon|tues|wednes|thurs|fri|"
+                         r"satur|sun)day|ago)\b", around, re.I):
+                continue                                     # about an earlier day, not this reply
+            if not (ok_tools & tools):
+                out.append(m.group(0).strip())
+    return list(dict.fromkeys(out))
+
+
 def claims_done(text: str) -> bool:
     """'I have set up the schedule...' / 'I'll keep an eye on the time and prompt you': with no tool called, nothing
     was saved and nothing will run later, so the user is told something false."""
@@ -495,6 +534,7 @@ class Agent:
 
         step, limit = 0, self.max_steps
         corrected = nudged = False
+        ok_used: set[str] = set()
         reports: list[str] = []
         gate = None
         recent_users = [m.get("content") or "" for m in self.history[-6:] if m.get("role") == "user"]
@@ -553,6 +593,25 @@ class Agent:
                                  {"role": "user", "content": self._credential_note()}]
                     if gate and gate.emitted:
                         stream("\n\n(Correction, ignore that: I don't need any cookie or password. Trying properly…)\n\n")
+                    answer = None
+                    step += 1
+                    continue
+                false = [] if nudged else unbacked_claims(answer, ok_used)
+                if false:
+                    nudged = True
+                    activity.info("turn: reply claimed %s without a tool that does it; sent back", false)
+                    for name in sorted({n for pat, ts in CLAIMS for n in ts if any(re.search(pat, c, re.I) for c in false)}):
+                        sk = self.registry.get(name)
+                        if sk is not None and name not in known:
+                            tools.append(sk.schema())
+                            known.add(name)
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: your reply says " + "; ".join(f"“{c}”" for c in false[:4])
+                        + ", but no tool that does that succeeded in this reply, so it isn't true. Don't claim it. "
+                        "Either do it now with the right tool (they're offered), or tell the user plainly what you did "
+                        "and did NOT do. Never describe files, syncs or posts you haven't checked with a tool.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n(Correction: let me check that properly…)\n\n")
                     answer = None
                     step += 1
                     continue
@@ -627,6 +686,8 @@ class Agent:
                 used.append(call.name)
                 t0 = time.monotonic()
                 result = self._execute(call.name, call.arguments, seen_calls)
+                if not str(result).startswith("ERROR"):
+                    ok_used.add(call.name)
                 result, reps = take_reports(result)
                 if reps:
                     reports += [r for r in reps if r not in reports]

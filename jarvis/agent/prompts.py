@@ -68,12 +68,13 @@ TOPICS: list[tuple[frozenset, str]] = [
   Apps: install_app / uninstall_app. A Windows "allow changes?" (administrator) click can only be made by a person
   at the laptop: say so when a tool reports it."""),
     (frozenset({"blog_publish", "blog_publish_plan", "share_blog_post", "blog_fix_drafts", "blog_queue_status",
-                "blog_draft_count", "blog_stats", "blog_plan_recall"}),
+                "blog_draft_count", "blog_stats", "blog_plan_recall", "blog_files", "blog_sync_drafts"}),
      """- Blog: publishing ALWAYS includes sharing on their Facebook and X (blog_publish does both; several drafts = ONE
   call with count or draft_ids). Schedules ("every 3 hours", "ask before each") exist only if saved with
   blog_publish_plan; copying drafts INTO Blogger is not publishing. Agreed earlier but not saved: say so and save it
   now. Sharing an existing post: share_blog_post. Fixing drafts: blog_fix_drafts (never export files for them to
-  edit). Stats/views: blog_stats. Pace/limits: only what blog_queue_status says."""),
+  edit). Stats/views: blog_stats. Pace/limits: only what blog_queue_status says. Draft FILES in their Blogger
+  folders (status, "sync/upload my files"): blog_files (status, then import); never guess, never offer a script."""),
     (frozenset({"write_proposal", "send_email", "draft_email"}),
      """- Anything sent in their name (applications, proposals, emails): only checked facts; never invent numbers, views,
   links, samples or attachments, never call the blog "high-traffic" unless stats say so; unknowns in [brackets].
