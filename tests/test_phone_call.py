@@ -200,3 +200,30 @@ def test_saying_the_call_was_sent_without_one_is_caught():
     assert unbacked_claims("I'm calling you now.", set())
     assert not unbacked_claims("No call was made yet; I'll call you again in 70 seconds.", set())
     assert not unbacked_claims("I've sent the call request.", {"call_me"})
+
+
+def test_usernames_and_phone_numbers():
+    n = phone_call.normalise_user
+    assert n("akwasi") == "@akwasi" and n("@akwasi") == "@akwasi"
+    assert n("+233 24 123 4567") == "+233241234567" and n("233241234567") == "+233241234567"
+    assert n("0244123456") == ""                                     # local: country code unknown, never guessed
+
+
+def test_local_number_at_setup_asks_for_the_country_code(memory, tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_USER_CONFIG", str(tmp_path / "config.yaml"))
+    from jarvis.skills.telegram_skill import CallMe
+    with pytest.raises(SkillError, match="country code"):
+        CallMe(SkillContext(config={}, memory=memory)).run(action="setup", username="0244123456")
+
+
+def test_call_status_shows_callmebots_exact_reply_and_the_checklist():
+    phone_call.call(CFG, "x", http=Http("Error: User @akwasi has not authorized CallMeBot"))
+    out = phone_call.status_text(CFG)
+    assert "has not authorized CallMeBot" in out and "@CallMeBot_txtbot" in out and "Privacy and Security > Calls" in out
+
+
+def test_a_refused_test_call_includes_the_checklist(memory, monkeypatch):
+    from jarvis.skills.telegram_skill import CallMe
+    monkeypatch.setattr(phone_call, "call", lambda c, t, http=None: (False, "the calling service refused: error"))
+    with pytest.raises(SkillError, match="NO call was made.*Privacy and Security"):
+        CallMe(SkillContext(config=CFG, memory=memory)).run(action="test")

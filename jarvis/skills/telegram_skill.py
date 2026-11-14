@@ -77,11 +77,14 @@ class CallMe(Skill):
                    "many seconds an unanswered approval rings them). Reminders ring them when set with "
                    "set_reminder call=true.")
     keywords = "call me phone ring telegram call voice call wake me approval waiting setup calls test call"
-    triggers = r"\b(call|ring|phone)\b.{0,20}\b(me|my phone)\b|\bset ?up (telegram )?calls?\b|\btest call\b"
+    triggers = (r"\b(call|ring|phone)\b.{0,20}\b(me|my phone)\b|\bset ?up (telegram )?calls?\b|\btest call\b"
+                r"|\bcall(s|ing)? (status|not working|isn't working|doesn't work)\b|\b(can't|cannot|not able to|unable "
+                r"to) call\b")
     parameters = {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["now", "test", "setup"], "default": "now"},
+        "action": {"type": "string", "enum": ["now", "test", "setup", "status"], "default": "now",
+                   "description": "status = why calls don't work: settings, CallMeBot's last exact reply, checklist"},
         "message": {"type": "string", "description": "now: what to say on the call"},
-        "username": {"type": "string", "description": "setup: their Telegram @username"},
+        "username": {"type": "string", "description": "setup: their Telegram @username, or phone number with country code"},
         "approval_after_seconds": {"type": "integer", "minimum": 0, "maximum": 3600,
                                    "description": "setup: ring if an approval waits this long (0 = never)"}}}
 
@@ -92,8 +95,10 @@ class CallMe(Skill):
             from jarvis.config import set_user_setting
             call = cfg.setdefault("telegram", {}).setdefault("call", {})
             if username:
-                u = username.strip()
-                u = u if u.startswith("@") or u.isdigit() else "@" + u
+                u = phone_call.normalise_user(username)
+                if not u:
+                    raise SkillError(f"'{username}' looks like a local number: give it with the country code, e.g. "
+                                     "+233 24 123 4567, or give the Telegram @username")
                 set_user_setting("telegram.call.username", u)
                 call["username"] = u
             if approval_after_seconds is not None:
@@ -105,6 +110,8 @@ class CallMe(Skill):
             return (f"Calls are set up for {s['username']}. One step for the user, once: open "
                     f"{phone_call.AUTH_LINK} in Telegram and press Start (it lets the free CallMeBot service call "
                     f"them). Unanswered approvals ring them after {s['approval_after']} s. Say 'test call' to try it.")
+        if action == "status":
+            return phone_call.status_text(cfg)
         if not phone_call.ready(cfg):
             raise SkillError("calls aren't set up yet: ask the user for their Telegram @username, then call_me "
                              "action=setup")
@@ -128,4 +135,4 @@ class CallMe(Skill):
             t.start()
             return (f"NO call was made yet: the calling service only allows one call about every minute and said it "
                     f"was busy. I'll call you again by myself in about {wait} seconds and tell you here when it rings.")
-        raise SkillError(f"NO call was made: {detail}")
+        raise SkillError(f"NO call was made: {detail}. {phone_call.CHECKLIST}")
