@@ -137,7 +137,7 @@ def test_publish_to_blogger_and_share(ctx, signed_in, monkeypatch):
     monkeypatch.setattr(social, "post_to_facebook_page", lambda m, l, page, v: f"https://www.facebook.com/{page}_1")
     shared = []
     monkeypatch.setattr(blog, "share_from_own_accounts",
-                        lambda ctx, url, text, nets, shares, again=False: shared.append((url, nets)) or ["X: posted on your own account ✅"])
+                        lambda ctx, url, text, nets, shares, again=False, **kw: shared.append((url, nets)) or ["X: posted on your own account ✅"])
     ctx.config["blog"]["facebook_share"] = "page"      # a Page someone chose explicitly
     p = blog.BlogPublish(ctx)
     desc = p.describe_call({"draft_id": pid})
@@ -748,7 +748,7 @@ def test_publishing_shares_to_your_own_profile_by_default(ctx, signed_in, monkey
     monkeypatch.setattr(webbrowser, "open", lambda u: (_ for _ in ()).throw(AssertionError("no hand-off to the user")))
     shared = []
     monkeypatch.setattr(blog, "share_from_own_accounts",
-                        lambda ctx, url, text, nets, shares, again=False: shared.append((url, text, nets)) or
+                        lambda ctx, url, text, nets, shares, again=False, **kw: shared.append((url, text, nets)) or
                         ["Facebook: posted on your own account ✅", "X: posted on your own account ✅"])
     ctx.config["blog"].pop("facebook_share", None)
     desc = blog.BlogPublish(ctx).describe_call({"draft_id": pid})

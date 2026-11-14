@@ -80,7 +80,7 @@ def test_publish_and_share_produce_the_report(memory, monkeypatch):
     monkeypatch.setattr(blog, "google_auth", lambda cfg: type("G", (), {"headers": lambda self: {}})())
     monkeypatch.setattr(blog.httpx, "request", lambda method, url, **kw: httpx.Response(
         200, json={"id": "p1", "url": "https://b/1"}, request=httpx.Request(method, url)))
-    monkeypatch.setattr(blog, "share_from_own_accounts", lambda c, url, text, nets, shares, again=False:
+    monkeypatch.setattr(blog, "share_from_own_accounts", lambda c, url, text, nets, shares, again=False, **kw:
                         ["Facebook: posted on your own account ✅", "X: posted on your own account ✅"])
     out = blog.BlogPublish(ctx).run(draft_id=pid)
     text = take_reports(out)[1][0]

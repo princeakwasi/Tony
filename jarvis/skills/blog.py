@@ -1669,7 +1669,8 @@ class BlogPublish(Skill):
         own = [n for n in own if n not in skip]
         if own:
             try:
-                got = share_from_own_accounts(self.ctx, url, teaser, own, shares)
+                got = share_from_own_accounts(self.ctx, url, teaser, own, shares, post_id=p.get("id"),
+                                              title=p.get("title", ""))
             except Exception as e:                 # the post is live either way
                 got = [f"{NETWORK_NAMES[n]}: not shared ({e})" for n in own]
             for ln in got:
@@ -1770,7 +1771,67 @@ def done_report(title: str, url: str, lines: list[str], published: str = "", clo
     return report(head + "\n" + "\n".join(bullets) + tail + (f"\n\n{closing}" if closing else ""))
 
 
-def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], shares: dict, again: bool = False) -> list[str]:
+SHARE_RETRY = "blog:share_retry"
+RETRY_MINUTES = (10, 30, 60, 120, 240)
+
+
+def queue_share_retry(ctx, url: str, text: str, net: str, post_id: int | None, title: str = "") -> int:
+    """A share that failed for a passing reason (slow page, site hiccup): try again later by itself. -> minutes"""
+    mem = getattr(ctx, "memory", None)
+    if mem is None:
+        return 0
+    try:
+        q = json.loads(mem.kv_get(SHARE_RETRY, "[]") or "[]")
+    except ValueError:
+        q = []
+    q = [x for x in q if not (x["url"] == url and x["net"] == net)]
+    q.append({"url": url, "text": text, "net": net, "post_id": post_id, "title": title, "tries": 0,
+              "next_at": time.time() + RETRY_MINUTES[0] * 60})
+    mem.kv_set(SHARE_RETRY, json.dumps(q[-50:]))
+    return RETRY_MINUTES[0]
+
+
+def retry_due_shares(ctx, now: float | None = None, share=None) -> list[str]:
+    """Run the retries that are due. -> messages for the user (successes, and final failures)."""
+    now = now or time.time()
+    try:
+        q = json.loads(ctx.memory.kv_get(SHARE_RETRY, "[]") or "[]")
+    except (ValueError, AttributeError):
+        return []
+    due, keep, said = [x for x in q if x["next_at"] <= now], [x for x in q if x["next_at"] > now], []
+    share = share or (lambda c, u, t, nets, sh: share_from_own_accounts(c, u, t, nets, sh, again=True, retrying=True))
+    for x in due:
+        shares: dict = {}
+        line = (share(ctx, x["url"], x["text"], [x["net"]], shares) or [""])[0]
+        name, what = NETWORK_NAMES.get(x["net"], x["net"]), f"“{x['title']}”" if x.get("title") else x["url"]
+        if str(shares.get(x["net"], "")).startswith("posted"):
+            if x.get("post_id"):
+                pd = personal(ctx.memory)
+                p = pd.get_blog_post(int(x["post_id"])) or {}
+                try:
+                    old = json.loads(p.get("shares") or "{}")
+                except ValueError:
+                    old = {}
+                old[x["net"]] = shares[x["net"]]
+                pd.update_blog_post(int(x["post_id"]), shares=json.dumps(old))
+            said.append(f"✅ Shared {what} on your {name} now (it hadn't gone through earlier).")
+            continue
+        x["tries"] += 1
+        if "sign in" in line or "aren't signed in" in line:
+            said.append(f"{name}: {what} still isn't shared: {line.split(': ', 1)[-1]}")
+        elif x["tries"] < len(RETRY_MINUTES):
+            x["next_at"] = now + RETRY_MINUTES[x["tries"]] * 60
+            keep.append(x)
+        else:
+            said.append(f"I tried {len(RETRY_MINUTES) + 1} times over 8 hours but {what} still didn't post on your "
+                        f"{name} ({line.split('(', 1)[-1].rstrip(')') if '(' in line else 'the site kept failing'}). "
+                        "Say 'share it again' to try once more.")
+    ctx.memory.kv_set(SHARE_RETRY, json.dumps(keep))
+    return said
+
+
+def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], shares: dict, again: bool = False,
+                            post_id: int | None = None, title: str = "", retrying: bool = False) -> list[str]:
     """Share a link on the user's own Facebook/X the way a post's share buttons do: the site's share page in Tony's
     Edge window (signed in as the user), caption filled in, Post pressed. Updates `shares`; returns a line per network."""
     from jarvis.integrations.browser import BrowserError, get_browser
@@ -1795,16 +1856,19 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
         try:
             r = browser.share(net, url, caption)
         except BrowserError as e:
-            lines.append(f"{NETWORK_NAMES[net]}: not shared ({e})")
-            continue
+            r = {"status": "failed", "detail": str(e)[:200]}
         if r["status"] == "posted":
             shares[net] = "posted " + dt.datetime.now().astimezone().strftime("%d %b %H:%M")
             lines.append(f"{NETWORK_NAMES[net]}: posted on your own account ✅")
         elif r["status"] == "login":
             lines.append(f"{NETWORK_NAMES[net]}: you aren't signed in to {NETWORK_NAMES[net]} in my Edge window. I left "
                          "its page open there: sign in once (it's remembered), then ask me to share again")
-        else:
+        elif retrying:
             lines.append(f"{NETWORK_NAMES[net]}: NOT posted ({r['detail']})")
+        else:
+            mins = queue_share_retry(ctx, url, text, net, post_id, title)
+            lines.append(f"{NETWORK_NAMES[net]}: NOT posted yet ({r['detail']}). I'll try again by myself in {mins} "
+                         "minutes (and a few more times after that) and tell you when it's done")
     return lines
 
 
@@ -1865,7 +1929,8 @@ class ShareBlogPost(Skill):
         except ValueError:
             shares = {}
         text = caption or p.get("social") or p["title"]
-        lines = share_from_own_accounts(self.ctx, p["url"], text, nets, shares, again=again)
+        lines = share_from_own_accounts(self.ctx, p["url"], text, nets, shares, again=again, post_id=p.get("id"),
+                                        title=p.get("title", ""))
         if p.get("id"):
             personal(self.ctx.memory).update_blog_post(p["id"], shares=json.dumps(shares))
         return done_report(p["title"], p["url"], lines)

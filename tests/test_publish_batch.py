@@ -23,7 +23,7 @@ def env(memory, monkeypatch):
     monkeypatch.setattr(blog, "blogger_request", fake_blogger)
     state = {"results": {}}
 
-    def fake_share(ctx, url, text, nets, shares, again=False):
+    def fake_share(ctx, url, text, nets, shares, again=False, **kw):
         shared.append((url, tuple(nets)))
         out = []
         for n in nets:

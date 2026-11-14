@@ -29,7 +29,7 @@ def ctx(memory, tmp_path, monkeypatch):
                      router=None)
     monkeypatch.setattr(blog.FetchPage, "run", lambda self, url, max_chars: SOURCE)
     shared = []
-    monkeypatch.setattr(blog, "share_from_own_accounts", lambda c, url, text, nets, shares, again=False:
+    monkeypatch.setattr(blog, "share_from_own_accounts", lambda c, url, text, nets, shares, again=False, **kw:
                         shared.append(tuple(nets)) or [f"{blog.NETWORK_NAMES[n]}: posted on your own account ✅" for n in nets])
     c.shared = shared
     return c

@@ -696,8 +696,11 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         share_url = "https://www.facebook.com/sharer/sharer.php?" + urlencode({"u": url})
     else:
         share_url = "https://x.com/intent/post?" + urlencode({"text": text, "url": url})
-    page.goto(share_url, wait_until="domcontentloaded", timeout=30000)
-    settle(page, idle_ms=4000, stable_ms=4000)
+    button = (page.get_by_role("button", name=FB_POST) if network == "facebook"
+              else page.locator('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]'))
+    if not _open_patiently(page, share_url, button):
+        return {"network": network, "status": "failed",
+                "detail": "the share page didn't finish loading (slow or busy connection)"}
     if _needs_login(page):
         return {"network": network, "status": "login", "detail": page.url}
     if network == "facebook":
@@ -708,9 +711,6 @@ def op_share(page, network: str, url: str, text: str) -> dict:
                 page.keyboard.type(text, delay=5)
         except Exception:
             pass
-        button = page.get_by_role("button", name=FB_POST)
-    else:
-        button = page.locator('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]')
     try:
         button.first.click(timeout=15000)
     except Exception as e:
@@ -728,6 +728,28 @@ def op_share(page, network: str, url: str, text: str) -> dict:
             return {"network": network, "status": "failed", "detail": "the site said it couldn't post it"}
         page.wait_for_timeout(500)
     return {"network": network, "status": "failed", "detail": "pressed Post but the site didn't confirm it"}
+
+
+def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2) -> bool:
+    """Open a heavy page (Facebook's share page on a slow line) without giving up at the first slow request: wait only
+    for it to START loading, then until its Post button or a sign-in form shows. -> True when it's usable."""
+    host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+    for _ in range(max(1, tries)):
+        try:
+            page.goto(url, wait_until="commit", timeout=int(start_s * 1000))
+        except Exception:
+            if host not in (page.url or ""):
+                continue                                   # never got there: try once more
+        waited = 0.0
+        while waited < ready_s:
+            try:
+                if _needs_login(page) or button.count():
+                    return True
+            except Exception:
+                pass
+            page.wait_for_timeout(1000)
+            waited += 1
+    return False
 
 
 # ---- threaded owner of the real browser ----------------------------------------------------

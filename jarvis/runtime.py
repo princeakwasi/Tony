@@ -69,6 +69,7 @@ class Runtime:
             self._start_blog_drip()
         self._start_publish_plan()
         self._start_school_watch()
+        self._start_share_retries()
         try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
             from jarvis.integrations import google_auth
             from jarvis.skills.google_connect import connected_message
@@ -191,6 +192,31 @@ class Runtime:
 
         self._school_tick = tick
         threading.Thread(target=loop, daemon=True, name="school-watch").start()
+        self._stoppers.append(stop.set)
+
+    def _start_share_retries(self, interval: float = 60) -> None:
+        """Facebook/X shares that failed for a passing reason are tried again by themselves; the user hears the result."""
+        import threading
+
+        stop = threading.Event()
+
+        def tick() -> None:
+            from jarvis.skills.base import SkillContext
+            from jarvis.skills.blog import retry_due_shares
+            skills = getattr(getattr(self.app, "registry", None), "skills", {}) or {}
+            ctx = getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(
+                config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            for msg in retry_due_shares(ctx):
+                self.say(msg, alert=True, remember=True)
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    tick()
+                except Exception:
+                    log.exception("share retry failed")
+
+        threading.Thread(target=loop, daemon=True, name="share-retry").start()
         self._stoppers.append(stop.set)
 
     def _blog_job(self) -> None:
