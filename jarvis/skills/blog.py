@@ -1851,10 +1851,20 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
         browser = get_browser(ctx)
     except (SkillError, BrowserError) as e:
         return lines + [f"{NETWORK_NAMES[n]}: not shared (my Edge window isn't available: {e})" for n in todo]
+    from jarvis.integrations.browser import verify_marks
     for net in todo:
         caption = social.fit_tweet(text, url).removesuffix(url).strip() if net == "x" else text
+        verify = getattr(browser, "verify_shared", None)
+        if retrying and verify is not None:   # a retry: look first, so a post that did go through isn't posted twice
+            try:
+                if verify(net, verify_marks(url, title, caption)):
+                    shares[net] = "posted " + dt.datetime.now().astimezone().strftime("%d %b %H:%M")
+                    lines.append(f"{NETWORK_NAMES[net]}: it was already on your profile (not posted again) ✅")
+                    continue
+            except Exception:
+                pass
         try:
-            r = browser.share(net, url, caption)
+            r = browser.share(net, url, caption, title)
         except BrowserError as e:
             r = {"status": "failed", "detail": str(e)[:200]}
         if r["status"] == "posted":

@@ -60,7 +60,7 @@ def ctx(memory, monkeypatch):
 
 def fake_browser(monkeypatch, results):
     class B:
-        def share(self, net, url, caption):
+        def share(self, net, url, caption, title=""):
             return results.pop(0)
     monkeypatch.setattr("jarvis.integrations.browser.get_browser", lambda ctx: B())
 

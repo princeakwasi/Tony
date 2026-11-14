@@ -13,7 +13,7 @@ class FakeBrowser:
     def __init__(self, results):
         self.results, self.calls = results, []
 
-    def share(self, net, url, text):
+    def share(self, net, url, text, title=""):
         self.calls.append((net, url, text))
         return self.results[net]
 

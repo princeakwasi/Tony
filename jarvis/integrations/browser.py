@@ -675,17 +675,70 @@ def _needs_login(page) -> bool:
         return False
 
 
-def _gone(page, button) -> bool:
-    """After pressing Post: the share window closed itself, moved on, or the button went away."""
+def _moved_on(page, share_page: str, pressed) -> bool:
+    """After pressing Post: did the share page finish? It closed itself, went to another page (X goes to your home
+    timeline, which has a Post button of its own, so 'is there a Post button?' can't tell), or the very button we
+    pressed is gone."""
     try:
         if page.is_closed():
             return True
+        if re.search(r"sharer|/intent/|share_dialog|dialog/share", share_page) and \
+                not re.search(r"sharer|/intent/|share_dialog|dialog/share", page.url or ""):
+            return True
     except Exception:
         return True
+    if pressed is not None:
+        try:
+            return not pressed.is_visible()          # detached or hidden: the composer closed
+        except Exception:
+            return True
+    return False
+
+
+def verify_marks(url: str, title: str = "", text: str = "") -> list[str]:
+    """What a shared post would show on the user's own feed: the start of its title or caption (not just the blog's
+    name, which older posts share)."""
+    marks = []
+    for s in (title, text):
+        words = re.findall(r"[\w’']+", (s or "").lower())
+        if len(words) >= 4:
+            marks.append(" ".join(words[:6]))
+    slug = re.sub(r"\.html?$", "", (url or "").rstrip("/").rsplit("/", 1)[-1]).lower()
+    if len(slug) > 12:
+        marks.append(slug)
+    return marks
+
+
+def op_verify_shared(page, network: str, marks: list[str]) -> bool:
+    """Look at the user's own Facebook profile / X profile for the post. -> True if it's there."""
+    if not marks:
+        return False
     try:
-        return button.count() == 0 or not button.first.is_visible()
+        if network == "facebook":
+            page.goto("https://www.facebook.com/me", wait_until="commit", timeout=60000)
+        else:
+            page.goto("https://x.com/home", wait_until="commit", timeout=60000)
+            handle = None
+            for _ in range(20):
+                handle = page.evaluate("document.querySelector('a[data-testid=\"AppTabBar_Profile_Link\"]')"
+                                       "?.getAttribute('href')")
+                if handle:
+                    break
+                page.wait_for_timeout(1000)
+            if not handle:
+                return False
+            page.goto("https://x.com" + handle, wait_until="commit", timeout=60000)
+        for _ in range(20):                      # the newest posts appear as the page fills in
+            page.wait_for_timeout(1000)
+            try:
+                body = " ".join(re.findall(r"[\w’']+", page.inner_text("body").lower()))   # words only, like the marks
+            except Exception:
+                continue
+            if any(" ".join(re.findall(r"[\w’']+", m)) in body for m in marks):
+                return True
     except Exception:
-        return True
+        return False
+    return False
 
 
 def op_share(page, network: str, url: str, text: str) -> dict:
@@ -712,11 +765,16 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         except Exception:
             pass
     try:
+        pressed = button.first.element_handle(timeout=5000)
+    except Exception:
+        pressed = None
+    try:
         button.first.click(timeout=15000)
     except Exception as e:
         return {"network": network, "status": "failed", "detail": f"couldn't find or press the Post button ({e})"[:200]}
-    for _ in range(16):                       # up to ~8 s for the site to take it
-        if _gone(page, button):
+    share_page = page.url
+    for _ in range(40):                       # up to ~20 s for the site to take it
+        if _moved_on(page, share_page, pressed):
             return {"network": network, "status": "posted", "detail": ""}
         try:
             body = page.inner_text("body")[:4000].lower()
@@ -727,7 +785,7 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         if re.search(r"something went wrong|try again|couldn.t post|already said that|limit", body):
             return {"network": network, "status": "failed", "detail": "the site said it couldn't post it"}
         page.wait_for_timeout(500)
-    return {"network": network, "status": "failed", "detail": "pressed Post but the site didn't confirm it"}
+    return {"network": network, "status": "unconfirmed", "detail": "pressed Post but the site didn't show a confirmation"}
 
 
 def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2) -> bool:
@@ -1045,11 +1103,29 @@ class Browser:
             return op_play_video(page, url)
         return self._ctx_call(go)
 
-    def share(self, network: str, url: str, text: str) -> dict:
-        """Share in a new tab; the tab is closed after posting, left open if the user must sign in there."""
+    def verify_shared(self, network: str, marks: list[str]) -> bool:
+        """Is the post already on the user's own Facebook/X? (in a tab of its own, closed afterwards)"""
+        def go(ctx):
+            page = ctx.new_page()
+            try:
+                return op_verify_shared(page, network, marks)
+            finally:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+        return bool(self._ctx_call(go))
+
+    def share(self, network: str, url: str, text: str, title: str = "") -> dict:
+        """Share in a new tab; the tab is closed after posting, left open if the user must sign in there. When the
+        site doesn't confirm, Tony looks at the user's profile to see whether the post is there."""
         def go(ctx):
             page = ctx.new_page()
             r = op_share(page, network, url, text)
+            if r["status"] == "unconfirmed":
+                r["status"] = "posted" if op_verify_shared(page, network, verify_marks(url, title, text)) else "failed"
+                if r["status"] == "failed":
+                    r["detail"] = "pressed Post, but the post isn't on your profile"
             if r["status"] != "login":
                 try:
                     if not page.is_closed():
