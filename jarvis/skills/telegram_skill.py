@@ -68,3 +68,49 @@ class TelegramStatus(Skill):
         return (f"{note}Telegram is on as {who}. Linked phones: {st['paired']}. Pairing code: {st['pair_code']}. "
                 f"To link a phone: in Telegram open {who} (your own bot, NOT BotFather), press Start, and send:  "
                 f"/pair {st['pair_code']}")
+
+
+class CallMe(Skill):
+    name = "call_me"
+    description = ("Ring the user on Telegram (a real voice call that reads a message aloud): action=now calls with a "
+                   "message, test makes a test call, setup saves their Telegram @username (and optionally after how "
+                   "many seconds an unanswered approval rings them). Reminders ring them when set with "
+                   "set_reminder call=true.")
+    keywords = "call me phone ring telegram call voice call wake me approval waiting setup calls test call"
+    triggers = r"\b(call|ring|phone)\b.{0,20}\b(me|my phone)\b|\bset ?up (telegram )?calls?\b|\btest call\b"
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["now", "test", "setup"], "default": "now"},
+        "message": {"type": "string", "description": "now: what to say on the call"},
+        "username": {"type": "string", "description": "setup: their Telegram @username"},
+        "approval_after_seconds": {"type": "integer", "minimum": 0, "maximum": 3600,
+                                   "description": "setup: ring if an approval waits this long (0 = never)"}}}
+
+    def run(self, action: str = "now", message: str = "", username: str = "", approval_after_seconds: int | None = None) -> str:
+        from jarvis.integrations import phone_call
+        cfg = self.ctx.config if self.ctx.config is not None else {}
+        if action == "setup":
+            from jarvis.config import set_user_setting
+            call = cfg.setdefault("telegram", {}).setdefault("call", {})
+            if username:
+                u = username.strip()
+                u = u if u.startswith("@") or u.isdigit() else "@" + u
+                set_user_setting("telegram.call.username", u)
+                call["username"] = u
+            if approval_after_seconds is not None:
+                set_user_setting("telegram.call.approval_after_seconds", str(int(approval_after_seconds)))
+                call["approval_after_seconds"] = int(approval_after_seconds)
+            s = phone_call.settings(cfg)
+            if not s["username"]:
+                raise SkillError("I need their Telegram @username (Telegram > Settings > Username) to call them")
+            return (f"Calls are set up for {s['username']}. One step for the user, once: open "
+                    f"{phone_call.AUTH_LINK} in Telegram and press Start (it lets the free CallMeBot service call "
+                    f"them). Unanswered approvals ring them after {s['approval_after']} s. Say 'test call' to try it.")
+        if not phone_call.ready(cfg):
+            raise SkillError("calls aren't set up yet: ask the user for their Telegram @username, then call_me "
+                             "action=setup")
+        text = message.strip() if action == "now" and message.strip() else (
+            f"Hello, this is {getattr(getattr(self.ctx, 'app', None), 'name', None) or 'Tony'}. This is a test call.")
+        ok, detail = phone_call.call(cfg, text)
+        if not ok:
+            raise SkillError(detail)
+        return "Calling you on Telegram now."

@@ -134,7 +134,32 @@ class TelegramChannel:
         token = self.bot.new_pending(self.chat_id, "confirm")
         self.bot.send(self.chat_id, f"⚠️ {self.bot.name} wants to {desc}\nAllow?",
                       buttons=[[("✅ Yes", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
-        return bool(self.bot.wait(token, default=False))
+        timer = self._call_if_slow(token, f"{self.bot.name} needs your approval to {desc.splitlines()[0][:150]}. "
+                                          "Please open Telegram and answer.")
+        try:
+            return bool(self.bot.wait(token, default=False))
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    def _call_if_slow(self, token: str, say: str):
+        """If the user hasn't answered after a while, ring them on Telegram (falls back to a loud message)."""
+        from jarvis.integrations import phone_call
+        cfg = getattr(self.bot.app, "cfg", {}) or {}
+        after = phone_call.settings(cfg)["approval_after"]
+        if not after or not phone_call.ready(cfg):
+            return None
+
+        def go() -> None:
+            p = self.bot.pending.get(token)
+            if p is None or p.event.is_set():
+                return
+            phone_call.ring_or_alert(cfg, say, notify=lambda m: self.bot.send(self.chat_id, m),
+                                     voice=lambda t: self.bot._voice_reply(self.chat_id, t))
+        t = threading.Timer(after, go)
+        t.daemon = True
+        t.start()
+        return t
 
     def send_file(self, path: str, caption: str = "") -> str:
         self.bot.api.send_file(self.chat_id, path, caption)
@@ -144,7 +169,12 @@ class TelegramChannel:
         token = self.bot.new_pending(self.chat_id, "ask", options)
         buttons = [[(o[:40], f"a:{token}:{i}")] for i, o in enumerate(options)] if options else None
         self.bot.send(self.chat_id, f"❓ {question}" + ("\n(tap an option or type your answer)" if options else ""), buttons=buttons)
-        return self.bot.wait(token, default=None)
+        timer = self._call_if_slow(token, f"{self.bot.name} is waiting for your answer: {question[:150]}")
+        try:
+            return self.bot.wait(token, default=None)
+        finally:
+            if timer is not None:
+                timer.cancel()
 
 
 CURRENT: "TelegramBot | None" = None   # the bot running in this process (one per process), for the telegram_status skill

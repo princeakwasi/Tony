@@ -44,6 +44,9 @@ def fmt_due(d: dt.datetime) -> str:
     return f"{day} at {d:%H:%M}"
 
 
+CALL_MARK = "📞"      # a reminder starting with this rings the user on Telegram
+
+
 class SetReminder(Skill):
     name = "set_reminder"
     keywords = "remind timer alarm alert later minutes hours"
@@ -55,16 +58,25 @@ class SetReminder(Skill):
             "text": {"type": "string", "description": "what to remind about"},
             "in_minutes": {"type": "number"},
             "at": {"type": "string"},
+            "call": {"type": "boolean", "default": False,
+                     "description": "ring the user on Telegram when it's time ('call me to remind me...')"},
         },
         "required": ["text"],
     }
 
-    def run(self, text: str, in_minutes: float | None = None, at: str | None = None) -> str:
+    def run(self, text: str, in_minutes: float | None = None, at: str | None = None, call: bool = False) -> str:
         due = parse_when(in_minutes, at)
         if due < dt.datetime.now().astimezone():
             raise SkillError(f"{due:%Y-%m-%d %H:%M} is in the past")
-        rid = self.ctx.memory.add_reminder(text, due)
-        return f"Reminder #{rid} set for {fmt_due(due)}: {text}"
+        text = text.strip().removeprefix(CALL_MARK).strip()
+        rid = self.ctx.memory.add_reminder(f"{CALL_MARK} {text}" if call else text, due)
+        note = ""
+        if call:
+            from jarvis.integrations import phone_call
+            note = (" I'll call you on Telegram then." if phone_call.ready(self.ctx.config or {}) else
+                    " (Calls aren't set up yet, so I'll send a loud message instead: say 'set up calls' to get a real "
+                    "call.)")
+        return f"Reminder #{rid} set for {fmt_due(due)}: {text}.{note}"
 
 
 class ListReminders(Skill):

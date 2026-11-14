@@ -42,7 +42,7 @@ class Runtime:
                 log.exception("output failed")
 
     def start(self) -> None:
-        w = ReminderWatcher(self.app.memory, lambda r: self.say(f"⏰ Reminder: {r['text']}", alert=True))
+        w = ReminderWatcher(self.app.memory, self._reminder_fired)
         w.start()
         self._stoppers.append(w.stop)
         loop = ProactiveLoop(self.app.agent.proactive, lambda m, alert: self.say(m, alert))
@@ -81,6 +81,24 @@ class Runtime:
             job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")
             job.start()
             self._stoppers.append(job.stop)
+
+    def _reminder_fired(self, r: dict) -> None:
+        """A reminder is due: tell the user everywhere, and ring them on Telegram if it was marked 'call me'."""
+        import threading
+
+        from jarvis.integrations import phone_call
+        from jarvis.skills.reminders import CALL_MARK
+        text = str(r.get("text", ""))
+        wants_call = text.startswith(CALL_MARK) or phone_call.settings(self.app.cfg)["reminders"] == "all"
+        clean = text.removeprefix(CALL_MARK).strip()
+        self.say(f"⏰ Reminder: {clean}", alert=True)
+        if wants_call:
+            def ring() -> None:
+                done = phone_call.ring_or_alert(self.app.cfg, f"Reminder from {getattr(self.app.agent, 'name', 'Tony')}: "
+                                                              f"{clean}", notify=lambda m: self.say(m, alert=True,
+                                                                                                    remember=False))
+                log.info("reminder call: %s", done)
+            threading.Thread(target=ring, daemon=True, name="reminder-call").start()
 
     def brief_now(self) -> None:
         """Build and deliver the morning brief to every output (and keep today's copy for the dashboard)."""

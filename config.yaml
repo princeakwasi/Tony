@@ -289,6 +289,11 @@ telegram:                        # `jarvis telegram` or `jarvis --telegram`; tok
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
   approve_by_text: true          # answer approvals by typing/saying yes or no (not only the buttons)
   voice_replies: false           # reply to a voice note with a spoken voice note (needs ffmpeg + an OS voice)
+  call:                          # Tony rings you on Telegram (via the free CallMeBot service; bots can't call)
+    username: ""                 # your Telegram @username: say 'set up calls' (then press Start once on
+                                 #   https://t.me/CallMeBot_txtbot so CallMeBot may call you)
+    approval_after_seconds: 120  # an approval/question still unanswered after this rings you (0 = never)
+    reminders: ask               # ask = only reminders set with 'call me' | all = every reminder | off
 
 speech:                          # voice notes -> text
   provider: groq                 # any OpenAI-compatible provider with an audio endpoint

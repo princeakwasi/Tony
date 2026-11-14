@@ -101,6 +101,9 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Building: phone apps build_app; websites/programs/games/tools build_project (it writes, runs, tests and
   repairs itself; same name + change to modify, same name alone to continue). You are the builder: never send them
   to Claude Code or a developer, never invent time estimates."""),
+    (frozenset({"call_me", "set_reminder"}),
+     """- "Call me" / "ring me to remind me...": set_reminder with call=true (rings them on Telegram when due); call_me
+  now/test/setup. Calls go through CallMeBot (Telegram bots can't call by themselves): say so if asked."""),
     (frozenset({"school_portal"}),
      """- School portal/courses/assignments: school_portal (set_portal saves the address once); report only what it
   returned."""),
