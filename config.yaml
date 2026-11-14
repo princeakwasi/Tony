@@ -142,6 +142,8 @@ agent:
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt
   smart_routing: true            # hard requests use the `reasoning` models, everything else `chat`
+  smart_tools: true              # a fast model reads ALL of Tony's tools and adds the ones each request needs
+                                 # (the word-matching picker alone sometimes misses them, and Tony then says he can't)
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
   resume_summary_days: 30        # ...and always bring back the last conversation's summary, incl. what was still open
 

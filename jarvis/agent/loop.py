@@ -189,6 +189,8 @@ def unbacked_claims(text: str, ok_tools: set[str]) -> list[str]:
             if re.search(r"\b(not|n't|never|no|haven't|didn't|wasn't|weren't|can|could|will|would|should|to)\b",
                          sentence, re.I):
                 continue                                     # "I haven't synced", "I can sync", "to publish"
+            if re.search(r"\balready\s*$", sentence, re.I):
+                continue                                     # "they're already published": a status Tony read, not an act
             if sentence.strip() and not _CLAIMER.search(sentence):
                 continue                                     # someone/something else did it
             around = sentence + t[m.end():m.end() + 40].split(".")[0]
@@ -348,6 +350,7 @@ class Agent:
         )
         agent.name = assistant_name(cfg)
         agent.smart_routing = bool(a.get("smart_routing", True))
+        agent.smart_tools = bool(a.get("smart_tools", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
         agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
@@ -507,6 +510,25 @@ class Agent:
         lean = self.offline_overrides if local_only else {}
         facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
+        if getattr(self, "smart_tools", False) and not local_only:
+            # word matching misses tools whose description uses other words than the user: a fast model reads the
+            # whole tool list and names what this request needs. Only ever ADDS tools; any failure changes nothing.
+            from .picker import pick
+            t_pick = time.monotonic()
+            last_reply = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), "")
+            have = {s.name for s in skills}
+            added = []
+            for name in pick(self.router, self.registry, user_text, recent=last_reply):
+                sk = self.registry.get(name)
+                if sk is None or name in have or getattr(sk, "trigger_only", False):
+                    continue
+                if getattr(sk, "avoid", "") and re.search(sk.avoid, user_text, re.I):
+                    continue
+                skills.append(sk)
+                have.add(name)
+                added.append(name)
+            if added:
+                activity.info("turn: tool picker added %s (%.1fs)", added, time.monotonic() - t_pick)
         tools = [s.schema() for s in skills]
         known = {s.name for s in skills}
         self.on_event("context", {"facts": facts, "skills": sorted(known)})
