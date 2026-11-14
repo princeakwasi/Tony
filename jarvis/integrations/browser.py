@@ -695,12 +695,18 @@ def _moved_on(page, share_page: str, pressed) -> bool:
     return False
 
 
+def _words(s: str) -> str:
+    """Lower-case words only, apostrophes dropped ('Ghana’s' and 'Ghana's' both -> 'ghanas')."""
+    s = re.sub(r"[’‘'`´]", "", (s or "").lower())
+    return " ".join(re.findall(r"\w+", s))
+
+
 def verify_marks(url: str, title: str = "", text: str = "") -> list[str]:
     """What a shared post would show on the user's own feed: the start of its title or caption (not just the blog's
     name, which older posts share)."""
     marks = []
     for s in (title, text):
-        words = re.findall(r"[\w’']+", (s or "").lower())
+        words = _words(s).split()
         if len(words) >= 4:
             marks.append(" ".join(words[:6]))
     slug = re.sub(r"\.html?$", "", (url or "").rstrip("/").rsplit("/", 1)[-1]).lower()
@@ -728,13 +734,13 @@ def op_verify_shared(page, network: str, marks: list[str]) -> bool:
             if not handle:
                 return False
             page.goto("https://x.com" + handle, wait_until="commit", timeout=60000)
-        for _ in range(20):                      # the newest posts appear as the page fills in
+        for _ in range(35):                      # the newest posts appear as the page fills in (X is slow)
             page.wait_for_timeout(1000)
             try:
-                body = " ".join(re.findall(r"[\w’']+", page.inner_text("body").lower()))   # words only, like the marks
+                body = _words(page.inner_text("body"))          # words only, like the marks
             except Exception:
                 continue
-            if any(" ".join(re.findall(r"[\w’']+", m)) in body for m in marks):
+            if any(_words(m) in body for m in marks):
                 return True
     except Exception:
         return False
@@ -764,6 +770,7 @@ def op_share(page, network: str, url: str, text: str) -> dict:
                 page.keyboard.type(text, delay=5)
         except Exception:
             pass
+    _wait_enabled(page, button)                # a click before the page is ready does nothing on X
     try:
         pressed = button.first.element_handle(timeout=5000)
     except Exception:
@@ -773,19 +780,71 @@ def op_share(page, network: str, url: str, text: str) -> dict:
     except Exception as e:
         return {"network": network, "status": "failed", "detail": f"couldn't find or press the Post button ({e})"[:200]}
     share_page = page.url
-    for _ in range(40):                       # up to ~20 s for the site to take it
+    clicked_again = False
+    for i in range(50):                       # up to ~25 s for the site to take it
         if _moved_on(page, share_page, pressed):
             return {"network": network, "status": "posted", "detail": ""}
         try:
-            body = page.inner_text("body")[:4000].lower()
+            body = page.inner_text("body")[:4000]
         except Exception:
             body = ""
-        if re.search(r"your post was sent|post shared|shared to your feed|posted", body):
+        low = body.lower()
+        if re.search(r"already said that|already posted this|duplicate", low):
+            return {"network": network, "status": "posted", "detail": "it was already posted (the site said so)"}
+        if re.search(r"your post was sent|post shared|shared to your feed|\bposted\b", low):
             return {"network": network, "status": "posted", "detail": ""}
-        if re.search(r"something went wrong|try again|couldn.t post|already said that|limit", body):
-            return {"network": network, "status": "failed", "detail": "the site said it couldn't post it"}
+        check = re.search(r"verify (you'?re|you are) (a )?human|are you a robot|unusual (login )?activity|confirm (it'?s|"
+                          r"that it'?s) you|arkose|captcha|authenticate|suspicious", low)
+        if check:
+            return {"network": network, "status": "blocked",
+                    "detail": f"{NETWORK_NAMES_BR.get(network, network)} asked for a security check "
+                              f"(“{_snippet(body, check)}”)"}
+        err = re.search(r"something went wrong|try again|couldn.t (post|send)|limit|not allowed|restricted|suspended", low)
+        if err:
+            return {"network": network, "status": "failed", "detail": f"the site said: “{_snippet(body, err)}”"}
+        if i == 12 and not clicked_again:     # ~6 s and still sitting there, button ready: the click didn't land
+            clicked_again = True
+            try:
+                if pressed is not None and pressed.is_visible() and pressed.is_enabled():
+                    pressed.click(timeout=5000)
+            except Exception:
+                pass
         page.wait_for_timeout(500)
     return {"network": network, "status": "unconfirmed", "detail": "pressed Post but the site didn't show a confirmation"}
+
+
+NETWORK_NAMES_BR = {"facebook": "Facebook", "x": "X"}
+
+
+def _snippet(body: str, m) -> str:
+    """The site's own words around a match (one line, short)."""
+    start = max(0, m.start() - 60)
+    return " ".join(body[start:m.end() + 80].split())[:160]
+
+
+def _evidence(page, network: str) -> str:
+    """A picture of what the site showed after Post was pressed (so the user sees why). -> path or ''"""
+    import tempfile
+    import time as _t
+    path = Path(tempfile.gettempdir()) / f"tony-share-{network}-{_t.strftime('%Y%m%d-%H%M%S')}.png"
+    try:
+        page.screenshot(path=str(path))
+        return str(path)
+    except Exception:
+        return ""
+
+
+def _wait_enabled(page, button, seconds: float = 15) -> None:
+    """Until the Post button can really be pressed (X shows it greyed out while the page wakes up), then a moment."""
+    for _ in range(int(seconds * 2)):
+        try:
+            b = button.first
+            if b.is_enabled() and (b.get_attribute("aria-disabled") or "false") != "true":
+                break
+        except Exception:
+            pass
+        page.wait_for_timeout(500)
+    page.wait_for_timeout(1200)
 
 
 def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2) -> bool:
@@ -1122,6 +1181,8 @@ class Browser:
         def go(ctx):
             page = ctx.new_page()
             r = op_share(page, network, url, text)
+            if r["status"] in ("unconfirmed", "failed", "blocked"):
+                r["screenshot"] = _evidence(page, network)
             if r["status"] == "unconfirmed":
                 r["status"] = "posted" if op_verify_shared(page, network, verify_marks(url, title, text)) else "failed"
                 if r["status"] == "failed":

@@ -1869,12 +1869,22 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
             r = browser.share(net, url, caption, title)
         except BrowserError as e:
             r = {"status": "failed", "detail": str(e)[:200]}
+        if r.get("screenshot") and r["status"] != "posted" and not retrying:
+            try:
+                from jarvis import channels
+                if channels.send_file(r["screenshot"], f"What {NETWORK_NAMES[net]} showed after I pressed Post"):
+                    r["detail"] += "; I sent you a picture of what it showed"
+            except Exception:
+                pass
         if r["status"] == "posted":
             shares[net] = "posted " + dt.datetime.now().astimezone().strftime("%d %b %H:%M")
             lines.append(f"{NETWORK_NAMES[net]}: posted on your own account ✅")
         elif r["status"] == "login":
             lines.append(f"{NETWORK_NAMES[net]}: you aren't signed in to {NETWORK_NAMES[net]} in my Edge window. I left "
                          "its page open there: sign in once (it's remembered), then ask me to share again")
+        elif r["status"] == "blocked":
+            lines.append(f"{NETWORK_NAMES[net]}: NOT posted: {r['detail']}. Someone has to complete that check once in my "
+                         "Edge window on the laptop; retrying before that won't help")
         elif retrying:
             lines.append(f"{NETWORK_NAMES[net]}: NOT posted ({r['detail']})")
         else:
