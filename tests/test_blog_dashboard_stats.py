@@ -1,0 +1,83 @@
+"""'All-time, 30-day and 7-day totals are all 1,250; the system doesn't track today': Blogger's dashboard shows today,
+yesterday, this month and top posts, so Tony reads it, and explains why the three totals are equal."""
+import json
+
+from conftest import ScriptedLLM
+from jarvis.llm.router import Router
+from jarvis.skills import SkillContext
+from jarvis.skills import blog
+
+PAGE = """Stats
+Views today
+87
+Views yesterday
+143
+Views this month
+1.2K
+Views all time
+1,250
+Posts
+Ghana's Influencer Economy  412
+2025 in Review: The Scandals  301"""
+
+
+class Edge:
+    def __init__(self, text=PAGE, login=False):
+        self.text, self.login, self.visited = text, login, []
+
+    def goto(self, url):
+        self.visited.append(url)
+        return {"text": self.text, "structured": "", "login": self.login, "url": url}
+
+
+def ctx(memory, llm_answer=None):
+    router = Router({"utility": [ScriptedLLM([json.dumps(llm_answer or {})])]}) if llm_answer is not None else None
+    return SkillContext(config={"blog": {"blogger_blog_id": "777"}}, memory=memory, router=router)
+
+
+def test_the_stats_page_numbers_are_read(memory):
+    e = Edge()
+    d = blog.dashboard_stats(ctx(memory), browser=e)
+    assert e.visited == ["https://www.blogger.com/blog/stats/week/777"]
+    assert d["numbers"]["today"] == 87 and d["numbers"]["yesterday"] == 143
+    assert d["numbers"]["this_month"] == 1200 and d["numbers"]["all_time"] == 1250
+
+
+def test_the_ai_adds_the_top_posts(memory):
+    d = blog.dashboard_stats(ctx(memory, {"today": 87, "top_posts": [{"title": "Ghana's Influencer Economy", "views": 412}]}),
+                             browser=Edge())
+    assert d["top_posts"] == [{"title": "Ghana's Influencer Economy", "views": 412}]
+
+
+def test_signed_out_is_said_plainly(memory):
+    assert blog.dashboard_stats(ctx(memory), browser=Edge(login=True)) == {"login": True}
+
+
+def test_blog_stats_reports_today_and_explains_equal_totals(memory, monkeypatch):
+    monkeypatch.setattr(blog, "dashboard_stats", lambda c, browser=None: {"numbers": {"today": 87, "yesterday": 143,
+                                                                                       "all_time": 1250}, "top_posts": []})
+
+    def api(c, method, path, **kw):
+        if path == "/pageviews":
+            return {"counts": [{"timeRange": "SEVEN_DAYS", "count": "1250"}, {"timeRange": "THIRTY_DAYS", "count": "1250"},
+                               {"timeRange": "ALL_TIME", "count": "1250"}]}
+        raise blog.SkillError("not in this test")
+    monkeypatch.setattr(blog, "blogger_request", api)
+    monkeypatch.setattr(blog, "blogger_live_posts", lambda c, since=None: (_ for _ in ()).throw(blog.SkillError("x")))
+    monkeypatch.setattr(blog, "adsense_report", lambda c, r: (_ for _ in ()).throw(blog.SkillError("no adsense")))
+    out = blog.BlogStats(ctx(memory)).run()
+    assert "Blogger dashboard: today 87, yesterday 143, all time 1,250" in out
+    assert "every view Blogger has counted came in the last 7 days" in out
+
+
+def test_the_rule_says_never_claim_a_figure_isnt_tracked():
+    from jarvis.agent.prompts import topic_rules
+    assert "never say a figure isn't" in " ".join(topic_rules({"blog_stats"}).split())
+
+
+def test_every_layout_pairs_each_number_with_its_own_label():
+    from jarvis.skills.blog import read_stat_numbers
+    want = {"today": 87, "yesterday": 143, "all_time": 1250}
+    assert read_stat_numbers("Views today\n87\nViews yesterday\n143\nViews all time\n1,250") == want   # number after
+    assert read_stat_numbers("87\nViews today\n143\nViews yesterday\n1,250\nAll time") == want          # number before
+    assert read_stat_numbers("Today: 87\nYesterday 143\nAll-time views 1,250") == want                  # same line

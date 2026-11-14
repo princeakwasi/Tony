@@ -77,7 +77,8 @@ TOPICS: list[tuple[frozenset, str]] = [
   call with count or draft_ids). Schedules ("every 3 hours", "ask before each") exist only if saved with
   blog_publish_plan; copying drafts INTO Blogger is not publishing. Agreed earlier but not saved: say so and save it
   now. Sharing an existing post: share_blog_post. Fixing drafts: blog_fix_drafts (never export files for them to
-  edit). Stats/views: blog_stats. Pace/limits: only what blog_queue_status says. Draft FILES in their Blogger
+  edit). Stats/views (today, yesterday, this week/month, all time, top posts): blog_stats; never say a figure isn't
+  tracked if blog_stats can read it. Pace/limits: only what blog_queue_status says. Draft FILES in their Blogger
   folders (status, "sync/upload my files"): blog_files (status, then import); never guess, never offer a script.
   A share that failed is retried by the tool itself: repeat what it said; never offer scripts, clipboard or manual
   workarounds. Sharing uses Facebook's and X's share pages in your Edge window, from THEIR own accounts: it needs
