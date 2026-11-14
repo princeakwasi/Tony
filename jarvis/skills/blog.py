@@ -1650,6 +1650,8 @@ class BlogPublish(Skill):
         teaser = p["social"] or p["title"]
         lines, own = [], []
         fb_mode = str(blog_cfg(self.ctx).get("facebook_share", "personal")).lower()
+        if fb_mode == "page" and not (os.environ.get("FACEBOOK_PAGE_TOKEN") and blog_cfg(self.ctx).get("facebook_page_id")):
+            fb_mode = "personal"        # a Page that was never fully set up: share on their own profile instead
         if share_facebook and fb_mode == "page":
             if not shares.get("facebook"):
                 try:
@@ -1969,7 +1971,11 @@ class ShareToFacebook(Skill):
     name = "share_to_facebook_page"
     description = ("Post to the user's Facebook PAGE through the Page API (only if they set up a Page). To share a blog "
                    "post on their own Facebook profile, use share_blog_post.")
-    keywords = "facebook page share post fb"
+    keywords = "facebook page api post page id page token"
+    # only when they explicitly talk about a Facebook PAGE: otherwise the AI picks it for ordinary sharing, it fails
+    # ('add FACEBOOK_PAGE_TOKEN'), and the user gets asked for tokens their sharing never needs
+    triggers = r"\bfacebook page\b|\bpage (token|id)\b"
+    trigger_only = True
     parameters = {"type": "object", "properties": {"message": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["message"]}
     risky = True
 
@@ -1991,7 +1997,9 @@ class ShareToX(Skill):
     name = "share_to_x"
     description = ("Post text to X through the X API (needs X API keys). To share a blog post on their X, use "
                    "share_blog_post (no keys needed: it uses X's share page).")
-    keywords = "twitter x tweet post share"
+    keywords = "x api tweet developer keys"
+    triggers = r"\b(x|twitter) api\b|\bx_api_key\b|\bdeveloper\.x\.com\b"
+    trigger_only = True          # same reason as share_to_facebook_page: never the route for ordinary sharing
     parameters = {"type": "object", "properties": {"text": {"type": "string"}, "link": {"type": "string", "default": ""}}, "required": ["text"]}
     risky = True
 

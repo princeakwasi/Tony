@@ -138,7 +138,9 @@ def test_publish_to_blogger_and_share(ctx, signed_in, monkeypatch):
     shared = []
     monkeypatch.setattr(blog, "share_from_own_accounts",
                         lambda ctx, url, text, nets, shares, again=False, **kw: shared.append((url, nets)) or ["X: posted on your own account ✅"])
-    ctx.config["blog"]["facebook_share"] = "page"      # a Page someone chose explicitly
+    ctx.config["blog"]["facebook_share"] = "page"      # a Page someone chose explicitly (and fully set up)
+    ctx.config["blog"].setdefault("facebook_page_id", "999")
+    monkeypatch.setenv("FACEBOOK_PAGE_TOKEN", "page-token")
     p = blog.BlogPublish(ctx)
     desc = p.describe_call({"draft_id": pid})
     assert p.risky and "Blogger, your Facebook Page, your own X (its share page" in desc and "Cedi story" in desc

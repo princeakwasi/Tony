@@ -49,7 +49,7 @@ COMMANDS = [
  ("how much battery do I have", "system_status"), ("why is my laptop slow", "top_processes"), ("close chrome", "close_app"), ("force quit chrome, it is frozen", "kill_process"),
  ("am I connected to the internet", "network_status"), ("copy this to my clipboard", "copy_to_clipboard"),
  ("write a blog post about tithing", "blog_draft_post"), ("publish the draft", "blog_publish"), ("how many drafts are waiting", "blog_draft_count"), ("what is the daily limit for drafts", "blog_queue_status"),
- ("how much have I earned from adsense", "adsense_earnings"), ("post this on facebook", "share_to_facebook_page"), ("tweet this", "share_to_x"),
+ ("how much have I earned from adsense", "adsense_earnings"), ("share the new post on facebook", "share_blog_post"), ("share the post on my x", "share_blog_post"),
  ("make a video about faith", "make_video"), ("upload the video to youtube", "youtube_upload"),
  ("build me an app for my church", "build_app"), ("find me online jobs", "find_remote_jobs"),
  ("research solar panels overnight", "overnight_job"), ("learn about real estate in ghana", "learn_about"),

@@ -78,7 +78,9 @@ TOPICS: list[tuple[frozenset, str]] = [
   edit). Stats/views: blog_stats. Pace/limits: only what blog_queue_status says. Draft FILES in their Blogger
   folders (status, "sync/upload my files"): blog_files (status, then import); never guess, never offer a script.
   A share that failed is retried by the tool itself: repeat what it said; never offer scripts, clipboard or manual
-  workarounds."""),
+  workarounds. Sharing uses Facebook's and X's share pages in your Edge window, from THEIR own accounts: it needs
+  no API keys, tokens or page IDs. Never ask for those; log lines about X_API_KEY or FACEBOOK_PAGE_TOKEN belong to
+  an unused API method, not to their sharing."""),
     (frozenset({"write_proposal", "send_email", "draft_email"}),
      """- Anything sent in their name (applications, proposals, emails): only checked facts; never invent numbers, views,
   links, samples or attachments, never call the blog "high-traffic" unless stats say so; unknowns in [brackets].
