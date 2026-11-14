@@ -121,18 +121,20 @@ class CallMe(Skill):
         if ok:
             return "Calling you on Telegram now."
         if detail.startswith("busy"):                    # one call a minute: ring again by myself shortly
-            wait = phone_call.busy_seconds(detail)
             rt = getattr(getattr(self.ctx, "app", None), "runtime", None)
 
-            def later() -> None:
-                done = phone_call.ring_or_alert(cfg, text, notify=lambda m: rt.say(m, alert=True, remember=False)
-                                                if rt is not None else None)
-                if rt is not None and done.startswith("called"):
-                    rt.say("📞 Calling you on Telegram now (it was busy a moment ago).", alert=False, remember=True)
-            import threading
-            t = threading.Timer(wait, later)
-            t.daemon = True
-            t.start()
-            return (f"NO call was made yet: the calling service only allows one call about every minute and said it "
-                    f"was busy. I'll call you again by myself in about {wait} seconds and tell you here when it rings.")
+            def done(msg: str) -> None:
+                if rt is None:
+                    return
+                if msg.startswith("called"):
+                    rt.say(f"📞 {msg[0].upper()}{msg[1:]}.", alert=False, remember=True)
+                elif not msg.startswith("couldn't call"):
+                    rt.say(msg, alert=True, remember=False)
+            new, wait = phone_call.schedule_retry(cfg, text, max(phone_call.busy_seconds(detail),
+                                                                 phone_call.seconds_until_free()), done)
+            if not new:
+                return (f"NO new call was made: one is already scheduled in about {wait} seconds, and adding another "
+                        "would collide with it. Please wait for it.")
+            return (f"NO call was made yet ({detail}). I'll call you again by myself in about {wait} seconds and tell "
+                    "you here how it went. If it keeps saying busy, say 'call status' and send me what it shows.")
         raise SkillError(f"NO call was made: {detail}. {phone_call.CHECKLIST}")

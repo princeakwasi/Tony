@@ -13,6 +13,16 @@ from jarvis.skills.base import SkillError
 CFG = {"telegram": {"call": {"username": "akwasi", "approval_after_seconds": 1}}}
 
 
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """Each test starts with a free line, on a clock the test moves."""
+    now = [1_000_000.0]
+    monkeypatch.setattr(phone_call, "_clock", lambda: now[0])
+    monkeypatch.setitem(phone_call._STATE, "sent_at", 0.0)
+    monkeypatch.setitem(phone_call._STATE, "pending", None)
+    return now
+
+
 class Http:
     def __init__(self, text="Call queued", status=200, boom=False):
         self.text, self.status, self.boom, self.got = text, status, boom, []
@@ -32,11 +42,13 @@ def test_a_call_asks_callmebot_to_ring_the_username():
     assert params["text"] == "Reminder: take your medicine" and "http" not in params["text"]
 
 
-def test_refusals_and_outages_are_explained():
+def test_refusals_and_outages_are_explained(clock):
     ok, what = phone_call.call(CFG, "x", http=Http("Error: user not authorized"))
     assert not ok and "CallMeBot_txtbot" in what
+    clock[0] += 66
     ok, what = phone_call.call(CFG, "x", http=Http(boom=True))
     assert not ok and "couldn't reach" in what
+    assert phone_call.seconds_until_free() == 0                # an outage doesn't use up the minute
     ok, what = phone_call.call({}, "x", http=Http())
     assert not ok and "set up calls" in what
 
@@ -163,22 +175,29 @@ def test_two_call_answer_is_busy_not_success():
     assert phone_call.busy_seconds("busy: please wait 30 seconds") == 35
 
 
-def test_busy_is_waited_out_then_called_again():
+def test_busy_is_waited_out_then_called_again(clock):
     waits = []
+
+    def sleep(s):
+        waits.append(s)
+        clock[0] += s
     h = Seq("Error: two call", "Call queued")
-    ok, what = phone_call.call_patiently(CFG, "Reminder", http=h, sleep=waits.append)
+    ok, what = phone_call.call_patiently(CFG, "Reminder", http=h, sleep=sleep)
     assert ok and waits == [phone_call.BUSY_DEFAULT] and len(h.got) == 2
 
 
-def test_still_busy_after_retries_falls_back_to_a_message():
+def test_still_busy_after_retries_falls_back_to_a_message(clock):
     said = []
-    out = phone_call.ring_or_alert(CFG, "Pay rent", said.append, http=Seq(*["Error: two call"] * 3), sleep=lambda s: None)
+
+    def sleep(s):
+        clock[0] += s
+    out = phone_call.ring_or_alert(CFG, "Pay rent", said.append, http=Seq(*["Error: two call"] * 3), sleep=sleep)
     assert "couldn't call" in out and "Pay rent" in said[0]
 
 
 def test_test_call_when_busy_says_no_call_yet_and_rings_later(memory, monkeypatch):
     from jarvis.skills.telegram_skill import CallMe
-    monkeypatch.setattr(phone_call, "call", lambda c, t, http=None: (False, "busy: one call a minute (error: two call)"))
+    monkeypatch.setattr(phone_call, "call", lambda c, t, http=None: (False, "busy: CallMeBot answered “error: two call”"))
     timers = []
 
     class T:
@@ -189,9 +208,12 @@ def test_test_call_when_busy_says_no_call_yet_and_rings_later(memory, monkeypatc
         def start(self):
             pass
     monkeypatch.setattr(threading, "Timer", T)
-    out = CallMe(SkillContext(config=CFG, memory=memory)).run(action="test")
-    assert out.startswith("NO call was made yet") and "about 70 seconds" in out
-    assert timers and timers[0].secs == 70
+    tool = CallMe(SkillContext(config=CFG, memory=memory))
+    out = tool.run(action="test")
+    assert out.startswith("NO call was made yet") and "about 70 seconds" in out and "two call" in out
+    assert len(timers) == 1 and timers[0].secs == 70
+    again = tool.run(action="test")                                  # asking again doesn't stack another call
+    assert again.startswith("NO new call was made: one is already scheduled") and len(timers) == 1
 
 
 def test_saying_the_call_was_sent_without_one_is_caught():
@@ -227,3 +249,18 @@ def test_a_refused_test_call_includes_the_checklist(memory, monkeypatch):
     monkeypatch.setattr(phone_call, "call", lambda c, t, http=None: (False, "the calling service refused: error"))
     with pytest.raises(SkillError, match="NO call was made.*Privacy and Security"):
         CallMe(SkillContext(config=CFG, memory=memory)).run(action="test")
+
+
+
+def test_tony_never_sends_two_requests_within_a_minute(clock):
+    h = Http("Call queued")
+    assert phone_call.call(CFG, "first", http=h)[0]
+    ok, what = phone_call.call(CFG, "second", http=h)
+    assert not ok and "free in 65 seconds" in what and len(h.got) == 1        # CallMeBot wasn't even asked
+    clock[0] += 66
+    assert phone_call.call(CFG, "third", http=h)[0] and len(h.got) == 2
+
+
+def test_a_success_reply_that_mentions_a_limit_is_still_success():
+    ok, what = phone_call.call(CFG, "x", http=Http("Call queued to @akwasi. Note: max two calls per minute."))
+    assert ok and "Call queued" in what

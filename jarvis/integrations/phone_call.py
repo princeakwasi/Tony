@@ -41,6 +41,15 @@ def normalise_user(u: str) -> str:
 
 
 LAST: dict = {}             # the last call attempt: when, to whom, and CallMeBot's exact reply (for 'call status')
+SPACING = 65                # CallMeBot: about one call a minute, so Tony never sends two closer than this
+_STATE = {"sent_at": 0.0, "pending": None}   # when Tony last asked for a call; the one scheduled retry (if any)
+_LOCK = __import__("threading").Lock()
+_clock = __import__("time").time          # tests move time forward
+
+
+def seconds_until_free(now: float | None = None) -> int:
+    left = SPACING - ((now or _clock()) - _STATE["sent_at"])
+    return max(0, int(left + 0.999))
 
 
 def ready(cfg: dict) -> bool:
@@ -59,6 +68,26 @@ BUSY = re.compile(r"two calls?|too many|already (a |in )?(call|queued)|in progre
 BUSY_DEFAULT = 70            # CallMeBot allows about one call a minute
 
 
+def schedule_retry(cfg: dict, text: str, after: int, on_done) -> tuple[bool, int]:
+    """One background retry at a time (more would collide and keep the line 'busy'). -> (scheduled now?, seconds)"""
+    import threading
+    import time as _t
+    with _LOCK:
+        p = _STATE["pending"]
+        if p is not None and p["at"] > _clock():
+            return False, int(p["at"] - _clock()) + 1
+
+        def go() -> None:
+            with _LOCK:
+                _STATE["pending"] = None
+            on_done(ring_or_alert(cfg, text, notify=lambda m: on_done(m)))
+        t = threading.Timer(after, go)
+        t.daemon = True
+        _STATE["pending"] = {"at": _clock() + after, "timer": t}
+        t.start()
+        return True, after
+
+
 def busy_seconds(detail: str) -> int:
     """How long to wait before calling again, from CallMeBot's 'busy' answer."""
     m = re.search(r"(\d+)\s*(s|sec|seconds)\b", detail or "", re.I)
@@ -68,14 +97,23 @@ def busy_seconds(detail: str) -> int:
     return min(300, int(m.group(1)) * 60 + 5) if m else BUSY_DEFAULT
 
 
+SUCCESS = re.compile(r"\b(queued|calling|call (is )?(being )?(made|placed|started)|ok\b|success|sent)", re.I)
+
+
 def call(cfg: dict, text: str, http=None) -> tuple[bool, str]:
-    """Ring the user and read `text`. -> (ok, what happened in words). Never raises."""
+    """Ring the user and read `text`. -> (ok, what happened in words). Never raises. Never sends a second request
+    within SPACING seconds of Tony's own last one (that alone makes CallMeBot answer 'busy')."""
     s = settings(cfg)
     if not s["username"]:
         return False, "calls aren't set up yet (I need your Telegram @username: say 'set up calls')"
     import httpx
     http = http or httpx
     import time as _t
+    with _LOCK:
+        left = seconds_until_free()
+        if left:
+            return False, f"busy: my last call request was less than a minute ago; the line is free in {left} seconds"
+        before, _STATE["sent_at"] = _STATE["sent_at"], _clock()
     LAST.clear()
     LAST.update(at=_t.strftime("%H:%M:%S"), user=s["username"])
     try:
@@ -83,12 +121,14 @@ def call(cfg: dict, text: str, http=None) -> tuple[bool, str]:
                                       "lang": s["lang"], "rpt": "2"}, timeout=40)
     except Exception as e:
         LAST["reply"] = f"(no answer: {type(e).__name__}: {e})"
+        _STATE["sent_at"] = before                  # it never reached CallMeBot: the line is still free
         return False, f"couldn't reach the calling service ({type(e).__name__})"
     body = re.sub(r"<[^>]+>", " ", getattr(r, "text", "") or "").lower()
     LAST["reply"] = " ".join(re.sub(r"<[^>]+>", " ", getattr(r, "text", "") or "").split())[:400]
     LAST["status"] = getattr(r, "status_code", "?")
-    if BUSY.search(body):
-        return False, f"busy: the calling service allows only one call about every minute ({' '.join(body.split())[:120]})"
+    if BUSY.search(body) and ("error" in body or not SUCCESS.search(body)):
+        return False, (f"busy: CallMeBot answered “{LAST['reply'][:120]}” (it allows about one call a minute, "
+                       "or a call to you is still ringing)")
     if getattr(r, "status_code", 200) >= 400 or re.search(r"not (authori[sz]ed|allowed)|authori[sz]e|error|invalid|"
                                                            r"wait \d+|too many", body):
         hint = (f" (authorise it once: open {AUTH_LINK} in Telegram and press Start)"
@@ -105,7 +145,7 @@ def call_patiently(cfg: dict, text: str, http=None, sleep=None, tries: int = 3) 
     for _ in range(tries - 1):
         if ok or not detail.startswith("busy"):
             break
-        sleep(busy_seconds(detail))
+        sleep(max(busy_seconds(detail), seconds_until_free()))
         ok, detail = call(cfg, text, http=http)
     return ok, detail
 
