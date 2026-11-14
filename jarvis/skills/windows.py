@@ -37,6 +37,12 @@ class ControlWindow(Skill):
     def is_risky(self, args: dict) -> bool:          # closing can't be undone: ask first
         return args.get("action") in ("close", "close_all")
 
+    def precheck(self, args: dict) -> str | None:
+        from .base import closing_refused
+        if args.get("action") in ("close", "close_all"):
+            return closing_refused(self.ctx, "close windows")
+        return None
+
     def describe_call(self, args: dict) -> str:
         if args.get("action") == "close_all":
             try:
@@ -111,6 +117,10 @@ class CloseApp(Skill):
                   "description": "also stop it if it keeps running in the background (and frozen apps)"}},
         "required": ["app"]}
     risky = True                                   # closing can lose work: ask first
+
+    def precheck(self, args: dict) -> str | None:
+        from .base import closing_refused
+        return closing_refused(self.ctx, f"close {args.get('app') or 'apps'}")
 
     def describe_call(self, args: dict) -> str:
         return (f"close {args.get('app')} completely" + (" (and force-stop it if it keeps running)" if args.get("force")

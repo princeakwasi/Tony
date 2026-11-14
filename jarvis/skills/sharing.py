@@ -17,6 +17,39 @@ NO_CHANNEL = ("(I can only send it while you're chatting with me on Telegram or 
 _sleep = __import__("time").sleep     # tests make waiting instant
 
 
+def web_target(ctx, what: str) -> str | None:
+    """'the Blogger dashboard', 'adsense', 'blogger.com', 'https://...' -> the address to open in Tony's Edge window;
+    None when it isn't a website (a folder, the command line, an app)."""
+    import re as _re
+    w = (what or "").strip()
+    low = _re.sub(r"\b(my|the|in edge|on edge|in the edge window|page|website|site)\b", " ", w.lower())
+    low = " ".join(low.split())
+    if _re.match(r"^(https?://|www\.)", w, _re.I):
+        return w if w.lower().startswith("http") else "https://" + w
+    if _re.fullmatch(r"[\w-]+(\.[\w-]+)*\.(com|org|net|io|gh|edu|gov|co|uk|app|ai|info)(/\S*)?", low):
+        return "https://" + low
+    blog_id = ((ctx.config or {}).get("blog") or {}).get("blogger_blog_id") or ""
+    sites = [(r"^blogger stats$|^blog stats$", f"https://www.blogger.com/blog/stats/week/{blog_id}" if blog_id else
+              "https://www.blogger.com"),
+             (r"^blogger( dashboard| posts| drafts)?$|^blog dashboard$|^dashboard$",
+              f"https://www.blogger.com/blog/posts/{blog_id}" if blog_id else "https://www.blogger.com"),
+             (r"^adsense( dashboard)?$", "https://adsense.google.com"), (r"^gmail|^email$|^inbox$", "https://mail.google.com"),
+             (r"^youtube studio$", "https://studio.youtube.com"), (r"^youtube$", "https://www.youtube.com"),
+             (r"^facebook$", "https://www.facebook.com"), (r"^(x|twitter)$", "https://x.com"),
+             (r"^google calendar$|^calendar$", "https://calendar.google.com"), (r"^google drive$|^drive$",
+                                                                               "https://drive.google.com")]
+    for pat, url in sites:
+        if _re.search(pat, low):
+            return url
+    if _re.search(r"^(school |student )?portal$", low):
+        try:
+            from jarvis import school
+            return school.portal(ctx.memory, ctx.config).get("url") or None
+        except Exception:
+            return None
+    return None
+
+
 class SendScreenshot(_FileSkill):
     name = "send_screenshot"
     description = ("Take a screenshot and SEND THE PICTURE to the user (on Telegram as a photo, on the dashboard under the "
@@ -30,8 +63,9 @@ class SendScreenshot(_FileSkill):
     triggers = (r"\bscreen ?shot\b|\b(snap|capture|grab|send|show)\b.*\bscreen\b|\b(picture|photo|image) of (my|the|that"
                 r"|this) (screen|folder|window|command|terminal)\b")
     parameters = {"type": "object", "properties": {
-        "open": {"type": "string", "description": "open this first, then capture its window: a folder name or path, "
-                                                  "'command line', a file path, or an app name"},
+        "open": {"type": "string", "description": "open this first, then capture it: a WEBSITE ('the Blogger dashboard', "
+                                                  "'adsense', 'gmail', an address: opened in Tony's Edge window), a "
+                                                  "folder name or path, 'command line', a file path, or an app name"},
         "command": {"type": "string", "description": "with open='command line': a command to run in it first, e.g. "
                                                      "'dir C:\\TonyApps' or 'ipconfig'"},
         "window": {"type": "string", "description": "an already-open window: 'terminal', 'cmd', 'chrome', or words from "
@@ -67,6 +101,23 @@ class SendScreenshot(_FileSkill):
             return f"{len(outs)} screen(s): " + " | ".join(outs)
         if command and not open:
             open = "command line"
+        url = web_target(self.ctx, open) if open and not command else None
+        if url:                                          # a website: in Tony's Edge window, photographed by the browser
+            from jarvis.integrations.browser import BrowserError, get_browser
+            from jarvis import school
+            school.use_edge(self.ctx)
+            folder = expand((self.ctx.config or {}).get("python", {}).get("workdir", "~/jarvis-workspace")) / "screenshots"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"page-{dt.datetime.now():%Y%m%d-%H%M%S}.png"
+            try:
+                b = get_browser(self.ctx)
+                r = b.goto(url)
+                _sleep(max(0.0, min(float(wait_seconds or 0), 30.0)))
+                b.screenshot(str(path))
+            except BrowserError as e:
+                raise SkillError(f"couldn't open {url} in my Edge window: {e}. Try again: it reconnects by itself") from e
+            note = " (it's asking you to sign in)" if r.get("login") else ""
+            return self._send(path.read_bytes(), f"{r.get('title') or url} in my Edge window{note}")
         if open:
             from jarvis.integrations.opener import OpenError, open_thing
             before = {w["hwnd"] for w in sw.list_windows()} if sw.supported() else set()

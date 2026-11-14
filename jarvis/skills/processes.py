@@ -54,6 +54,10 @@ class KillProcess(Skill):
     }
     risky = True
 
+    def precheck(self, args: dict) -> str | None:
+        from .base import closing_refused
+        return closing_refused(self.ctx, "force-close programs")
+
     def targets(self, pid: int | None, name: str | None):
         import psutil
 

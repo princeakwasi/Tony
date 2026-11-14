@@ -14,6 +14,7 @@ class SkillContext:
     router: Any = None  # jarvis.llm.Router, for skills that need a model (e.g. vision)
     ask: Any = None     # callable(question, options) -> answer; None when no human is available
     registry: Any = None  # jarvis.skills.SkillRegistry, for skills that register new skills (self-extension)
+    user_text: str = ""   # the user's message being handled now (set by the agent): tools check what was asked
 
 
 class Skill:
@@ -88,3 +89,19 @@ def take_reports(text: str) -> tuple[str, list[str]]:
     found = re.findall(re.escape(REPORT_OPEN) + r"(.*?)" + re.escape(REPORT_CLOSE), text or "", re.S)
     clean = (text or "").replace(REPORT_OPEN, "").replace(REPORT_CLOSE, "")
     return clean, [f.strip() for f in found if f.strip()]
+
+
+def closing_refused(ctx, what: str = "close anything") -> str | None:
+    """Tony closes windows, apps or his browser ONLY when the user's current message asks for it. -> why not, or None.
+    (He once 'fixed' a slow page by closing every Edge window, and kept going after 'Don't close anything'.)"""
+    import re as _re
+    text = getattr(ctx, "user_text", "") or ""
+    if not text:
+        return None                                    # no chat message (a scheduled job, a test): nothing to check
+    if _re.search(r"\b(don'?t|do not|never|stop|no)\b[^.!?\n]{0,25}\b(close|shut|kill|quit|exit)", text, _re.I):
+        return (f"the user told you NOT to close anything, so don't {what}. If a page seems stuck, open it again with "
+                "browse_web (it reconnects by itself), and never ask them to reopen it")
+    if not _re.search(r"\b(close|quit|exit|kill|shut|end task|force)\b", text, _re.I):
+        return (f"the user didn't ask you to {what}: never close windows, apps or the browser on your own. If a page "
+                "seems stuck, open it again with browse_web (it reconnects by itself); never ask them to reopen it")
+    return None

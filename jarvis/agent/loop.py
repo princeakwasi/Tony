@@ -208,7 +208,8 @@ def claims_done(text: str) -> bool:
 
 
 _HAND_BACK = re.compile(
-    r"\b(click|tap|press|select|scroll|open|type)\b[^.?!\n]{0,40}\byourself\b"
+    r"\bplease (re-?)?open\b|\blet me know when (it'?s|it is|that'?s) (ready|open|done|loaded)\b"
+    r"|\b(click|tap|press|select|scroll|open|type)\b[^.?!\n]{0,40}\byourself\b"
     r"|\b(could|can|would|will) you (please )?(click|tap|press|select|scroll|open|go to)\b"
     r"|\b(check|look at|read|open|view) (it|them|that|this|the [\w ]{1,25}?) (yourself|for me)\b"
     r"|\b(could|can|would|will) you (please )?(check|look at|read|look up|copy|paste|send me|type out|tell me|"
@@ -476,6 +477,9 @@ class Agent:
     def _run(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         t_start = time.monotonic()
         wait0, fail0 = getattr(self.router, "waited_total", 0.0), getattr(self.router, "failovers", 0)
+        shared = getattr(next(iter(getattr(self.registry, "skills", {}).values()), None), "ctx", None)
+        if shared is not None:
+            shared.user_text = user_text            # tools can check what the user actually asked (e.g. to close)
         t_llm = t_tools = 0.0
         llm_calls = 0
         saved = self._intercept_secret(user_text)

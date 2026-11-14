@@ -283,6 +283,10 @@ class BrowserClose(Skill):
     keywords = "browser close quit stop shut down done browsing"
     parameters = {"type": "object", "properties": {}}
 
+    def precheck(self, args: dict) -> str | None:
+        from .base import closing_refused
+        return closing_refused(self.ctx, "close the browser")
+
     def run(self) -> str:
         b = getattr(self.ctx, "_browser", None)
         if b is None:
