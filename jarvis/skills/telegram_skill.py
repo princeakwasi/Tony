@@ -111,6 +111,21 @@ class CallMe(Skill):
         text = message.strip() if action == "now" and message.strip() else (
             f"Hello, this is {getattr(getattr(self.ctx, 'app', None), 'name', None) or 'Tony'}. This is a test call.")
         ok, detail = phone_call.call(cfg, text)
-        if not ok:
-            raise SkillError(detail)
-        return "Calling you on Telegram now."
+        if ok:
+            return "Calling you on Telegram now."
+        if detail.startswith("busy"):                    # one call a minute: ring again by myself shortly
+            wait = phone_call.busy_seconds(detail)
+            rt = getattr(getattr(self.ctx, "app", None), "runtime", None)
+
+            def later() -> None:
+                done = phone_call.ring_or_alert(cfg, text, notify=lambda m: rt.say(m, alert=True, remember=False)
+                                                if rt is not None else None)
+                if rt is not None and done.startswith("called"):
+                    rt.say("📞 Calling you on Telegram now (it was busy a moment ago).", alert=False, remember=True)
+            import threading
+            t = threading.Timer(wait, later)
+            t.daemon = True
+            t.start()
+            return (f"NO call was made yet: the calling service only allows one call about every minute and said it "
+                    f"was busy. I'll call you again by myself in about {wait} seconds and tell you here when it rings.")
+        raise SkillError(f"NO call was made: {detail}")

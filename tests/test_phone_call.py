@@ -141,3 +141,62 @@ def test_requests_reach_the_tools(memory, embedder, q):
     reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=None), embedder)
     names = [s.name for s in reg.select(q, 6)]
     assert "call_me" in names or "set_reminder" in names
+
+
+# ---- 'error: two call': busy, not sent ---------------------------------------------------------------------------------
+
+class Seq:
+    """CallMeBot answering one thing after another."""
+
+    def __init__(self, *texts):
+        self.texts, self.got = list(texts), []
+
+    def get(self, url, params=None, timeout=None):
+        self.got.append(params)
+        return SimpleNamespace(text=self.texts.pop(0), status_code=200)
+
+
+def test_two_call_answer_is_busy_not_success():
+    ok, what = phone_call.call(CFG, "x", http=Http("Error: two call"))
+    assert not ok and what.startswith("busy")
+    assert phone_call.busy_seconds(what) == phone_call.BUSY_DEFAULT
+    assert phone_call.busy_seconds("busy: please wait 30 seconds") == 35
+
+
+def test_busy_is_waited_out_then_called_again():
+    waits = []
+    h = Seq("Error: two call", "Call queued")
+    ok, what = phone_call.call_patiently(CFG, "Reminder", http=h, sleep=waits.append)
+    assert ok and waits == [phone_call.BUSY_DEFAULT] and len(h.got) == 2
+
+
+def test_still_busy_after_retries_falls_back_to_a_message():
+    said = []
+    out = phone_call.ring_or_alert(CFG, "Pay rent", said.append, http=Seq(*["Error: two call"] * 3), sleep=lambda s: None)
+    assert "couldn't call" in out and "Pay rent" in said[0]
+
+
+def test_test_call_when_busy_says_no_call_yet_and_rings_later(memory, monkeypatch):
+    from jarvis.skills.telegram_skill import CallMe
+    monkeypatch.setattr(phone_call, "call", lambda c, t, http=None: (False, "busy: one call a minute (error: two call)"))
+    timers = []
+
+    class T:
+        def __init__(self, secs, fn):
+            self.secs, self.fn, self.daemon = secs, fn, False
+            timers.append(self)
+
+        def start(self):
+            pass
+    monkeypatch.setattr(threading, "Timer", T)
+    out = CallMe(SkillContext(config=CFG, memory=memory)).run(action="test")
+    assert out.startswith("NO call was made yet") and "about 70 seconds" in out
+    assert timers and timers[0].secs == 70
+
+
+def test_saying_the_call_was_sent_without_one_is_caught():
+    from jarvis.agent.loop import unbacked_claims
+    assert unbacked_claims("I've sent the call request to your Telegram, Sir!", set())
+    assert unbacked_claims("I'm calling you now.", set())
+    assert not unbacked_claims("No call was made yet; I'll call you again in 70 seconds.", set())
+    assert not unbacked_claims("I've sent the call request.", {"call_me"})

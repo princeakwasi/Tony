@@ -172,6 +172,8 @@ CLAIMS = [   # a past-tense claim in the reply -> tools that can actually have d
       "run_shell", "build_project", "blog_export_drafts"}),
     (r"\b(sent|emailed)\b[^.\n]{0,30}\b(email|e-mail|mail|message)\b", {"send_email", "reply_email"}),
     (r"\b(installed|uninstalled)\b", {"install_app", "uninstall_app", "run_shell", "app_tools"}),
+    (r"\b(sent|placed|made|started|initiated|triggered)\b[^.\n]{0,25}\bcall(s| request)?\b|\bcalled you\b|"
+     r"\b(calling|ringing) you\b", {"call_me"}),
 ]
 _CLAIMER = re.compile(r"\b(I|I've|I'd|we|we've|have been|has been|were|was|are now|is now|all|both)\b", re.I)
 

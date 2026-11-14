@@ -40,6 +40,20 @@ def speakable(text: str) -> str:
     return (t[:MAX_TEXT - 3] + "...") if len(t) > MAX_TEXT else t
 
 
+BUSY = re.compile(r"two calls?|too many|already (a |in )?(call|queued)|in progress|less than \d+ ?(s|sec|seconds|min)|"
+                  r"wait \d+|rate.?limit|one call (per|every)", re.I)
+BUSY_DEFAULT = 70            # CallMeBot allows about one call a minute
+
+
+def busy_seconds(detail: str) -> int:
+    """How long to wait before calling again, from CallMeBot's 'busy' answer."""
+    m = re.search(r"(\d+)\s*(s|sec|seconds)\b", detail or "", re.I)
+    if m:
+        return min(300, int(m.group(1)) + 5)
+    m = re.search(r"(\d+)\s*(min|minutes?)\b", detail or "", re.I)
+    return min(300, int(m.group(1)) * 60 + 5) if m else BUSY_DEFAULT
+
+
 def call(cfg: dict, text: str, http=None) -> tuple[bool, str]:
     """Ring the user and read `text`. -> (ok, what happened in words). Never raises."""
     s = settings(cfg)
@@ -53,6 +67,8 @@ def call(cfg: dict, text: str, http=None) -> tuple[bool, str]:
     except Exception as e:
         return False, f"couldn't reach the calling service ({type(e).__name__})"
     body = re.sub(r"<[^>]+>", " ", getattr(r, "text", "") or "").lower()
+    if BUSY.search(body):
+        return False, f"busy: the calling service allows only one call about every minute ({' '.join(body.split())[:120]})"
     if getattr(r, "status_code", 200) >= 400 or re.search(r"not (authori[sz]ed|allowed)|authori[sz]e|error|invalid|"
                                                            r"wait \d+|too many", body):
         hint = (f" (authorise it once: open {AUTH_LINK} in Telegram and press Start)"
@@ -61,9 +77,23 @@ def call(cfg: dict, text: str, http=None) -> tuple[bool, str]:
     return True, "called you on Telegram"
 
 
-def ring_or_alert(cfg: dict, text: str, notify, voice=None, http=None) -> str:
-    """Call; if that fails, a loud message (and a spoken voice note when possible). -> what was done, in words."""
+def call_patiently(cfg: dict, text: str, http=None, sleep=None, tries: int = 3) -> tuple[bool, str]:
+    """Call; when the service says it's busy (one call a minute), wait the time it asks and call again."""
+    import time
+    sleep = sleep or time.sleep
     ok, detail = call(cfg, text, http=http)
+    for _ in range(tries - 1):
+        if ok or not detail.startswith("busy"):
+            break
+        sleep(busy_seconds(detail))
+        ok, detail = call(cfg, text, http=http)
+    return ok, detail
+
+
+def ring_or_alert(cfg: dict, text: str, notify, voice=None, http=None, sleep=None) -> str:
+    """Call (waiting out 'busy'); if that fails, a loud message (and a spoken voice note when possible).
+    -> what was done, in words."""
+    ok, detail = call_patiently(cfg, text, http=http, sleep=sleep)
     if ok:
         return detail
     notify(f"📞 I tried to call you but {detail}.\n🔔 {text}")
