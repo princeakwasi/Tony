@@ -66,7 +66,7 @@ def test_blog_stats_reports_today_and_explains_equal_totals(memory, monkeypatch)
     monkeypatch.setattr(blog, "blogger_live_posts", lambda c, since=None: (_ for _ in ()).throw(blog.SkillError("x")))
     monkeypatch.setattr(blog, "adsense_report", lambda c, r: (_ for _ in ()).throw(blog.SkillError("no adsense")))
     out = blog.BlogStats(ctx(memory)).run()
-    assert "Blogger dashboard: today 87, yesterday 143, all time 1,250" in out
+    assert "Blogger dashboard: today 87, yesterday 143, total 1,250" in out
     assert "every view Blogger has counted came in the last 7 days" in out
 
 
@@ -81,3 +81,14 @@ def test_every_layout_pairs_each_number_with_its_own_label():
     assert read_stat_numbers("Views today\n87\nViews yesterday\n143\nViews all time\n1,250") == want   # number after
     assert read_stat_numbers("87\nViews today\n143\nViews yesterday\n1,250\nAll time") == want          # number before
     assert read_stat_numbers("Today: 87\nYesterday 143\nAll-time views 1,250") == want                  # same line
+
+
+
+def test_the_users_own_blogger_wording():
+    """Their page says 'Today Viewers', 'Yesterday Viewer', 'Total Viewers'."""
+    from jarvis.skills.blog import read_stat_numbers
+    want = {"today": 87, "yesterday": 143, "all_time": 1250}
+    assert read_stat_numbers("Today Viewers\n87\nYesterday Viewer\n143\nTotal Viewers\n1,250") == want
+    assert read_stat_numbers("87\nToday's viewers\n143\nYesterday viewer\n1,250\nTotal") == want
+    got = read_stat_numbers("Today Viewers 87\nYesterday Viewer 143\nTotal Viewers 1,250\nTotal posts 40")
+    assert got == want                                    # 'Total posts' isn't mistaken for viewers
