@@ -739,6 +739,12 @@ class Agent:
             save_timing(self.memory, self.timings[-1])
         except Exception:
             log.debug("couldn't save the timing", exc_info=True)
+        try:
+            from jarvis.diagnostics import record_turn
+            record_turn(self.memory, user_text, answer or "", self.timings[-1].get("model", ""), list(used),
+                        self.timings[-1].get("total", 0.0))
+        except Exception:
+            log.debug("couldn't record the turn", exc_info=True)
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
                                  "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role})
@@ -854,6 +860,18 @@ class Agent:
 
     # ------------------------------------------------------------------------
     def _execute(self, name: str, raw_args: str, seen: dict[str, str]) -> str:
+        result = self._execute_tool(name, raw_args, seen)
+        if str(result).startswith("ERROR"):          # kept word for word for 'send me a problem report'
+            try:
+                from jarvis.diagnostics import record_error
+                skill = self.registry.get(name)
+                args, _ = parse_arguments(raw_args)
+                record_error(self.memory, name, args, result, getattr(getattr(skill, "ctx", None), "user_text", ""))
+            except Exception:
+                log.debug("couldn't record the tool error", exc_info=True)
+        return result
+
+    def _execute_tool(self, name: str, raw_args: str, seen: dict[str, str]) -> str:
         skill = self.registry.get(name)
         if skill is None:
             activity.info("tool %s: unknown tool (not offered or doesn't exist)", name)

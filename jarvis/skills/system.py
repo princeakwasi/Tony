@@ -68,6 +68,32 @@ class OpenApp(Skill):
         return f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
 
 
+class ProblemReport(Skill):
+    name = "problem_report"
+    description = ("Make a PROBLEM REPORT file (recent tool errors word for word, recent questions and answers, version, "
+                   "AI models and their errors, shares waiting, calls, settings, computer, end of the log; secrets "
+                   "removed) and send it to the user to forward to whoever fixes Tony.")
+    keywords = "problem report diagnostics debug report errors what went wrong logs send report fix"
+    direct = (r"\b(problem|diagnostics?|debug|error|bug) report\b|\bsend (me )?(the |a |your )?(logs?|diagnostics)\b"
+              r"|\breport (the |your )?problems?\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis import channels
+        from jarvis.diagnostics import save_report
+        path = save_report(self.ctx.config or {}, self.ctx.memory, self.ctx.router)
+        where = None
+        try:
+            where = channels.send_file(str(path), "Tony problem report (keys and passwords removed)")
+        except Exception:
+            where = None
+        text = path.read_text(encoding="utf-8")
+        summary = text.split("=== Summary ===", 1)[-1].split("===", 1)[0].strip()
+        sent = f"I've sent it to you on {where}" if where else f"It's saved at {path}"
+        return (f"📋 Problem report ready: {summary}. {sent}. Forward that file to whoever is fixing me (keys, tokens "
+                "and passwords are removed from it).")
+
+
 class SpeedReport(Skill):
     name = "speed_report"
     description = ("Why Tony is slow, from his own measurements of his recent replies: how long they took, where the time "
