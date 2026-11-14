@@ -129,3 +129,46 @@ def test_the_picture_of_what_x_showed_is_sent(ctx, monkeypatch, tmp_path):
     finally:
         channels.use(None)
     assert sent and sent[0][1] == "What X showed after I pressed Post" and "I sent you a picture" in lines[0]
+
+
+
+# ---- Facebook: the same handling, plus Facebook's own answers ------------------------------------------------------
+
+class FbBtn(Btn):
+    pass
+
+
+class FbPage(XPage):
+    def get_by_role(self, role, name=None):
+        return FbBtn(self)
+
+
+def share_fb(page):
+    return br.op_share(page, "facebook", "https://b.com/p", "Ghana's influencer economy is booming")
+
+
+def test_facebook_refusing_the_link_is_reported_not_retried():
+    r = share_fb(FbPage("Your content couldn't be shared, because this link goes against our Community Standards."))
+    assert r["status"] == "rejected" and "Facebook refused the link" in r["detail"]
+
+
+def test_facebook_identity_check_is_reported():
+    r = share_fb(FbPage("Confirm your identity to continue"))
+    assert r["status"] == "blocked" and "Facebook asked for a security check" in r["detail"]
+
+
+def test_facebook_posting_limit_is_a_normal_failure():
+    r = share_fb(FbPage("We limit how often you can post, comment or do other things in a given amount of time."))
+    assert r["status"] == "failed" and "We limit how often" in r["detail"]
+
+
+def test_facebook_click_that_didnt_land_is_pressed_again():
+    page = FbPage(posts_on_click=2)
+    assert share_fb(page)["status"] == "posted" and page.clicks == 2
+
+
+def test_a_refused_link_isnt_queued_for_retries(ctx, monkeypatch):
+    fake(monkeypatch, {"status": "rejected", "detail": "Facebook refused the link: “goes against our Community Standards”"})
+    lines = blog.share_from_own_accounts(ctx, "https://b.com/p", "T", ["facebook"], {}, title="T")
+    assert "Retrying won't change that" in lines[0] and "ask Facebook to review it" in lines[0]
+    assert json.loads(ctx.memory.kv_get(blog.SHARE_RETRY, "[]")) == []

@@ -1882,6 +1882,10 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
         elif r["status"] == "login":
             lines.append(f"{NETWORK_NAMES[net]}: you aren't signed in to {NETWORK_NAMES[net]} in my Edge window. I left "
                          "its page open there: sign in once (it's remembered), then ask me to share again")
+        elif r["status"] == "rejected":
+            lines.append(f"{NETWORK_NAMES[net]}: NOT posted: {r['detail']}. Retrying won't change that: it's "
+                         f"{NETWORK_NAMES[net]}'s decision about the link (it happens to newer blogs). You can ask "
+                         f"{NETWORK_NAMES[net]} to review it from the message it shows")
         elif r["status"] == "blocked":
             lines.append(f"{NETWORK_NAMES[net]}: NOT posted: {r['detail']}. Someone has to complete that check once in my "
                          "Edge window on the laptop; retrying before that won't help")

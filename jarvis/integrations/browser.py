@@ -793,13 +793,21 @@ def op_share(page, network: str, url: str, text: str) -> dict:
             return {"network": network, "status": "posted", "detail": "it was already posted (the site said so)"}
         if re.search(r"your post was sent|post shared|shared to your feed|\bposted\b", low):
             return {"network": network, "status": "posted", "detail": ""}
+        rejected = re.search(r"against our community standards|content (couldn.t|can.t|could not) be shared|link (is|has "
+                             r"been) blocked|blocked (this|the) link|looks like spam|can.t share this link|we removed "
+                             r"your post|this link (isn.t|is not) allowed|link (goes|went) against", low)
+        if rejected:
+            return {"network": network, "status": "rejected",
+                    "detail": f"{NETWORK_NAMES_BR.get(network, network)} refused the link: “{_snippet(body, rejected)}”"}
         check = re.search(r"verify (you'?re|you are) (a )?human|are you a robot|unusual (login )?activity|confirm (it'?s|"
-                          r"that it'?s) you|arkose|captcha|authenticate|suspicious", low)
+                          r"that it'?s) you|confirm your identity|security check|arkose|captcha|authenticate|"
+                          r"suspicious|/checkpoint", low + " " + (page.url or "").lower())
         if check:
             return {"network": network, "status": "blocked",
                     "detail": f"{NETWORK_NAMES_BR.get(network, network)} asked for a security check "
                               f"(“{_snippet(body, check)}”)"}
-        err = re.search(r"something went wrong|try again|couldn.t (post|send)|limit|not allowed|restricted|suspended", low)
+        err = re.search(r"something went wrong|try again|couldn.t (post|send)|we limit how often|temporarily blocked|"
+                        r"can.t use this feature|limit|not allowed|restricted|suspended", low)
         if err:
             return {"network": network, "status": "failed", "detail": f"the site said: “{_snippet(body, err)}”"}
         if i == 12 and not clicked_again:     # ~6 s and still sitting there, button ready: the click didn't land
