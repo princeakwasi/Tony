@@ -29,10 +29,13 @@ def web_target(ctx, what: str) -> str | None:
     if _re.fullmatch(r"[\w-]+(\.[\w-]+)*\.(com|org|net|io|gh|edu|gov|co|uk|app|ai|info)(/\S*)?", low):
         return "https://" + low
     blog_id = ((ctx.config or {}).get("blog") or {}).get("blogger_blog_id") or ""
-    sites = [(r"^blogger stats$|^blog stats$", f"https://www.blogger.com/blog/stats/week/{blog_id}" if blog_id else
-              "https://www.blogger.com"),
-             (r"^blogger( dashboard| posts| drafts)?$|^blog dashboard$|^dashboard$",
-              f"https://www.blogger.com/blog/posts/{blog_id}" if blog_id else "https://www.blogger.com"),
+    if _re.search(r"\b(tony|your|jarvis)('s)? (own )?dashboard\b", w, _re.I):
+        return None                                  # Tony's own dashboard window: not a website to open
+    stats = f"https://www.blogger.com/blog/stats/week/{blog_id}" if blog_id else "https://www.blogger.com"
+    posts = f"https://www.blogger.com/blog/posts/{blog_id}" if blog_id else "https://www.blogger.com"
+    sites = [(r"^(blogger |blog )?(dashboard|stats|statistics|viewers|views|traffic)( screen)?$|^blogger$|"
+              r"^(blogger|blog) (stats|statistics|dashboard)$", stats),
+             (r"^(blogger |blog )?(posts|drafts|post list)$", posts),
              (r"^adsense( dashboard)?$", "https://adsense.google.com"), (r"^gmail|^email$|^inbox$", "https://mail.google.com"),
              (r"^youtube studio$", "https://studio.youtube.com"), (r"^youtube$", "https://www.youtube.com"),
              (r"^facebook$", "https://www.facebook.com"), (r"^(x|twitter)$", "https://x.com"),
@@ -101,6 +104,8 @@ class SendScreenshot(_FileSkill):
             return f"{len(outs)} screen(s): " + " | ".join(outs)
         if command and not open:
             open = "command line"
+        if window and not open and web_target(self.ctx, window):
+            open, window = window, ""                    # 'the dashboard' named as a window: it's the website
         url = web_target(self.ctx, open) if open and not command else None
         if url:                                          # a website: in Tony's Edge window, photographed by the browser
             from jarvis.integrations.browser import BrowserError, get_browser
@@ -112,7 +117,8 @@ class SendScreenshot(_FileSkill):
             try:
                 b = get_browser(self.ctx)
                 r = b.goto(url)
-                _sleep(max(0.0, min(float(wait_seconds or 0), 30.0)))
+                extra = 4.0 if "/stats/" in url else 0.0     # Blogger's stat cards and charts fill in after the page
+                _sleep(max(0.0, min(float(wait_seconds or 0), 30.0)) + extra)
                 b.screenshot(str(path))
             except BrowserError as e:
                 raise SkillError(f"couldn't open {url} in my Edge window: {e}. Try again: it reconnects by itself") from e

@@ -65,7 +65,9 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Screenshots/files to SEND: send_screenshot / send_file_to_me (the picture or file itself, not a description).
   Named window -> window=...; "open X and send a screenshot" -> ONE call with open=X (command=... for the command
   line). Screens: leave monitor out unless they name ONE (then every screen is sent); extended screen: monitor=2.
-  Say exactly what the tool says it sent."""),
+  Say exactly what the tool says it sent. "The dashboard", Blogger, stats, viewers or any website: ONE call with
+  open='blogger dashboard' (or the site): it opens in your Edge window and photographs the page. "The dashboard"
+  means Blogger's stats dashboard, not your own window, unless they say yours."""),
     (frozenset({"run_shell", "install_app", "uninstall_app", "list_installed_apps", "computer_power",
                 "sound_and_screen"}),
      """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator).

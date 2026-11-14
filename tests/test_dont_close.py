@@ -85,7 +85,7 @@ def test_a_website_is_opened_in_tonys_edge_and_photographed(tmp_path, monkeypatc
         out = SendScreenshot(c).run(open="the Blogger dashboard")
     finally:
         channels.use(None)
-    assert visited == ["https://www.blogger.com/blog/posts/123"] and shot
+    assert visited == ["https://www.blogger.com/blog/stats/week/123"] and shot      # the stats dashboard
     assert sent[0].startswith("Posts - Story Hub Entertainment in my Edge window") and "Telegram" in out
 
 
@@ -100,3 +100,44 @@ def test_folders_and_apps_still_open_as_before():
 def test_the_rule_is_in_the_instructions():
     from jarvis.agent.prompts import SYSTEM_PROMPT
     assert "Never close, quit or kill windows" in " ".join(SYSTEM_PROMPT.split())
+
+
+# ---- 'screenshot of the dashboard' always means Blogger's stats page ----------------------------------------------
+
+def _shot(tmp_path, monkeypatch, **kw):
+    from jarvis.skills.sharing import SendScreenshot
+    visited, sent = [], []
+
+    class Edge:
+        def goto(self, url):
+            visited.append(url)
+            return {"title": "Stats - Story Hub", "url": url, "login": False}
+
+        def screenshot(self, path):
+            open(path, "wb").write(b"PNG")
+    monkeypatch.setattr("jarvis.integrations.browser.get_browser", lambda c: Edge())
+    monkeypatch.setattr("jarvis.skills.sharing._sleep", lambda s: None)
+    ch = type("C", (), {"send_file": lambda self, p, c="": sent.append(c) or "Telegram", "confirm": lambda s, d: True,
+                        "ask": lambda s, q, o: None})()
+    channels.use(ch)
+    try:
+        c = SkillContext(config={"browser": {"mode": "edge"}, "blog": {"blogger_blog_id": "777"},
+                                 "python": {"workdir": str(tmp_path)}})
+        SendScreenshot(c).run(**kw)
+    finally:
+        channels.use(None)
+    return visited, sent
+
+
+@pytest.mark.parametrize("kw", [{"open": "the dashboard"}, {"window": "dashboard"}, {"window": "blogger dashboard"},
+                                {"open": "blogger stats"}, {"open": "viewers"}])
+def test_the_dashboard_is_always_the_blogger_stats_page(tmp_path, monkeypatch, kw):
+    visited, sent = _shot(tmp_path, monkeypatch, **kw)
+    assert visited == ["https://www.blogger.com/blog/stats/week/777"] and len(sent) == 1
+    assert sent[0].startswith("Stats - Story Hub in my Edge window")
+
+
+def test_tonys_own_dashboard_is_not_a_website():
+    from jarvis.skills.sharing import web_target
+    c = SkillContext(config={"blog": {"blogger_blog_id": "777"}})
+    assert web_target(c, "your dashboard") is None and web_target(c, "Tony's dashboard") is None
