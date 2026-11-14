@@ -107,6 +107,9 @@ class SendScreenshot(_FileSkill):
         if window and not open and web_target(self.ctx, window):
             open, window = window, ""                    # 'the dashboard' named as a window: it's the website
         url = web_target(self.ctx, open) if open and not command else None
+        if url and "blogger.com/blog/" in url:          # a Blogger page: the same route as blogger_page
+            from .blogger_site import BloggerPage
+            return BloggerPage(self.ctx).run(page=open, wait_seconds=wait_seconds)
         if url:                                          # a website: in Tony's Edge window, photographed by the browser
             from jarvis.integrations.browser import BrowserError, get_browser
             from jarvis import school

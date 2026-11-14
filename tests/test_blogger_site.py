@@ -1,0 +1,126 @@
+"""Tony learns every Blogger page, opens the right one, clicks only buttons that are really there, and sends a picture."""
+import pytest
+
+from jarvis import blogger_map as bm
+from jarvis import channels
+from jarvis.skills import SkillContext
+from jarvis.skills import blogger_site
+from jarvis.skills.base import SkillError
+from jarvis.skills.blogger_site import BloggerPage, LearnBlogger
+from jarvis.skills.sharing import SendScreenshot
+
+BID = "123456"
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+def page_for(url):
+    if "/stats/" in url:
+        return {"url": url, "title": "Stats", "text": "Today 12 Yesterday 30 All time 1,250",
+                "elements": [[1, "link", "Posts", f"/blog/posts/{BID}"], [2, "button", "Last 30 days", ""],
+                             [3, "link", "Reading List", "/readinglist"],
+                             [4, "link", "Campaigns", f"/blog/campaigns/{BID}"]]}
+    if "/posts/" in url:
+        return {"url": url, "title": "Posts", "text": "All (40) Drafts (5) Published (35)",
+                "elements": [[1, "button", "Drafts (5)", ""], [2, "button", "Published (35)", ""]]}
+    return {"url": url, "title": url.rsplit("/", 2)[-2].title(), "text": "page", "elements": []}
+
+
+class FakeBrowser:
+    def __init__(self, login=False):
+        self.visits, self.clicks, self.shots, self.login, self.cur = [], [], [], login, None
+
+    def goto(self, url):
+        self.visits.append(url)
+        self.cur = dict(page_for(url), login=self.login)
+        return self.cur
+
+    def read(self):
+        return self.cur
+
+    def click(self, n):
+        self.clicks.append(n)
+        label = next(e[2] for e in self.cur["elements"] if str(e[0]) == n)
+        self.cur = dict(self.cur, text=f"showing {label}: My first draft, Another draft")
+        return self.cur
+
+    def screenshot(self, path):
+        open(path, "wb").write(PNG)
+        self.shots.append(path)
+        return path
+
+
+@pytest.fixture
+def setup(memory, tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(channels, "send_file", lambda p, c="": sent.append((p, c)) or "Telegram")
+    monkeypatch.setattr(blogger_site, "_sleep", lambda s: None)
+    ctx = SkillContext(config={"blog": {"blogger_blog_id": BID}, "browser": {"mode": "edge"},
+                               "python": {"workdir": str(tmp_path)}}, memory=memory)
+    ctx._browser = FakeBrowser()
+    return ctx, sent
+
+
+def test_learns_every_page_including_sidebar_extras(setup):
+    ctx, _ = setup
+    out = LearnBlogger(ctx).run()
+    data = bm.load(ctx.memory)
+    assert {"posts", "stats", "comments", "earnings", "settings", "theme", "campaigns"} <= set(data["pages"])
+    assert not any("readinglist" in v for v in ctx._browser.visits)          # not this blog's page
+    assert "Last 30 days" in out and "stats" in out
+    assert LearnBlogger(ctx).run(show=True).startswith("Your Blogger pages")
+
+
+def test_dashboard_screenshot_opens_stats_and_sends_picture(setup):
+    ctx, sent = setup
+    out = BloggerPage(ctx).run(page="the blogger dashboard")
+    assert ctx._browser.visits == [f"https://www.blogger.com/blog/stats/week/{BID}"]
+    assert sent and "Blogger stats" in sent[0][1]
+    assert "Today 12 Yesterday 30" in out and "WHAT THE PAGE SHOWS" in out
+
+
+def test_clicks_the_named_button_then_screenshots(setup):
+    ctx, sent = setup
+    out = BloggerPage(ctx).run(page="posts", click=["Drafts"])
+    assert ctx._browser.clicks == ["1"]
+    assert "My first draft" in out and "after clicking 'Drafts (5)'" in sent[0][1]
+
+
+def test_missing_button_is_reported_never_substituted(setup):
+    ctx, sent = setup
+    with pytest.raises(SkillError) as e:
+        BloggerPage(ctx).run(page="posts", click=["Scheduled"])
+    assert "no button or link called 'Scheduled'" in str(e.value) and "Drafts (5)" in str(e.value)
+    assert ctx._browser.clicks == [] and not sent
+
+
+def test_sign_in_page_is_said_plainly(setup):
+    ctx, _ = setup
+    ctx._browser = FakeBrowser(login=True)
+    with pytest.raises(SkillError, match="sign in"):
+        BloggerPage(ctx).run(page="comments")
+
+
+def test_send_screenshot_of_dashboard_uses_the_same_route(setup):
+    ctx, sent = setup
+    out = SendScreenshot(ctx).run(open="blogger dashboard")
+    assert "/stats/week/" in ctx._browser.visits[0] and sent and "WHAT THE PAGE SHOWS" in out
+
+
+def test_risky_clicks_ask_first(setup):
+    ctx, _ = setup
+    sk = BloggerPage(ctx)
+    assert sk.is_risky({"page": "posts", "click": ["Delete"]})
+    assert not sk.is_risky({"page": "posts", "click": ["Drafts"]})
+
+
+@pytest.mark.parametrize("what,name", [("stats", "stats"), ("my blogger comments", "comments"),
+                                       ("adsense money", "earnings"), ("the theme", "theme"), ("blogger", "stats")])
+def test_find_page(what, name):
+    assert bm.find_page({}, BID, what)[0] == name
+
+
+def test_match_control_exact_before_partial():
+    els = [[1, "button", "Published (35)", ""], [2, "button", "Publish", ""]]
+    assert bm.match_control(els, "publish") == ("2", "Publish")
+    assert bm.match_control(els, "published") == ("1", "Published (35)")
+    assert bm.match_control(els, "scheduled") is None
