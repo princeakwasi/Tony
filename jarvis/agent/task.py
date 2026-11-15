@@ -8,12 +8,16 @@ import re
 import time
 
 KEY = "task:active"
-MAX_AGE = 24 * 3600          # a plain 'continue' / 'try again' reaches back this far
-INFER_AGE = 2 * 3600         # a follow-up recognised only by meaning must be this recent
+MAX_AGE = 6 * 3600           # even an explicit 'continue' / 'try again' reaches back at most this far (not overnight)
+INFER_AGE = 2 * 3600         # a follow-up recognised only by meaning, or a vague 'go ahead', must be this recent
 
-FOLLOW = re.compile(r"^\W*(?:ok(?:ay)?[,. ]+|yes[,. ]+|please[,. ]+|tony[,. ]+|now[,. ]+)*(continue|carry on|go on|go ahead|"
-                    r"keep going|proceed|resume|finish (it|that|the rest)|do it( again)?|try( it)? again|again|retry|"
-                    r"redo( it)?|once more|one more time|do the rest|the rest)\b[\w ,]{0,25}[.!]*\s*$", re.I)
+_LEAD = r"^\W*(?:ok(?:ay)?[,. ]+|yes[,. ]+|please[,. ]+|tony[,. ]+|now[,. ]+)*"
+_TAIL = r"\b[\w ,]{0,25}[.!]*\s*$"
+# unmistakably about the last task
+FOLLOW = re.compile(_LEAD + r"(continue|carry on|keep going|resume|finish (it|that|the rest)|do it again|try( it)? again|"
+                    r"retry|redo( it)?|once more|one more time|do the rest)" + _TAIL, re.I)
+# could just as well answer whatever Tony said last ('Shall I fix them?' -> 'go ahead')
+VAGUE = re.compile(_LEAD + r"(go on|go ahead|proceed|do it|again|the rest)" + _TAIL, re.I)
 # unmistakable complaints about what Tony just did
 CORRECT = re.compile(r"\b(that(?:'s| is|’s)? not what i (asked|wanted|said|meant|told)|that isn(?:'|’)?t what i (asked|wanted|"
                      r"said|meant|told)|not what i (asked|wanted|told you)|you did(?:n(?:'|’)?t| not) (do|follow|listen)|"
@@ -49,14 +53,20 @@ def is_question(text: str) -> bool:
     return bool(QUESTION.search(text or ""))
 
 
-def relation(user_text: str, active: dict | None, inferred: str = "new") -> str:
-    """-> 'new' | 'continue' | 'correct': is this message its own task, or about the active one?"""
+def relation(user_text: str, active: dict | None, inferred: str = "new", last_said: str | None = None) -> str:
+    """-> 'new' | 'continue' | 'correct': is this message its own task, or about the active one?
+    `last_said` = Tony's last message before this one: if it isn't the task's own reply (a morning brief, a repair
+    report, a question about something else came since), a vague 'go ahead' answers THAT, not the old task."""
     if not active:
         return "new"
     t = (user_text or "").strip()
+    recent = time.time() - float(active.get("at", 0)) <= INFER_AGE
+    reply = (active.get("reply") or "")[:80]
+    others_since = bool(reply) and last_said is not None and not (last_said or "").strip().startswith(reply.strip())
     if FOLLOW.match(t):
         return "continue"
-    recent = time.time() - float(active.get("at", 0)) <= INFER_AGE
+    if VAGUE.match(t):
+        return "continue" if recent and not others_since else "new"
     if CORRECT.search(t):
         return "correct"
     m = CORRECT_START.match(t)
@@ -101,10 +111,11 @@ def block(active: dict, rel: str) -> str:
 
 
 def record(active: dict | None, rel: str, user_text: str, steps: list[str], dont: list[str], verdict: dict | None,
-           tools: list[str]) -> dict:
+           tools: list[str], reply: str = "") -> dict:
     cont = rel != "new" and bool(active)
     return {"asked": active["asked"] if cont else user_text[:1500],
             "said": ((active.get("said", []) + [user_text[:400]])[-4:] if cont else []),
             "steps": steps[:5], "dont": dont[:3],
             "verdict": (verdict or {}).get("verdict", ""), "missing": (verdict or {}).get("missing", [])[:5],
-            "tools": list(dict.fromkeys(tools))[:8], "at": time.time()}
+            "tools": list(dict.fromkeys(tools))[:8], "at": time.time(),
+            "reply": " ".join((reply or "").split())[:160]}     # Tony's answer: was it the last thing he said?

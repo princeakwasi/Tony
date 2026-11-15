@@ -553,7 +553,9 @@ class Agent:
             if added:
                 activity.info("turn: tool picker added %s (%.1fs)", added, time.monotonic() - t_pick)
         # 'continue', 'try again', 'that isn't what I wanted': about the ACTIVE task, not a fresh request
-        relation = tasks.relation(user_text, active, understood["relates"])
+        said_last = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), None)
+        relation = tasks.relation(user_text, active, understood["relates"],
+                                  " ".join(said_last.split()) if said_last is not None else None)
         task_text = user_text
         if relation != "new":
             task_text = tasks.full_text(active, user_text)
@@ -908,7 +910,7 @@ class Agent:
                     stream("\n\n" + learned.noted(lesson))
         if track and (understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text))):
             tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
-                                                 verdict, used))
+                                                 verdict, used, reply=answer or ""))
         try:
             from jarvis.diagnostics import record_turn
             record_turn(self.memory, user_text, answer or "", self.timings[-1].get("model", ""), list(used),

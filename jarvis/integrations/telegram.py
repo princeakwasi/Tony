@@ -455,6 +455,8 @@ class TelegramBot:
                 self._warned.add(user_id)
                 self.send(chat_id, "This is a private assistant. If it's yours, send /pair <code> with the code shown on your computer.")
             return
+        if not text.startswith("/") and self._stale(chat_id, msg, text):
+            return
         if "voice" in msg or "audio" in msg:
             f = msg.get("voice") or msg.get("audio")
             # if an approval/question is waiting, the worker thread is blocked on it — transcribe on a side
@@ -492,6 +494,36 @@ class TelegramBot:
         if self._while_busy(chat_id, text):
             return
         self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+
+    def _stale(self, chat_id: int, msg: dict, text: str) -> bool:
+        """A message that reaches Tony long after it was sent (the laptop was off or asleep, Tony wasn't running):
+        Telegram keeps it and hands it over when he's back. Doing 'play music' or 'open YouTube' hours later is
+        wrong, so he asks first; no answer = he leaves it. A plain question is just answered. -> True if handled."""
+        import datetime as _dt
+        mins = float(((self.app.cfg.get("telegram") or {}).get("stale_minutes", 30)) or 0)
+        sent = float(msg.get("date") or 0)
+        if not mins or not sent or msg.get("_fresh") or time.time() - sent < mins * 60:
+            return False
+        if text.endswith("?") and not self._pending_confirm_for(chat_id):
+            return False
+        what = (f"“{text[:200]}”" if text else "a voice note" if ("voice" in msg or "audio" in msg)
+                else "a photo" if (msg.get("photo") or msg.get("document")) else "a message")
+        when = _dt.datetime.fromtimestamp(sent)
+        day = "" if when.date() == _dt.date.today() else (" yesterday" if (_dt.date.today() - when.date()).days == 1
+                                                          else f" on {when:%d %b}")
+        token = self.new_pending(chat_id, "confirm")
+        self.send(chat_id, f"⏰ You sent me {what} at {when:%H:%M}{day}, but I only received it now (I was offline or "
+                           "the laptop was asleep). Do you still want me to do it now?",
+                  buttons=[[("✅ Yes, do it now", f"c:{token}:1"), ("❌ No, leave it", f"c:{token}:0")]])
+
+        def answer() -> None:
+            if self.wait(token, default=False):
+                again = dict(msg, _fresh=True)
+                self.handle_update({"message": again})
+            else:
+                self.send(chat_id, "Okay, I've left it.")
+        threading.Thread(target=answer, daemon=True, name="telegram-stale").start()
+        return True
 
     STOP = __import__("re").compile(r"^\W*(stop|cancel|abort|halt|wait,? stop|stop (it|that|now|what you'?re doing)|"
                                     r"never ?mind)\W*$", __import__("re").I)

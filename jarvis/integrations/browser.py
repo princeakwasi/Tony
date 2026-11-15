@@ -915,11 +915,36 @@ def debug_port_up(port: int) -> bool:
         return False
 
 
+MEDIA_URL = re.compile(r"youtube\.com/(watch|shorts|live|playlist)|youtu\.be/|music\.youtube|spotify\.com|soundcloud\.com|"
+                       r"audiomack\.com|boomplay\.com|deezer\.com|music\.apple\.com|tidal\.com|twitch\.tv|netflix\.com",
+                       re.I)
+_LAUNCHED = {"at": 0.0}      # when Tony last started Edge himself (its restored tabs may start playing on their own)
+
+PAUSE_JS = r"""(() => { let n = 0;
+  for (const m of document.querySelectorAll('video, audio')) { if (!m.paused) { m.pause(); n++; } m.autoplay = false; }
+  return n; })()"""
+
+
+def quiet_media(pages, wait=None) -> int:
+    """Pause any video/music that started by itself in these tabs (e.g. last night's YouTube, restored by Edge when
+    Tony restarted it for a background job). Nothing the user asks to play is touched: this runs only right after
+    Tony started Edge, before any request of theirs. -> how many were paused."""
+    paused = 0
+    for p in list(pages):
+        try:
+            if MEDIA_URL.search(p.url or "") or "youtube.com" in (p.url or ""):
+                paused += int(p.evaluate(PAUSE_JS) or 0)
+        except Exception:
+            continue
+    return paused
+
+
 def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
     """Start Edge with remote control on 127.0.0.1 only, in Tony's Edge profile (your sign-ins there persist)."""
     import subprocess
     import time
 
+    _LAUNCHED["at"] = time.time()
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
     args = [exe, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
             f"--user-data-dir={profile_dir}", "--no-first-run", "--no-default-browser-check",
@@ -1093,11 +1118,21 @@ class Browser:
                 cdp = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}")
                 ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
                 page = ctx.pages[-1] if ctx.pages else ctx.new_page()
-                if relaunched and self.last_url and gen > 0:     # Edge had closed: bring back the page they were on
-                    try:
-                        page.goto(self.last_url, wait_until="domcontentloaded", timeout=45000)
-                    except Exception:
-                        log.warning("couldn't reopen %s after relaunching Edge", self.last_url)
+                if relaunched and self.last_url and gen > 0 and not MEDIA_URL.search(self.last_url):
+                    try:                                  # Edge had closed: bring back the page they were on
+                        page.goto(self.last_url, wait_until="domcontentloaded", timeout=45000)   # (never music/video:
+                    except Exception:                                                            #  it would start
+                        log.warning("couldn't reopen %s after relaunching Edge", self.last_url)  #  playing by itself)
+                import time as _time
+                if _time.time() - _LAUNCHED["at"] < 90:   # Tony started Edge just now: whatever it restored and
+                    for wait_ms in (3000, 4000):          # started playing by itself is paused again
+                        try:
+                            page.wait_for_timeout(wait_ms)
+                        except Exception:
+                            pass
+                        n = quiet_media(ctx.pages)
+                        if n:
+                            log.warning("paused %d video(s) that started by themselves when Edge was reopened", n)
             else:
                 Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
                 ctx = pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless,
