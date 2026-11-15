@@ -29,6 +29,38 @@ SECTIONS: list[tuple[str, str, str]] = [
 ]
 
 
+SECTION_URL = re.compile(r"^https://www\.blogger\.com/(?:u/\d+/)?blog/(?!post/|page/)((?:[a-z-]+/)+)(\d+)/?(?:[?#].*)?$", re.I)
+EDITOR = re.compile(r"/(post|page)/(edit|create|new)\b|/(edit|create)\b", re.I)
+
+
+def is_section_url(url: str, bid: str) -> bool:
+    """A page of the blog's dashboard (posts list, stats, comments, earnings, settings...), never a post or page
+    EDITOR, which learning must not open (and must never be mistaken for a dashboard page)."""
+    m = SECTION_URL.match(url or "")
+    return bool(m) and m.group(2) == bid and not EDITOR.search(url)
+
+
+def section_of(url: str) -> str:
+    """'https://www.blogger.com/blog/stats/week/123' -> 'stats' ('' if it isn't a dashboard address)."""
+    m = re.search(r"blogger\.com/(?:u/\d+/)?blog/([a-z-]+)/", url or "", re.I)
+    return m.group(1).lower() if m else ""
+
+
+def landed_ok(asked: str, landed: str) -> bool:
+    """Did Blogger really show the page asked for (and not, say, a post editor or the posts list instead)?"""
+    want = section_of(asked)
+    return not want or (section_of(landed) == want and not EDITOR.search(landed or ""))
+
+
+def open_page(browser, url: str, front: bool = True, wait_ms: int = 0) -> dict:
+    """Open a Blogger page in Tony's own Blogger tab (reused), else a new tab."""
+    fn = getattr(browser, "open_in_tab", None)
+    if fn is None:                                    # older/simpler browsers (and test fakes)
+        r = browser.goto(url)
+        return browser.read() if wait_ms and hasattr(browser, "read") else r
+    return fn(url, reuse=BASE + "/", front=front, wait_ms=wait_ms)
+
+
 def _words(s: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", (s or "").lower().replace("’", "'")))
 
@@ -39,9 +71,13 @@ def blog_id(ctx) -> str:
 
 def load(memory) -> dict:
     try:
-        return json.loads(memory.kv_get(KEY, "") or "{}") if memory is not None else {}
+        data = json.loads(memory.kv_get(KEY, "") or "{}") if memory is not None else {}
     except (ValueError, AttributeError):
         return {}
+    bid = str(data.get("blog_id") or "")
+    if bid and data.get("pages"):                      # an older map may hold post editors: they aren't pages
+        data["pages"] = {n: p for n, p in data["pages"].items() if is_section_url(p.get("url", ""), bid)}
+    return data
 
 
 def save(memory, data: dict) -> None:
@@ -68,6 +104,8 @@ def sidebar_pages(elements: list, bid: str) -> list[dict]:
         if kind != "link" or not href or bid not in href or "/blog/" not in href or not label.strip():
             continue
         url = href if href.startswith("http") else "https://www.blogger.com" + (href if href.startswith("/") else "/" + href)
+        if not is_section_url(url, bid):              # a post's editor, 'new post', another blog...: not a section
+            continue
         out.append({"name": _label_name(label), "url": url, "aka": ""})
     return out
 
@@ -105,15 +143,15 @@ def learn(ctx, browser, sleep=None) -> dict:
     visited: set[str] = set()
     failed: list[str] = []
     i = 0
-    while i < len(todo) and len(visited) < 25:
+    while i < len(todo) and len(visited) < 20:
         p = todo[i]
         i += 1
         url = p["url"].split("#")[0]
         if url in visited:
             continue
         visited.add(url)
-        try:
-            r = browser.goto(url)
+        try:                                           # ONE tab, reused for every page (no pile of new tabs)
+            r = open_page(browser, url, front=True)
             if "/stats/" in url:
                 sleep(3)
                 r = browser.read()
@@ -122,10 +160,16 @@ def learn(ctx, browser, sleep=None) -> dict:
             continue
         if r.get("login"):
             raise PermissionError("Blogger is asking to sign in in my Edge window")
+        landed = r.get("url") or url
+        if not landed_ok(url, landed):                 # Blogger showed something else: don't learn it under this name
+            failed.append(f"{p['name']} (Blogger showed “{(r.get('title') or landed)[:60]}” instead)")
+            continue
         name = p["name"] or _label_name(r.get("title") or "")
         if name in pages:
+            if section_of(pages[name]["url"]) == section_of(landed):
+                continue                               # the same section again (e.g. the sidebar's own link)
             name = f"{name} ({len(pages)})"
-        pages[name] = {"url": r.get("url") or url, "aka": p.get("aka", ""), "title": r.get("title") or "",
+        pages[name] = {"url": landed, "aka": p.get("aka", ""), "title": r.get("title") or "",
                        "shows": _summary(r), "controls": _controls(r)}
         for extra in sidebar_pages(r.get("elements") or [], bid):
             if extra["url"].split("#")[0] not in visited and all(extra["url"] != t["url"] for t in todo):

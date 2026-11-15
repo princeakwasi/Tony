@@ -21,18 +21,27 @@ def page_for(url):
                              [4, "link", "Campaigns", f"/blog/campaigns/{BID}"]]}
     if "/posts/" in url:
         return {"url": url, "title": "Posts", "text": "All (40) Drafts (5) Published (35)",
-                "elements": [[1, "button", "Drafts (5)", ""], [2, "button", "Published (35)", ""]]}
+                "elements": [[1, "button", "Drafts (5)", ""], [2, "button", "Published (35)", ""],
+                             [3, "link", "My first story", f"/blog/post/edit/{BID}/777"],
+                             [4, "link", "New post", f"/blog/post/create/{BID}"]]}
     return {"url": url, "title": url.rsplit("/", 2)[-2].title(), "text": "page", "elements": []}
 
 
 class FakeBrowser:
     def __init__(self, login=False):
         self.visits, self.clicks, self.shots, self.login, self.cur = [], [], [], login, None
+        self.redirect, self.tab_opens = None, 0
 
     def goto(self, url):
         self.visits.append(url)
         self.cur = dict(page_for(url), login=self.login)
+        if self.redirect and self.redirect[0] in url:
+            self.cur["url"], self.cur["title"] = self.redirect[1], "Edit post"
         return self.cur
+
+    def open_in_tab(self, url, reuse="", front=True, wait_ms=0):
+        self.tab_opens += 1
+        return self.goto(url)
 
     def read(self):
         return self.cur
@@ -124,3 +133,47 @@ def test_match_control_exact_before_partial():
     assert bm.match_control(els, "publish") == ("2", "Publish")
     assert bm.match_control(els, "published") == ("1", "Published (35)")
     assert bm.match_control(els, "scheduled") is None
+
+
+def test_learning_never_opens_post_editors_or_new_post(setup):
+    ctx, _ = setup
+    LearnBlogger(ctx).run()
+    assert not any("/post/" in v for v in ctx._browser.visits)
+    assert not any("story" in n or "new post" in n for n in bm.load(ctx.memory)["pages"])
+
+
+def test_an_old_map_with_editors_is_cleaned(setup):
+    ctx, _ = setup
+    bm.save(ctx.memory, {"blog_id": BID, "pages": {
+        "earnings": {"url": f"https://www.blogger.com/blog/earnings/{BID}"},
+        "my first story": {"url": f"https://www.blogger.com/blog/post/edit/{BID}/777"}}})
+    assert list(bm.load(ctx.memory)["pages"]) == ["earnings"]
+
+
+def test_landing_somewhere_else_is_said_plainly(setup):
+    ctx, sent = setup
+    ctx._browser.redirect = ("/earnings/", f"https://www.blogger.com/blog/post/edit/{BID}/777")
+    with pytest.raises(SkillError) as e:
+        BloggerPage(ctx).run(page="earnings")
+    assert "showed “Edit post”" in str(e.value) and "NOT on the earnings page" in str(e.value) and not sent
+
+
+def test_clicking_the_page_own_name_is_skipped(setup):
+    ctx, sent = setup
+    out = BloggerPage(ctx).run(page="earnings", click=["Earnings"])
+    assert ctx._browser.clicks == [] and sent and "WHAT THE PAGE SHOWS" in out
+
+
+def test_learning_failure_to_land_is_not_learned_under_that_name(setup):
+    ctx, _ = setup
+    ctx._browser.redirect = ("/earnings/", f"https://www.blogger.com/blog/posts/{BID}")
+    data = bm.load(ctx.memory) or bm.learn(ctx, ctx._browser, sleep=lambda s: None)
+    assert "earnings" not in data["pages"] and any("earnings" in f for f in data["failed"])
+
+
+def test_section_urls():
+    assert bm.is_section_url(f"https://www.blogger.com/blog/comments/published/{BID}", BID)
+    assert not bm.is_section_url(f"https://www.blogger.com/blog/post/edit/{BID}/5", BID)
+    assert not bm.is_section_url(f"https://www.blogger.com/blog/post/create/{BID}", BID)
+    assert not bm.is_section_url("https://www.blogger.com/blog/posts/999", BID)
+    assert bm.landed_ok(f"https://www.blogger.com/blog/stats/week/{BID}", f"https://www.blogger.com/blog/stats/month/{BID}")

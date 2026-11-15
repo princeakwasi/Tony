@@ -217,7 +217,9 @@ _HAND_BACK = re.compile(
     r"|\b(could|can|would|will) you (please )?(check|look at|read|look up|copy|paste|send me|type out|tell me|"
     r"let me know)\b[^.?!\n]{0,80}\b(schedule|shifts?|rota|roster|dates?|page|window|tab|site|screen|what (they|it) "
     r"(are|is|says?))\b"
-    r"|\b(just )?(let me know|tell me) what (they|it|the [\w ]{1,20}) (are|is|says?|shows?)\b", re.I)
+    r"|\b(just )?(let me know|tell me) what (they|it|the [\w ]{1,20}) (are|is|says?|shows?)\b"
+    r"|\b(let me know|tell me) how (you['’]?d|you would) like (me )?to proceed\b|\bhow would you like (me )?to proceed\b",
+    re.I)
 
 
 def hands_back(text: str) -> bool:
@@ -254,7 +256,14 @@ CAN_DO = [   # what a refusal talks about -> the tools that do exactly that
     (r"\b(open|launch|close|quit)\b.{0,20}\b(app|application|program)\b", ["open_app", "close_app"]),
     (r"\b(restart|shut ?down|lock|sleep|volume|brightness)\b", ["computer_power", "sound_and_screen"]),
     (r"\b(tab|tabs)\b", ["browser_switch_tab", "browser_tabs"]),
+    (r"\b(keep an eye|keep (watching|checking)|monitor|watch|let me know when|tell me when|notify me|alert me)\b",
+     ["watch_page"]),
 ]
+
+WATCH_ASK = re.compile(
+    r"\b(keep an eye|keep (watching|checking)|monitor|watch)\b.{0,80}\b(let me know|tell me|notify|alert|message|call|"
+    r"inform)\b|\b(let me know|tell me|notify me|alert me|message me|call me|inform me)\b.{0,20}\b(when|once|as soon as|"
+    r"the moment)\b.{0,80}\b(approv\w*|appears?|changes?|shows?|reviewed|accepted|rejected|out|posted|available)\b", re.I)
 
 
 def refused_tools(text: str) -> list[str]:
@@ -640,6 +649,24 @@ class Agent:
                         "and did NOT do. Never describe files, syncs or posts you haven't checked with a tool.)")}]
                     if gate and gate.emitted:
                         stream("\n\n(Correction: let me check that properly…)\n\n")
+                    answer = None
+                    step += 1
+                    continue
+                if (not nudged and "watch_page" not in ok_used and self.registry.get("watch_page")
+                        and WATCH_ASK.search(user_text)):
+                    # 'keep an eye on X and tell me when Y': looking once (or promising to) isn't watching
+                    nudged = True
+                    if "watch_page" not in known:
+                        tools.append(self.registry.get("watch_page").schema())
+                        known.add("watch_page")
+                    activity.info("turn: user asked to be told when something happens; making it start a watch")
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: they asked you to KEEP watching and tell them when something "
+                        "happens. Looking once isn't that, and saying you'll keep an eye on it saves nothing. Call "
+                        "watch_page now (page = what they named, until = what they're waiting for, in their words), "
+                        "then tell them what it returned. Never ask them how to proceed.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…setting that up properly.\n\n")
                     answer = None
                     step += 1
                     continue

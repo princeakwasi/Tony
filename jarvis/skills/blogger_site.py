@@ -58,7 +58,7 @@ class BloggerPage(Skill):
     keywords = ("blogger page open blogger click blogger screenshot blogger dashboard stats comments earnings settings "
                 "theme layout posts drafts what does blogger show")
     triggers = (r"\bblogger\b|\bblog(ger)? (dashboard|stats|statistics|comments|earnings|settings|theme|layout)\b"
-                r"|\bscreen ?shot of (the |my )?dashboard\b")
+                r"|\bscreen ?shot of (the |my )?dashboard\b|\bearnings page\b|\badsen[cs]e\b.{0,40}\b(approv|review|status)")
     parameters = {"type": "object", "properties": {
         "page": {"type": "string", "description": "which Blogger page: 'stats', 'posts', 'comments', 'earnings', "
                                                   "'pages', 'layout', 'theme', 'settings', or a name from the learned map"},
@@ -89,7 +89,7 @@ class BloggerPage(Skill):
         name, url = found
         b = _browser(self.ctx)
         try:
-            r = b.goto(url)
+            r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
             extra = 3.0 if "/stats/" in url else 0.0          # stat cards and charts fill in after the page loads
             if extra or wait_seconds:
                 _sleep(min(float(wait_seconds or 0), 30.0) + extra)
@@ -99,10 +99,17 @@ class BloggerPage(Skill):
                              "by itself") from e
         if r.get("login"):
             raise SkillError("Blogger is asking to sign in in my Edge window, so I can't see the page. Sign in once there")
+        landed = r.get("url") or url
+        if not bm.landed_ok(url, landed):
+            raise SkillError(f"I asked Blogger for the {name} page ({url}), but it showed “{r.get('title') or landed}” "
+                             f"({landed}) instead, so I'm NOT on the {name} page. Tell the user exactly that; don't "
+                             "describe this page as the one they asked for.")
         done = []
         if isinstance(click, str):
             click = [click]
         for target in click or []:
+            if bm._words(target) - {"the", "page", "tab", "section", "blogger"} <= bm._words(name):
+                continue                                    # 'click Earnings' while already on the Earnings page
             hit = bm.match_control(r.get("elements") or [], target)
             if hit is None:
                 labels = ", ".join(bm._controls(r, 40)) or "(none)"

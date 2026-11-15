@@ -70,6 +70,7 @@ class Runtime:
         self._start_publish_plan()
         self._start_school_watch()
         self._start_share_retries()
+        self._start_watchers()
         try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
             from jarvis.integrations import google_auth
             from jarvis.skills.google_connect import connected_message
@@ -235,6 +236,34 @@ class Runtime:
                     log.exception("share retry failed")
 
         threading.Thread(target=loop, daemon=True, name="share-retry").start()
+        self._stoppers.append(stop.set)
+
+    def _start_watchers(self, interval: float = 60) -> None:
+        """Pages the user asked Tony to keep an eye on ('tell me when AdSense approves it'): checked when due."""
+        import threading
+
+        stop = threading.Event()
+
+        def tick() -> None:
+            from jarvis import channels, watchers
+            from jarvis.integrations import phone_call
+            from jarvis.skills.base import SkillContext
+            skills = getattr(getattr(self.app, "registry", None), "skills", {}) or {}
+            ctx = getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(   # same browser as chats
+                config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            say = lambda m: self.say(m, alert=True, remember=True)
+            watchers.run_due(ctx, notify=say, send_photo=lambda p, c: channels.send_file(p, c),
+                             call=lambda text: phone_call.ring_or_alert(self.app.cfg, text, notify=say))
+
+        def loop() -> None:
+            while not stop.wait(interval):
+                try:
+                    tick()
+                except Exception:
+                    log.exception("page watch failed")
+
+        self._watch_tick = tick
+        threading.Thread(target=loop, daemon=True, name="page-watch").start()
         self._stoppers.append(stop.set)
 
     def _blog_job(self) -> None:

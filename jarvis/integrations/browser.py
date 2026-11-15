@@ -20,6 +20,9 @@ log = logging.getLogger(__name__)
 MAX_TEXT = 8000
 
 
+EDITOR_URL = __import__("re").compile(r"/(post|page)/(edit|create|new)\b", __import__("re").I)   # Blogger editors
+
+
 class BrowserError(RuntimeError):
     pass
 
@@ -955,6 +958,7 @@ class Browser:
         self.last_url = ""                # the page Tony was last on (reopened if Edge had to be restarted)
         self.reconnected = False
         self.started = False
+        self._mine: list = []             # tabs Tony opened himself (reused, so repeated looks don't pile up tabs)
 
     # submit a page-op to whichever execution model is in use, block for its result
     def _call(self, fn: Callable[[Any], Any], timeout: float = 180, retry: bool = True) -> Any:
@@ -1008,6 +1012,7 @@ class Browser:
         self._err = None
         self._ctx = None
         self._page = None
+        self._mine = []
         self._thread = None
         self.started = False
 
@@ -1113,9 +1118,53 @@ class Browser:
 
         def go(ctx):
             page = ctx.new_page()
+            self._mine.append(page)
             self._page = page
             return op_goto(page, url)
         return self._ctx_call(go)
+
+    def open_in_tab(self, url: str, reuse: str = "", front: bool = True, wait_ms: int = 0) -> dict:
+        """Open `url` in a tab Tony opened before whose address starts with `reuse` (never a post/page editor), or in
+        a tab that's already on exactly this page, else in a new tab, so repeated looks don't pile up tabs.
+        front=False is a look in the background: the tab Tony (and you) were working in stays the current one."""
+        def go(ctx):
+            pages = list(ctx.pages)
+            self._mine = [p for p in self._mine if p in pages and not p.is_closed()]
+            ok = lambda u: bool(u) and not EDITOR_URL.search(u)
+            page = (next((p for p in self._mine if reuse and ok(p.url) and p.url.startswith(reuse)), None)
+                    or next((p for p in pages if ok(p.url) and p.url.split("#")[0].rstrip("/") == url.rstrip("/")),
+                            None))
+            if page is None:
+                page = ctx.new_page()
+                self._mine.append(page)
+            prev = self._page
+            if front:
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
+            r = op_goto(page, url)
+            if wait_ms:
+                page.wait_for_timeout(wait_ms)
+                r = _page(page, popups=r.get("popups"))
+            self._page = page if front else prev
+            return r
+        return self._ctx_call(go)
+
+    def screenshot_tab(self, url_prefix: str, path: str) -> str:
+        """Bring the tab that's on `url_prefix` to the front and photograph it."""
+        def shot(ctx):
+            pages = [p for p in self._mine if p in ctx.pages] + list(ctx.pages)
+            page = next((p for p in pages if (p.url or "").startswith(url_prefix)), None)
+            if page is None:
+                raise BrowserError(f"no tab is on {url_prefix}")
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
+            page.wait_for_timeout(1500)
+            return op_screenshot(page, path)
+        return self._ctx_call(shot)
 
     def tabs(self) -> list[dict]:
         return self._ctx_call(op_tabs)

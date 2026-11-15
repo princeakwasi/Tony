@@ -73,7 +73,13 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Blogger pages: blogger_page opens the page in your Edge window, clicks what they named (click=[labels, in
   order, exactly as they said]), sends the screenshot and returns what the page REALLY shows. Answer only from that
   text: never give a number, label or status you didn't read there. If it says a button isn't there, tell them so
-  with the buttons that ARE there; never click something else instead. "Learn/study my Blogger" = learn_blogger."""),
+  with the buttons that ARE there; never click something else instead. "Learn/study my Blogger" = learn_blogger.
+  "The earnings page" = Blogger's Earnings page (page='earnings'; AdSense status shows there). Don't put the page's
+  own name in click. If a tool says it landed on a different page, say so; never describe it as the page asked for."""),
+    (frozenset({"watch_page"}),
+     """- "Keep an eye on X / let me know when Y / monitor": watch_page (page=X, until=Y in their words, call_me if they
+  want a call). It checks by itself every few hours and messages them when it happens. Looking once is not watching,
+  and never say you'll keep an eye on something without calling it."""),
     (frozenset({"run_shell", "install_app", "uninstall_app", "list_installed_apps", "computer_power",
                 "sound_and_screen"}),
      """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator).
