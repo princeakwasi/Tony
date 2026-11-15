@@ -40,6 +40,7 @@ class Problem:
     apply: Callable[[], str] | None = None    # does the fix -> what was done, in words (raises if it fails)
     still: Callable[[], bool] | None = None   # is the problem still there? (verification after the fix)
     safe: bool = False                        # only touches Tony's own machinery: may be done without asking
+    quiet_days: int = 1                       # told at most once in this many days
 
     @property
     def fixable(self) -> bool:
@@ -80,6 +81,8 @@ def _models(app) -> list[Problem]:
         st = state.get(b.label)
         if st is None or not str(getattr(st, "reason", "")).startswith("disabled"):
             continue
+        if re.search(r"\b402\b|credit", str(getattr(st, "reason", "")), re.I):
+            continue                                     # out of paid credits: not something a retest fixes
         provider = b.label.split("/")[0]
 
         def test(b=b, st=st) -> None:
@@ -104,6 +107,27 @@ def _models(app) -> list[Problem]:
     if not chain:
         out.append(Problem("models.none", "AI models", "no online AI model has a key",
                            you="paste an API key to me here (Groq and Gemini are free)"))
+    return out
+
+
+def _credits(app) -> list[Problem]:
+    """A PAID backup model whose credits have run out. Nothing is broken (the free models carry on), and topping up
+    is the user's money: so it's only mentioned, at most once a week, and never 'fixed' by switching it back on."""
+    router = getattr(app, "router", None)
+    out, seen = [], set()
+    for chain in ((getattr(router, "chains", {}) or {}).values()):
+        for b in chain:
+            st = (getattr(router, "state", {}) or {}).get(b.label)
+            reason = str(getattr(st, "reason", "") or "")
+            if b.label in seen or not (reason == "out of credits" or re.search(r"\b402\b|credit", reason, re.I)):
+                continue
+            seen.add(b.label)
+            provider = b.label.split("/")[0]
+            where = "https://openrouter.ai/settings/credits" if provider == "openrouter" else f"your {provider} account"
+            out.append(Problem(f"models.credits.{b.label}", "AI models",
+                               f"{b.label} is a PAID backup model and its {provider} credits have run out, so I've "
+                               "set it aside (the free models do the work; nothing is broken)",
+                               you=f"nothing, unless you want it back: add credits at {where}", quiet_days=7))
     return out
 
 
@@ -385,7 +409,7 @@ def find(app, ctx=None) -> list[Problem]:
         ctx = getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(
             config=getattr(app, "cfg", {}), memory=getattr(app, "memory", None), router=getattr(app, "router", None))
     found: list[Problem] = []
-    for fn in (_updates, lambda: _models(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
+    for fn in (_updates, lambda: _models(app), lambda: _credits(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
                lambda: _browser(app, ctx), lambda: _leftover_tabs(app, ctx), lambda: _empty_drafts(app, ctx),
                lambda: _missing_parts(app), _telegram):
         try:
@@ -559,24 +583,30 @@ def background(app, say: Callable[[str], None], now: float | None = None) -> lis
     s = autonomy.settings(getattr(app, "cfg", {}) or {})
     mem = getattr(app, "memory", None)
     now = now or time.time()
-    seen = {k: v for k, v in _seen(mem).items() if now - float(v.get("at", 0)) < 86400}
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    seen = {k: v for k, v in _seen(mem).items() if now - float(v.get("at", 0)) < 8 * 86400}
     problems = find(app)
     handled: list[str] = []
     own = []
     for p in problems:
-        rec = seen.get(p.id, {"at": now, "fixes": 0, "told": 0})
+        rec = seen.get(p.id) or {"at": now}
+        if rec.get("told") and not rec.get("told_at"):    # an older record
+            rec["told_at"] = rec.get("at", now)
+        if rec.get("day") != today:                      # 'three fixes a day' starts again each day
+            rec["day"], rec["fixes"] = today, 0
+        told_recently = now - float(rec.get("told_at", 0) or 0) < max(1, p.quiet_days) * 86400
         if p.fixable and p.safe and s["self_repair"] == "auto":
             if rec.get("fixes", 0) < MAX_AUTO_PER_DAY:
                 own.append(p)
                 rec["fixes"] = rec.get("fixes", 0) + 1
-            elif not rec.get("told"):
+            elif not told_recently:
                 say(f"🩺 {p.area}: {p.what}. I've fixed it {MAX_AUTO_PER_DAY} times today and it keeps coming back, "
                     "so I've stopped retrying. Say “fix them” to make me try again, or send me a problem report.")
-                rec["told"] = 1
-        elif not rec.get("told"):                        # needs their yes (or their hands): told once a day
+                rec["told_at"] = now
+        elif not told_recently:                          # needs their yes (or their hands): not every half hour
             say("🩺 " + describe([p]) + ("\nSay “fix them” and I'll do it and report back." if p.fixable else ""))
-            rec["told"] = 1
-        rec.setdefault("at", now)
+            rec["told_at"] = now
+        rec["at"] = now
         seen[p.id] = rec
         handled.append(p.id)
     if own:
@@ -596,7 +626,7 @@ def _mark_told(memory, ids: list[str]) -> None:
     seen = _seen(memory)
     for i in ids:
         rec = seen.get(i) or {"at": time.time(), "fixes": 0}
-        rec["told"] = 1
+        rec["told_at"] = time.time()
         seen[i] = rec
     try:
         memory.kv_set(SEEN, json.dumps(seen))

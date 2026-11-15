@@ -27,6 +27,10 @@ log = logging.getLogger(__name__)
 RATE_LIMIT_DEFAULT_COOLDOWN = 30.0
 TRANSIENT_COOLDOWN = 20.0
 DISABLE_COOLDOWN = 3600.0
+CREDITS_COOLDOWN = 24 * 3600.0     # a paid model whose credits ran out: a day off (an hour changes nothing)
+CREDITS = re.compile(r"more credits|insufficient (credits|balance|funds)|payment required|out of credits", re.I)
+AFFORD = re.compile(r"can only afford (\d+)", re.I)   # OpenRouter: "...requested up to 2000 tokens, but can only afford 731"
+MIN_AFFORD = 400                   # fewer answer tokens than this isn't worth using (tool calls would be cut off)
 
 
 class ChatBackend(Protocol):
@@ -222,6 +226,25 @@ class Router:
                             if len(short) < len(messages):
                                 send = short
                                 continue
+                        blob = f"{e} {getattr(e, 'body', '') or ''}"
+                        if getattr(e, "status_code", None) == 402 or CREDITS.search(blob):
+                            # a paid model and the balance is low: it says how much it still pays for. Enough for a
+                            # useful answer -> ask for a shorter one; otherwise a day off (not an hour, and not a
+                            # 'problem' to keep switching back on: topping up is the user's money to decide on)
+                            m = AFFORD.search(blob)
+                            cap = int(m.group(1)) if m else 0
+                            params = getattr(b, "params", None)
+                            cur = int(params.get("max_tokens") or 0) if isinstance(params, dict) else 0
+                            if attempt == 0 and isinstance(params, dict) and cap >= MIN_AFFORD and (not cur or cap < cur):
+                                params["max_tokens"] = cap - 50
+                                log.warning("%s: low credits; answers capped at %d tokens", b.label, cap - 50)
+                                continue
+                            now = self.clock()
+                            st.cooldown_until, st.reason = now + CREDITS_COOLDOWN, "out of credits"
+                            st.last_error, st.last_error_at = f"credits: {error_detail(e)[:140]}", now
+                            errors.append(f"{b.label}: out of credits: {error_detail(e)[:160]}")
+                            self.failovers += 1
+                            break
                         # a dropped connection is worth one quick retry; a timeout is not (it would just
                         # wait the full timeout again before falling back to the next provider)
                         if kind == "transient" and attempt == 0 and "timeout" not in type(e).__name__.lower():
