@@ -107,7 +107,10 @@ class SelfTest(Skill):
         if rt is None:                                    # no background channel: do it now
             return job()
 
+        here = channels.current()                         # the conversation that asked: its file goes back there
+
         def background() -> None:
+            channels.use(here)
             try:
                 rt.say(job(), alert=True, remember=True)
             except Exception as e:

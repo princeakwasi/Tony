@@ -7,12 +7,17 @@ on:
   pull_request:
 permissions:
   contents: write
+concurrency:                         # a newer push replaces a run still going for an older one
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0             # the history, to check the mark only ever moves forward
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -21,4 +26,13 @@ jobs:
       - run: python -m pytest -q -p no:cacheprovider
       - name: Mark this version as tested
         if: github.event_name == 'push'
-        run: git push --force origin "HEAD:refs/heads/tested/${{ github.ref_name }}"
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          mark="refs/heads/tested/$BRANCH"
+          if git fetch --quiet origin "+$mark:refs/remotes/origin/tested" 2>/dev/null \
+             && ! git merge-base --is-ancestor refs/remotes/origin/tested HEAD; then
+            echo "A newer version already carries the tested mark; leaving it there."
+            exit 0
+          fi
+          git push --force origin "HEAD:$mark"

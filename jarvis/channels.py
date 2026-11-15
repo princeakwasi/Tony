@@ -32,12 +32,24 @@ def ask(question: str, options: list[str]) -> str | None:
     return ch.ask(question, options) if ch else None
 
 
+_fallback = None    # set by the runtime: how a BACKGROUND job (no conversation of its own) gets a file to the user
+
+
+def set_fallback(fn) -> None:
+    global _fallback
+    _fallback = fn
+
+
 def send_file(path: str, caption: str = "") -> str | None:
     """Give the user a file (screenshot, document, song) where they're talking to Tony. Returns where it went
-    ("Telegram", "the dashboard", ...), or None if this conversation has no way to deliver files."""
+    ("Telegram", "the dashboard", ...), or None if there's no way to deliver files. Background jobs (a page watch, the
+    self-test, a share retry) have no conversation of their own: their files go to every place the user gets
+    Tony's messages."""
     ch = _current.get()
     fn = getattr(ch, "send_file", None) if ch else None
-    return fn(path, caption) if fn else None
+    if fn:
+        return fn(path, caption)
+    return _fallback(path, caption) if _fallback else None
 
 
 _progress: contextvars.ContextVar = contextvars.ContextVar("jarvis_progress", default=None)

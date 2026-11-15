@@ -523,7 +523,7 @@ class Agent:
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
         from jarvis import rules as standing
         from . import task as tasks
-        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "new", "rule": ""}
+        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": ""}
         active = tasks.load(self.memory)                 # what they last told Tony to do (kept across restarts)
         if getattr(self, "smart_tools", False) and not local_only:
             # word matching misses tools whose description uses other words than the user: a fast model reads the

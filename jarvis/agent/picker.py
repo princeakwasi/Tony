@@ -92,7 +92,7 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
     return out[:MAX_PICKS]
 
 
-EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "new", "rule": ""}
+EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": ""}     # relates "" = nobody could tell
 
 
 def _role(router, role: str) -> str:
@@ -130,7 +130,7 @@ def understand(router, registry, user_text: str, recent: str = "", role: str = "
     rel = str(d.get("relates") or "new").lower()
     return {"tools": parse_picks(content, set(registry.skills)),
             "steps": own_words(d.get("steps"), source), "dont": own_words(d.get("dont"), source, 3),
-            "relates": rel if active and rel in ("continue", "correct") else "new",
+            "relates": (rel if rel in ("continue", "correct") else "new") if active else "",
             "rule": " ".join(str(d.get("rule") or "").split())[:300]}
 
 

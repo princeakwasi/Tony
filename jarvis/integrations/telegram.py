@@ -316,6 +316,17 @@ class TelegramBot:
             except Exception:
                 log.exception("telegram send failed")
 
+    def broadcast_file(self, path: str, caption: str = "") -> str | None:
+        """A file from a background job, to every chat Tony talks to."""
+        sent = 0
+        for chat in self.chats():
+            try:
+                self.api.send_file(chat, path, caption)
+                sent += 1
+            except Exception:
+                log.exception("telegram file send failed")
+        return "Telegram" if sent else None
+
     def broadcast(self, text: str) -> None:
         for chat in self.chats():
             self.send(chat, text)

@@ -41,7 +41,24 @@ class Runtime:
             except Exception:
                 log.exception("output failed")
 
+    def send_file(self, path: str, caption: str = "") -> str | None:
+        """A file from a background job: to every output that can take one (Telegram). -> where it went, or None."""
+        where = []
+        for o in self.outputs:
+            fn = getattr(o, "broadcast_file", None)
+            if fn is None:
+                continue
+            try:
+                got = fn(path, caption)
+                if got:
+                    where.append(got)
+            except Exception:
+                log.exception("sending a file failed")
+        return " and ".join(dict.fromkeys(where)) or None
+
     def start(self) -> None:
+        from jarvis import channels
+        channels.set_fallback(self.send_file)
         w = ReminderWatcher(self.app.memory, self._reminder_fired)
         w.start()
         self._stoppers.append(w.stop)

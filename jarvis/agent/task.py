@@ -14,11 +14,16 @@ INFER_AGE = 2 * 3600         # a follow-up recognised only by meaning must be th
 FOLLOW = re.compile(r"^\W*(?:ok(?:ay)?[,. ]+|yes[,. ]+|please[,. ]+|tony[,. ]+|now[,. ]+)*(continue|carry on|go on|go ahead|"
                     r"keep going|proceed|resume|finish (it|that|the rest)|do it( again)?|try( it)? again|again|retry|"
                     r"redo( it)?|once more|one more time|do the rest|the rest)\b[\w ,]{0,25}[.!]*\s*$", re.I)
+# unmistakable complaints about what Tony just did
 CORRECT = re.compile(r"\b(that(?:'s| is|’s)? not what i (asked|wanted|said|meant|told)|that isn(?:'|’)?t what i (asked|wanted|"
-                     r"said|meant|told)|not what i (asked|wanted|told you)|i (said|told you|asked you|asked for)\b|"
-                     r"you did(?:n(?:'|’)?t| not) (do|follow|listen)|wrong (page|thing|one|file|tab|window|screen|post|"
-                     r"folder)|i did(?:n(?:'|’)?t| not) (ask|tell|say)|do what i (said|told|asked)|follow my "
-                     r"instructions?|you(?:'re| are|’re) (doing|not doing)|listen to (me|what))", re.I)
+                     r"said|meant|told)|not what i (asked|wanted|told you)|you did(?:n(?:'|’)?t| not) (do|follow|listen)|"
+                     r"(that(?:'s| is|’s)|you opened|you clicked|you sent|you did) (the )?wrong (page|thing|one|file|tab|"
+                     r"window|screen|post|folder|app)|i did(?:n(?:'|’)?t| not) (ask|tell|say) (you|for)|do what i (said|told|"
+                     r"asked)|follow my instructions?|listen to (me|what i))", re.I)
+# a correction only at the START of the message ('No, I said the drafts page'); 'I said hi to mum' in the middle of a
+# sentence about something else is not one
+CORRECT_START = re.compile(r"^\W*(no|nope|not that|wrong)?[,.!\s]*(tony[,. ]+)?i (said|told you|asked( you)?( for)?|meant)\b",
+                           re.I)
 QUESTION = re.compile(r"^\W*(what|who|when|where|why|how|which|is|are|was|were|do|does|did|can you tell|tell me (what|"
                       r"who|when|where|why|how|about))\b|\?\s*$", re.I)
 
@@ -51,9 +56,13 @@ def relation(user_text: str, active: dict | None, inferred: str = "new") -> str:
     t = (user_text or "").strip()
     if FOLLOW.match(t):
         return "continue"
+    recent = time.time() - float(active.get("at", 0)) <= INFER_AGE
     if CORRECT.search(t):
         return "correct"
-    if inferred in ("continue", "correct") and time.time() - float(active.get("at", 0)) <= INFER_AGE:
+    m = CORRECT_START.match(t)
+    if m and recent and (m.group(1) or inferred == "correct"):   # 'No, I said…'; a bare 'I said…' needs the model to agree
+        return "correct"
+    if inferred in ("continue", "correct") and recent:
         return inferred
     return "new"
 
