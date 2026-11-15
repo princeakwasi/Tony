@@ -84,6 +84,11 @@ TOPICS: list[tuple[frozenset, str]] = [
   with the buttons that ARE there; never click something else instead. "Learn/study my Blogger" = learn_blogger.
   "The earnings page" = Blogger's Earnings page (page='earnings'; AdSense status shows there). Don't put the page's
   own name in click. If a tool says it landed on a different page, say so; never describe it as the page asked for."""),
+    (frozenset({"fix_problems"}),
+     """- Something of YOURS is broken or keeps failing (a tool error that says you can repair it, updates blocked, a model
+  off, drafts stuck, your Edge window closed): don't only tell them. Call fix_problems action='fix' (it asks their
+  approval itself), then give them its report as it is, and carry on with what they asked. Never tell them to run a
+  command. What only they can do (a new key, a sign-in): say that one thing plainly."""),
     (frozenset({"watch_page"}),
      """- "Keep an eye on X / let me know when Y / monitor": watch_page (page=X, until=Y in their words, call_me if they
   want a call). It checks by itself every few hours and messages them when it happens. Looking once is not watching,

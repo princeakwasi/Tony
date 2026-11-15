@@ -258,6 +258,7 @@ CAN_DO = [   # what a refusal talks about -> the tools that do exactly that
     (r"\b(tab|tabs)\b", ["browser_switch_tab", "browser_tabs"]),
     (r"\b(keep an eye|keep (watching|checking)|monitor|watch|let me know when|tell me when|notify me|alert me)\b",
      ["watch_page"]),
+    (r"\b(fix|repair) (it|them|that|yourself|the (problem|issue|error)s?)\b", ["fix_problems"]),
 ]
 
 WATCH_ASK = re.compile(
@@ -818,6 +819,9 @@ class Agent:
                 result = self._execute(call.name, call.arguments, seen_calls)
                 if not str(result).startswith("ERROR"):
                     ok_used.add(call.name)
+                elif "call fix_problems" in str(result) and "fix_problems" not in known:
+                    tools.append(self.registry.get("fix_problems").schema())     # so he can repair it right now
+                    known.add("fix_problems")
                 result, reps = take_reports(result)
                 if reps:
                     reports += [r for r in reps if r not in reports]
@@ -997,6 +1001,9 @@ class Agent:
                 record_error(self.memory, name, args, result, getattr(getattr(skill, "ctx", None), "user_text", ""))
             except Exception:
                 log.debug("couldn't record the tool error", exc_info=True)
+            if name != "fix_problems" and self.registry.get("fix_problems") is not None:
+                from jarvis.repair import hint               # a kind he can repair himself: fix it, don't just report
+                result = str(result) + hint(str(result))
         return result
 
     def _execute_tool(self, name: str, raw_args: str, seen: dict[str, str]) -> str:

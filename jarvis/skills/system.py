@@ -68,6 +68,55 @@ class OpenApp(Skill):
         return f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
 
 
+class SelfTest(Skill):
+    name = "self_test"
+    description = ("Tony TESTS HIMSELF: runs a few fixed instructions through his real AI models (a standing rule, a "
+                   "two-step task, 'try again', a correction, a single action) and checks he did exactly what was "
+                   "asked, in order, nothing extra. Nothing is really opened or sent: the tools only record. Sends the "
+                   "result and a detail file. Use for 'test yourself', 'check that you follow instructions'.")
+    keywords = "test yourself self test check you follow instructions obey do you obey verify yourself"
+    direct = (r"\btest yourself\b|\bself[- ]?test\b|\b(test|check) (that |if |whether )?you (obey|follow|listen)"
+              r"|\brun (the |your )?(obedience|instruction) test\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        import threading
+
+        from jarvis import channels, selftest
+        cfg, router = self.ctx.config or {}, self.ctx.router
+        if router is None or not (getattr(router, "chains", {}) or {}).get("chat"):
+            raise SkillError("I have no AI model to test with right now")
+        app = getattr(self.ctx, "app", None)
+        rt = getattr(app, "runtime", None)
+        embedder = getattr(getattr(app, "registry", None), "embedder", None)
+        if embedder is None:
+            from jarvis.llm.embed import Embedder
+            embedder = Embedder(None)
+
+        def job() -> str:
+            res = selftest.run(cfg, router, embedder)
+            path = selftest.save(cfg, res)
+            text = selftest.summary(res)
+            try:
+                where = channels.send_file(str(path), "Tony self-test: every request, the tools used and the reply")
+            except Exception:
+                where = None
+            return text + (f"\nThe full detail is in the file I sent on {where}: forward it to whoever is fixing me."
+                           if where else f"\nThe full detail is saved at {path}.")
+
+        if rt is None:                                    # no background channel: do it now
+            return job()
+
+        def background() -> None:
+            try:
+                rt.say(job(), alert=True, remember=True)
+            except Exception as e:
+                rt.say(f"🧪 The self-test couldn't finish: {type(e).__name__}: {e}", alert=True, remember=True)
+        threading.Thread(target=background, daemon=True, name="self-test").start()
+        return ("🧪 Testing myself now with my real AI models (8 checks, about 1-3 minutes). Nothing will really be "
+                "opened or sent. I'll message you the result and a detail file when it's done.")
+
+
 class ProblemReport(Skill):
     name = "problem_report"
     description = ("Make a PROBLEM REPORT file (recent tool errors word for word, recent questions and answers, version, "

@@ -71,6 +71,7 @@ def test_self_check_reports_only_problems_in_the_morning(tmp_path, monkeypatch):
     monkeypatch.setattr(selfcheck, "_updates", lambda: [("OK", "Updates", "fine")])
     monkeypatch.setattr(selfcheck, "_disk", lambda: [("OK", "Disk", "50 GB free")])
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.setattr("jarvis.repair.find", lambda app, ctx=None: [])    # nothing Tony can repair himself here
     good = _app([ScriptedLLM(["OK"], label="groq/a"), ScriptedLLM(["OK"], label="gemini/b")], tmp_path)
     said = []
     selfcheck.daily(good, said.append)
@@ -88,7 +89,7 @@ def test_disk_and_edited_files_are_flagged(monkeypatch, tmp_path):
     assert selfcheck._disk()[0][0] == "FAIL"
     monkeypatch.setattr(updater, "repo_root", lambda: tmp_path)
     monkeypatch.setattr(updater, "git", lambda root, *a, **k: (0, " M jarvis/cli.py"))
-    assert "edited by hand" in selfcheck._updates()[0][2]
+    assert "say 'fix it'" in selfcheck._updates()[0][2]
 
 
 def test_health_check_on_demand_shows_everything(tmp_path, monkeypatch):

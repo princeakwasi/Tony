@@ -97,7 +97,7 @@ def _updates() -> list[Item]:
         return []
     code, dirty = updater.git(root, "status", "--porcelain", "--untracked-files=no")
     if code == 0 and dirty:
-        return [("WARN", "Updates", "my files were edited by hand, so I can't update myself: run  git status  to see")]
+        return [("WARN", "Updates", "my files were edited on this computer, so I can't update myself: say 'fix it' and I'll put them safely aside")]
     return [("OK", "Updates", "self-updating normally")]
 
 
@@ -141,5 +141,20 @@ def daily(app, say) -> None:
     items = run_checks(app)
     text = report(items, only_problems=not sc.get("report_ok", False))
     log.info("self-check: %s", "; ".join(f"{s} {a}: {t}" for s, a, t in items))
+    try:                                              # find -> ask -> fix -> verify -> report (repair.py)
+        from jarvis import repair
+        problems = repair.find(app)
+    except Exception as e:
+        log.warning("self-check: couldn't look for repairs: %s", e)
+        problems = []
+    if problems and any(p.fixable for p in problems) and sc.get("offer_fixes", True):
+        import threading
+        covered = {p.area for p in problems}
+        rest = [i for i in items if i[0] != "OK" and i[1] not in covered]
+        if rest:                                      # things with no repair (e.g. today's allowance used up)
+            say(report(rest, only_problems=True))
+        threading.Thread(target=lambda: repair.offer(app, say, problems=problems), daemon=True,
+                         name="repair-offer").start()   # waits for the user's yes without holding up anything else
+        return
     if text:
         say(text)

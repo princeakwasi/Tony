@@ -53,7 +53,7 @@ def record_error(memory, tool: str, args: dict | None, error: str, asked: str = 
     """A tool that failed: what it was asked to do and its exact error."""
     if memory is None:
         return
-    _ring(memory, ERRORS, {"at": dt.datetime.now().strftime("%d %b %H:%M:%S"), "tool": tool,
+    _ring(memory, ERRORS, {"at": dt.datetime.now().strftime("%d %b %H:%M:%S"), "ts": time.time(), "tool": tool,
                            "args": redact(json.dumps(args or {}, ensure_ascii=False))[:300],
                            "error": redact(error)[:700], "asked": redact(asked)[:200]}, KEEP_ERRORS)
 

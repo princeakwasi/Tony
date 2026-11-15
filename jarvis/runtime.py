@@ -61,7 +61,7 @@ class Runtime:
         sc = self.app.cfg.get("selfcheck") or {}
         if sc.get("enabled", True) and sc.get("time", "08:20"):
             from jarvis.selfcheck import daily
-            job = DailyJob(sc.get("time", "08:20"), lambda: daily(self.app, lambda t: self.say(t, alert=True, remember=False)),
+            job = DailyJob(sc.get("time", "08:20"), lambda: daily(self.app, lambda t: self.say(t, alert=True, remember=True)),
                            "~/.jarvis/selfcheck_last", until=sc.get("until") or "20:00")
             job.start()
             self._stoppers.append(job.stop)

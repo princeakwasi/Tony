@@ -1,0 +1,426 @@
+"""Tony fixes his own problems, with the user's approval, and reports back.
+
+Before this, the daily self-check only TOLD the user what was wrong (and sometimes told them to run a command). Now
+every known problem comes with the fix Tony can apply himself:
+
+    find    -> the problems, each with what's wrong, what Tony would do about it, and what only the user can do
+    approve -> the user sees exactly what will be done and says yes (a button on Telegram, or the usual prompt)
+    fix     -> Tony applies each fix
+    verify  -> he checks the problem is really gone (a fix that changed nothing is reported as not fixed)
+    report  -> fixed / still there (why) / needs you (the one thing only the user can do)
+
+Each repair is a small, known action (never a model inventing commands). Problems Tony can't fix himself (a rejected
+key, a sign-in, a mistake in his own code) are said plainly, with the one thing the user has to do.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+log = logging.getLogger(__name__)
+
+OLD_DAYS = 14                     # Tony's own temporary files older than this may be deleted to free space
+
+
+@dataclass
+class Problem:
+    id: str                                   # stable name, e.g. "updates.local_edits"
+    area: str
+    what: str                                 # what is wrong, in plain words
+    fix: str = ""                             # what Tony will do about it ("" = he can't fix it himself)
+    you: str = ""                             # the one thing only the user can do ("" = nothing)
+    apply: Callable[[], str] | None = None    # does the fix -> what was done, in words (raises if it fails)
+    still: Callable[[], bool] | None = None   # is the problem still there? (verification after the fix)
+
+    @property
+    def fixable(self) -> bool:
+        return self.apply is not None
+
+
+# ---- finding ---------------------------------------------------------------------------------------------------
+
+def _updates() -> list[Problem]:
+    from jarvis import updater
+    root = updater.repo_root()
+    if root is None:
+        return []
+    files = updater.dirty_files(root)
+    if not files:
+        return []
+
+    def apply() -> str:
+        note = updater.set_aside_local_edits(root, files)
+        if not note.get("ok"):
+            raise RuntimeError(note.get("reason") or "couldn't put the files aside")
+        return updater.set_aside_words(note) or f"put {len(files)} hand-edited file(s) safely aside"
+
+    return [Problem("updates.local_edits", "Updates",
+                    f"{len(files)} of my files were edited on this computer ({', '.join(files[:4])}"
+                    + ("…" if len(files) > 4 else "") + "), so I can't update myself",
+                    fix="put those edits safely aside (copies are kept, your settings are carried over) so updates work again",
+                    apply=apply, still=lambda: bool(updater.dirty_files(root)))]
+
+
+def _models(app) -> list[Problem]:
+    from jarvis.llm.client import error_detail
+    router = getattr(app, "router", None)
+    out: list[Problem] = []
+    chain = [b for b in ((getattr(router, "chains", {}) or {}).get("chat") or []) if not b.label.startswith("ollama/")]
+    state = getattr(router, "state", {}) or {}
+    for b in chain:
+        st = state.get(b.label)
+        if st is None or not str(getattr(st, "reason", "")).startswith("disabled"):
+            continue
+        provider = b.label.split("/")[0]
+
+        def test(b=b, st=st) -> None:
+            b.chat([{"role": "user", "content": "Reply with the word OK."}], temperature=0)
+            st.cooldown_until, st.reason, st.last_error = 0.0, "", ""
+
+        def apply(b=b, test=test, provider=provider) -> str:
+            try:
+                test()
+            except Exception as e:
+                raise RuntimeError(f"it still fails ({error_detail(e).splitlines()[0][:100]}). Only you can fix this: "
+                                   f"paste a new {provider} key to me here") from e
+            return f"switched {b.label} back on (it answers again)"
+
+        def still(st=st) -> bool:
+            return str(getattr(st, "reason", "")).startswith("disabled")
+
+        out.append(Problem(f"models.{b.label}", "AI models",
+                           f"{b.label} was switched off after an error ({str(st.reason)[9:90]})",
+                           fix="test it again and switch it back on if it answers",
+                           you=f"if it still fails: paste a new {provider} key to me here", apply=apply, still=still))
+    if not chain:
+        out.append(Problem("models.none", "AI models", "no online AI model has a key",
+                           you="paste an API key to me here (Groq and Gemini are free)"))
+    return out
+
+
+def _google(app, ctx) -> list[Problem]:
+    cfg = getattr(app, "cfg", {}) or {}
+    token = Path(os.path.expanduser((cfg.get("google") or {}).get("token", "~/.jarvis/google_token.json")))
+    if not token.is_file():
+        return []
+
+    def broken() -> bool:
+        try:
+            from jarvis.integrations.google_auth import from_config
+            from_config(cfg).headers()
+            return False
+        except Exception:
+            return True
+
+    if not broken():
+        return []
+
+    def apply() -> str:
+        from jarvis.skills.google_connect import ConnectGoogle
+        ConnectGoogle(ctx).run()
+        return "sent you a fresh Google sign-in link"
+
+    return [Problem("google.signin", "Google", "my Google sign-in stopped working (Blogger, Calendar)",
+                    fix="send you a fresh sign-in link", you="open that link and sign in once; I finish it myself",
+                    apply=apply, still=broken)]
+
+
+def _blog(app, ctx) -> list[Problem]:
+    from jarvis.skills.blog import _save_log, blog_cfg, local_only_drafts
+    if not blog_cfg(ctx).get("blogger_blog_id"):
+        return []
+    waiting = len(local_only_drafts(ctx))
+    if not waiting or time.time() - max(_save_log(ctx), default=0) <= 26 * 3600:
+        return []
+
+    def apply() -> str:
+        from jarvis.skills.blog import BlogSyncDrafts
+        before = len(local_only_drafts(ctx))
+        out = BlogSyncDrafts(ctx).run(max=5)
+        sent = before - len(local_only_drafts(ctx))
+        if sent <= 0:
+            raise RuntimeError("Blogger took none of them: " + " ".join(str(out).split())[:200])
+        return f"sent {sent} waiting draft(s) into Blogger ({before - sent} still to go at the normal pace)"
+
+    return [Problem("blog.stuck_drafts", "Blog",
+                    f"{waiting} draft(s) are waiting and none reached Blogger in the last day",
+                    fix="send the waiting drafts into Blogger now (as private drafts; nothing is published)",
+                    apply=apply, still=lambda: len(local_only_drafts(ctx)) >= waiting)]
+
+
+def _workdir(cfg: dict) -> Path:
+    from jarvis.config import expand
+    return expand(((cfg or {}).get("python") or {}).get("workdir", "~/jarvis-workspace"))
+
+
+def old_files(cfg: dict, days: int = OLD_DAYS, now: float | None = None) -> list[Path]:
+    """Tony's OWN old temporary files: screenshots, reports and set-aside copies. Never the user's files."""
+    now = now or time.time()
+    out: list[Path] = []
+    for folder in (_workdir(cfg) / "screenshots", _workdir(cfg) / "reports"):
+        if folder.is_dir():
+            out += [f for f in folder.iterdir() if f.is_file() and now - f.stat().st_mtime > days * 86400]
+    return out
+
+
+def _disk(app, free_gb: Callable[[], float] | None = None) -> list[Problem]:
+    cfg = getattr(app, "cfg", {}) or {}
+    free_gb = free_gb or (lambda: shutil.disk_usage(Path.home()).free / 2**30)
+    try:
+        free = free_gb()
+    except OSError:
+        return []
+    if free >= 8:
+        return []
+    files = old_files(cfg)
+    size = sum(f.stat().st_size for f in files) / 2**20
+
+    def apply() -> str:
+        gone = 0
+        for f in files:
+            try:
+                f.unlink()
+                gone += 1
+            except OSError:
+                pass
+        subprocess.run([sys.executable, "-m", "pip", "cache", "purge"], capture_output=True, timeout=120)
+        return (f"deleted {gone} of my own old screenshots and reports ({size:.0f} MB) and cleared my download cache; "
+                f"{free_gb():.1f} GB is free now")
+
+    return [Problem("disk.low", "Disk", f"only {free:.1f} GB is free on this computer",
+                    fix=f"delete my OWN old screenshots and reports (older than {OLD_DAYS} days, {len(files)} file(s)) "
+                        "and clear my download cache; none of your files",
+                    you="if it's still low: tell me which big files or apps of yours to remove",
+                    apply=apply, still=lambda: free_gb() < 3)]
+
+
+def _browser(app, ctx) -> list[Problem]:
+    cfg = getattr(app, "cfg", {}) or {}
+    bc = cfg.get("browser") or {}
+    if str(bc.get("mode", "private")) != "edge":
+        return []
+    from jarvis.integrations import browser as br
+    port = int(bc.get("debug_port", 9222))
+    if br.debug_port_up(port):
+        return []
+
+    def apply() -> str:
+        exe = br.edge_path(str(bc.get("edge_path") or ""))
+        if not exe:
+            raise RuntimeError("Microsoft Edge isn't installed where I can find it")
+        from jarvis.config import expand
+        br.launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))))
+        b = getattr(ctx, "_browser", None)
+        if b is not None:
+            b.reset()
+        for _ in range(20):
+            if br.debug_port_up(port):
+                return "opened my Edge window again (same sign-ins)"
+            time.sleep(0.5)
+        raise RuntimeError("Edge started but I still can't connect to it")
+
+    return [Problem("browser.edge_closed", "Browser", "my Edge window is closed, so I can't work on web pages",
+                    fix="open my Edge window again (your sign-ins are kept)", apply=apply,
+                    still=lambda: not br.debug_port_up(port))]
+
+
+MISSING = re.compile(r"No module named '([A-Za-z0-9_]+)|needs? (python-docx|playwright|pillow|mss|psutil)\b|"
+                     r"pip install ([A-Za-z0-9_\-]+)", re.I)
+LOST_BROWSER = re.compile(r"browser connection broke|browser has been disconnected|Target (page, context or browser )?"
+                          r"(has been )?closed|couldn't start the browser|reconnecting didn't fix", re.I)
+
+
+def _missing_parts(app) -> list[Problem]:
+    """A tool recently failed because one of Tony's own parts isn't installed: reinstall his requirements."""
+    from jarvis import updater
+    from jarvis.diagnostics import ERRORS, _rows
+    rows = _rows(getattr(app, "memory", None), ERRORS)[-25:]
+    recent = [r for r in rows if time.time() - float(r.get("ts", 0)) < 48 * 3600]
+    hits = sorted({(m.group(1) or m.group(2) or m.group(3)) for r in recent for m in [MISSING.search(r.get("error", ""))]
+                   if m})
+    root = updater.repo_root()
+    if not hits or root is None:
+        return []
+
+    def gone() -> bool:
+        import importlib.util
+        mods = [h for h in hits if re.fullmatch(r"[A-Za-z0-9_]+", h)]
+        return all(importlib.util.find_spec(m) is not None for m in mods) if mods else True
+
+    def apply() -> str:
+        p = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(root)], capture_output=True,
+                           text=True, timeout=900)
+        if p.returncode != 0:
+            raise RuntimeError("installing failed: " + (p.stderr or p.stdout or "").strip()[-200:])
+        return "reinstalled my required parts"
+
+    return [Problem("parts.missing", "My parts", f"a tool failed because a part of me isn't installed ({', '.join(hits)})",
+                    fix="reinstall my required parts (only the ones listed in my own setup file)",
+                    you="then restart me, if I ask", apply=apply, still=lambda: not gone())]
+
+
+def _telegram() -> list[Problem]:
+    if not os.environ.get("TELEGRAM_BOT_TOKEN"):
+        return []
+    from jarvis.integrations import telegram as tg
+    bot = tg.CURRENT
+    if bot is None or not getattr(bot, "_running", False):
+        return [Problem("telegram.down", "Telegram", "the Telegram link isn't running",
+                        you="restart me (say 'restart yourself' on the dashboard, or close and open Tony)")]
+    return []
+
+
+def find(app, ctx=None) -> list[Problem]:
+    """Every problem Tony can see right now. A detector that breaks never hides the others."""
+    if ctx is None:
+        from jarvis.skills.base import SkillContext
+        skills = getattr(getattr(app, "registry", None), "skills", {}) or {}
+        ctx = getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(
+            config=getattr(app, "cfg", {}), memory=getattr(app, "memory", None), router=getattr(app, "router", None))
+    found: list[Problem] = []
+    for fn in (_updates, lambda: _models(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
+               lambda: _browser(app, ctx), lambda: _missing_parts(app), _telegram):
+        try:
+            found += fn()
+        except Exception as e:
+            log.warning("repair: a check failed: %s", e)
+    return found
+
+
+# ---- words -----------------------------------------------------------------------------------------------------
+
+def plan(problems: list[Problem]) -> str:
+    """What Tony will do, for the approval question."""
+    todo = [p for p in problems if p.fixable]
+    return "\n".join(f"{i}. {p.area}: {p.fix}" for i, p in enumerate(todo, 1))
+
+
+def describe(problems: list[Problem]) -> str:
+    if not problems:
+        return "I checked myself and found nothing that needs fixing."
+    mine = [p for p in problems if p.fixable]
+    yours = [p for p in problems if not p.fixable]
+    out = [f"I found {len(problems)} problem(s)."]
+    if mine:
+        out.append(f"I can fix {len(mine)} myself:")
+        out += [f"{i}. {p.area}: {p.what}. I'll {p.fix}." for i, p in enumerate(mine, 1)]
+    if yours:
+        out.append("Only you can fix:" if mine else "These need you:")
+        out += [f"- {p.area}: {p.what}. {p.you[0].upper() + p.you[1:]}." for p in yours]
+    return "\n".join(out)
+
+
+def select(problems: list[Problem], which: str = "") -> list[Problem]:
+    """'all' / '' -> every fixable one; else by id, area or words ('the blog one', 'updates')."""
+    mine = [p for p in problems if p.fixable]
+    w = (which or "").strip().lower()
+    if not w or w in ("all", "everything", "them", "all of them"):
+        return mine
+    words = set(re.findall(r"[a-z]+", w)) - {"the", "one", "problem", "issue", "fix", "and", "my"}
+    hit = [p for p in mine if p.id.lower() in w or (words & set(re.findall(r"[a-z]+", (p.id + " " + p.area).lower())))]
+    return hit
+
+
+def fix(problems: list[Problem], progress: Callable[[str], None] | None = None) -> list[dict]:
+    """Apply each fix, then VERIFY. -> [{"problem", "ok", "did", "why"}]"""
+    results = []
+    for p in problems:
+        if not p.fixable:
+            continue
+        if progress:
+            progress(f"Fixing: {p.area}…")
+        try:
+            did = p.apply() or "done"
+        except Exception as e:
+            log.warning("repair %s failed: %s", p.id, e)
+            results.append({"problem": p, "ok": False, "did": "", "why": str(e)[:300]})
+            continue
+        left = False
+        if p.still is not None:
+            try:
+                left = bool(p.still())
+            except Exception as e:
+                log.warning("repair %s: couldn't verify: %s", p.id, e)
+        results.append({"problem": p, "ok": not left, "did": did,
+                        "why": "" if not left else (p.you or "I did it, but the problem is still there")})
+    return results
+
+
+def report(results: list[dict], others: list[Problem] | None = None) -> str:
+    """What happened, said plainly: fixed and checked / tried but still there / needs the user."""
+    if not results and not others:
+        return "There was nothing to fix."
+    ok = [r for r in results if r["ok"]]
+    out = [f"🔧 I fixed {len(ok)} of {len(results)} problem(s), and checked each one afterwards:"] if results else []
+    for r in results:
+        p = r["problem"]
+        if r["ok"]:
+            out.append(f"✅ {p.area}: {r['did']}.")
+        elif r["did"]:
+            out.append(f"⚠️ {p.area}: I {r['did']}, but it isn't solved yet: {r['why']}.")
+        else:
+            out.append(f"❌ {p.area}: I couldn't fix it: {r['why']}.")
+    need = [p for p in (others or []) if not p.fixable]
+    if need:
+        out.append("Still needs you:")
+        out += [f"- {p.area}: {p.what}. {p.you[0].upper() + p.you[1:]}." for p in need]
+    return "\n".join(out)
+
+
+def hint(error: str) -> str:
+    """Added to a tool's error when it's a kind Tony can repair himself, so he fixes it instead of only reporting."""
+    if LOST_BROWSER.search(error or "") or MISSING.search(error or ""):
+        return (" (This is a problem you can repair yourself: call fix_problems with action='fix'; it asks the user's "
+                "approval itself. Then try this again and report what happened.)")
+    return ""
+
+
+# ---- the morning job: find, ask, fix, report ---------------------------------------------------------------------
+
+def ask_on_telegram(text: str) -> bool | None:
+    """Ask yes/no on Telegram with buttons, from a background job. None = no Telegram to ask on."""
+    try:
+        from jarvis.integrations import telegram as tg
+        bot = tg.CURRENT
+        chats = bot.chats() if bot is not None and getattr(bot, "_running", False) else []
+        if not chats:
+            return None
+        token = bot.new_pending(chats[0], "confirm")
+        bot.send(chats[0], text, buttons=[[("✅ Yes, fix them", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
+        return bool(bot.wait(token, default=False))
+    except Exception:
+        log.warning("repair: couldn't ask on Telegram", exc_info=True)
+        return None
+
+
+def offer(app, say: Callable[[str], None], ask: Callable[[str], bool | None] = ask_on_telegram,
+          problems: list[Problem] | None = None) -> str:
+    """Tell the user what's wrong and what Tony can fix; with their yes, fix it, verify and report back.
+    -> 'nothing' | 'fixed' | 'declined' | 'told' (no way to ask: the user can say 'fix them')"""
+    problems = find(app) if problems is None else problems
+    if not problems:
+        return "nothing"
+    mine = [p for p in problems if p.fixable]
+    text = "🩺 " + describe(problems)
+    if not mine:
+        say(text)
+        return "told"
+    answer = ask(text + "\n\nShall I fix " + ("it" if len(mine) == 1 else f"these {len(mine)}")
+                 + " now? I'll report back when I'm done.")
+    if answer is None:                                   # nowhere to ask with a button
+        say(text + "\n\nSay “fix them” and I'll do it and report back.")
+        return "told"
+    if not answer:
+        say("Okay, I've left them as they are. Say “fix them” whenever you want me to.")
+        return "declined"
+    results = fix(mine)
+    say(report(results, problems))
+    return "fixed"
