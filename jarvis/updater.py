@@ -249,7 +249,53 @@ def migrate_stashed_configs(root: Path | None = None) -> list[str]:
     return moved
 
 
-def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside") -> dict:
+WORKFLOW = ".github/workflows/tests.yml"
+TESTS_WAIT = 45 * 60              # how long a new version may wait for its tests before it's installed anyway
+
+
+def repo_slug(root: Path) -> str:
+    """'owner/name' of the GitHub repo this copy came from ('' if it isn't on GitHub)."""
+    import re
+    code, url = git(root, "remote", "get-url", "origin")
+    m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url or "") if code == 0 else None
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def tests_state(root: Path, sha: str, fetch=None, now: float | None = None) -> str:
+    """What GitHub's automatic tests say about a version: 'passed' | 'failed' | 'running' | 'unknown'.
+    'unknown' (no tests set up, GitHub unreachable, a private repo without a token) never blocks an update."""
+    slug = repo_slug(root)
+    if not slug or not sha:
+        return "unknown"
+    has_tests = git(root, "cat-file", "-e", f"{sha}:{WORKFLOW}")[0] == 0
+    if not has_tests:
+        return "unknown"
+    if fetch is None:
+        def fetch(url: str) -> dict:
+            import httpx
+            headers = {"Accept": "application/vnd.github+json", "User-Agent": "tony-updater"}
+            if os.environ.get("GITHUB_TOKEN"):
+                headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+            r = httpx.get(url, headers=headers, timeout=20)
+            r.raise_for_status()
+            return r.json()
+    try:
+        runs = fetch(f"https://api.github.com/repos/{slug}/commits/{sha}/check-runs").get("check_runs") or []
+    except Exception as e:
+        log.info("couldn't read the test result for %s: %s", sha[:10], e)
+        return "unknown"
+    _, when = git(root, "show", "-s", "--format=%ct", sha)
+    age = (now or time.time()) - float(when or 0) if (when or "").strip().isdigit() else TESTS_WAIT + 1
+    if not runs:                                   # just pushed: the tests haven't started yet
+        return "running" if age < 20 * 60 else "unknown"
+    if any(r.get("conclusion") in ("failure", "timed_out", "cancelled", "startup_failure") for r in runs):
+        return "failed"
+    if any(r.get("status") != "completed" for r in runs):
+        return "running" if age < TESTS_WAIT else "unknown"
+    return "passed"
+
+
+def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside", require_tests: bool = True) -> dict:
     """Fetch and fast-forward if possible. -> {"updated": bool, "old", "new", "install": bool, "reason",
     "set_aside": {...} when edits made on this computer were put aside first}"""
     old = head(root)
@@ -261,6 +307,16 @@ def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside") -> 
         return {"updated": False, "reason": "up to date"}
     if git(root, "merge-base", "--is-ancestor", old, remote)[0] != 0:
         return {"updated": False, "reason": "your copy has its own commits; not updating automatically"}
+    if require_tests:
+        state = tests_state(root, remote)
+        if state == "failed":
+            return {"updated": False, "tests": state,
+                    "reason": f"the new version ({subject(root, remote) or remote[:10]}) FAILED its automatic tests, "
+                              "so I'm staying on the version that works until a fixed one arrives"}
+        if state == "running":
+            return {"updated": False, "tests": state,
+                    "reason": "a new version is there, but its automatic tests are still running; I'll install it "
+                              "when they pass"}
     files = dirty_files(root)
     aside: dict = {}
     if files:
@@ -310,7 +366,7 @@ class UpdateWatcher:
             self.restart()
             return True
         reason = res.get("reason", "")
-        if reason.startswith(("you've edited", "your copy", "some of my files")) and reason != self._told:
+        if reason.startswith(("you've edited", "your copy", "some of my files", "the new version")) and reason != self._told:
             self._told = reason
             self.say("I couldn't update myself: " + reason + ".")
         return False

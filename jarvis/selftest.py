@@ -146,3 +146,49 @@ def summary(res: dict) -> str:
     verdict = ("I follow instructions on all of them." if res["passed"] == res["total"]
                else "The ❌ ones are where I didn't do what was asked.")
     return f"🧪 Self-test: {res['passed']} of {res['total']} passed. {verdict}\n" + "\n".join(res["lines"])
+
+
+LAST = "selftest:last"
+
+
+def compare(memory, res: dict) -> list[str]:
+    """Checks that passed last time and fail now (and remember this run for next time)."""
+    now = {l[2:].split(" — ")[0]: l.startswith("✅") for l in res["lines"]}
+    try:
+        before = json.loads(memory.kv_get(LAST, "{}") or "{}")
+    except (ValueError, AttributeError):
+        before = {}
+    try:
+        memory.kv_set(LAST, json.dumps(now, ensure_ascii=False))
+    except Exception:
+        pass
+    return [name for name, ok in now.items() if not ok and before.get(name)]
+
+
+def after_update(app, say, send_file=None, embedder=None) -> dict | None:
+    """Right after Tony updates himself: test that he still follows instructions, and say so (with the detail file),
+    so a version that made him worse is noticed the same day instead of by the user stumbling on it."""
+    cfg, router = getattr(app, "cfg", {}) or {}, getattr(app, "router", None)
+    if not (cfg.get("selftest") or {}).get("after_update", True):
+        return None
+    if router is None or not (getattr(router, "chains", {}) or {}).get("chat"):
+        return None
+    if embedder is None:
+        embedder = getattr(getattr(app, "registry", None), "embedder", None)
+    if embedder is None:
+        from jarvis.llm.embed import Embedder
+        embedder = Embedder(None)
+    res = run(cfg, router, embedder)
+    worse = compare(getattr(app, "memory", None), res)
+    path = save(cfg, res)
+    text = "After updating, I tested myself. " + summary(res)[2:].lstrip()
+    if worse:
+        text += ("\n⚠️ These passed before this update and fail now: " + "; ".join(worse)
+                 + ". Forward the file to whoever is fixing me.")
+    say("🧪 " + text)
+    if send_file is not None:
+        try:
+            send_file(str(path), "Tony self-test after the update")
+        except Exception:
+            pass
+    return res

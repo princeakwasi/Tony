@@ -511,6 +511,17 @@ def run_service(app, open_browser: bool | None = None) -> int:
         what = done.get("subject") or "the latest version"
         say(f"🔄 I've updated myself: {what}." + (f"\n{aside}" if aside else ""), alert=bool(aside),
                remember=False, speech="I've just updated myself to the latest version.")   # dashboard AND Telegram
+        def _self_test() -> None:               # does the new version still follow instructions? Say so, with proof
+            import time as _t
+            _t.sleep(90)                         # let start-up finish first
+            try:
+                from jarvis import selftest
+                send = (lambda p, c: [bot.api.send_file(chat, p, c) for chat in bot.chats()]) if bot else None
+                selftest.after_update(app, lambda m: say(m, alert=True, remember=False), send)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning("self-test after the update failed", exc_info=True)
+        threading.Thread(target=_self_test, daemon=True, name="self-test").start()
     elif aside:
         say(f"🔄 {aside}", alert=True, remember=False)
     restart = threading.Event()

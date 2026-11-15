@@ -559,6 +559,15 @@ class Agent:
                 if sk is not None and sk not in skills:
                     skills.append(sk)
             activity.info("turn: this message %ss the active task “%s”", relation, active["asked"][:80])
+        from jarvis import lessons as learned
+        taught = learned.relevant(self.memory, user_text) if relation == "new" else []
+        for row in taught:                               # what did it right last time is offered again
+            for name in row.get("tools", []):
+                sk = self.registry.get(name)
+                if sk is not None and sk not in skills and not getattr(sk, "trigger_only", False):
+                    skills.append(sk)
+        if taught:
+            activity.info("turn: %d lesson(s) from earlier corrections apply", len(taught))
         if shared is not None:
             shared.task_text = task_text                 # builders and sub-jobs get the user's own words
         new_rule = standing.capture(self.memory, user_text, understood["rule"])
@@ -582,6 +591,7 @@ class Agent:
         system += standing.block(self.memory)            # their standing rules: in view on EVERY request
         if relation != "new":
             system += tasks.block(active, relation)
+        system += learned.block(taught)                  # their earlier corrections of requests like this one
         if understood["steps"] or understood["dont"]:    # the instruction as a checklist, in the user's own words
             from .picker import brief
             system += brief(understood["steps"], understood["dont"])
@@ -868,6 +878,15 @@ class Agent:
             save_timing(self.memory, self.timings[-1])
         except Exception:
             log.debug("couldn't save the timing", exc_info=True)
+        if (relation == "correct" and ok_used and answer
+                and (verdict or {}).get("verdict") not in ("missing", "different")):
+            # they corrected Tony and the second attempt did something: keep it, so it isn't needed twice
+            lesson = learned.add(self.memory, active["asked"], user_text, [u for u in used if u in ok_used])
+            if lesson:
+                activity.info("turn: saved a lesson from this correction (#%s)", lesson["id"])
+                answer = answer.rstrip() + "\n\n" + learned.noted(lesson)
+                if stream:
+                    stream("\n\n" + learned.noted(lesson))
         if understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text)):
             tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
                                                  verdict, used))

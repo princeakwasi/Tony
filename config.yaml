@@ -243,6 +243,11 @@ selfcheck:                       # every morning Tony checks his own health and 
   enabled: true
   time: "08:20"                  # (if Tony starts later, the check runs when he starts, until 20:00)
   report_ok: false               # true = also send "all good" every day
+  offer_fixes: true              # problems Tony can repair himself: he asks your approval, fixes, checks and reports
+
+selftest:
+  after_update: true             # after each update Tony tests (with his real AI models, nothing really opened or sent)
+                                 # that he still follows instructions, and tells you if anything got worse
 
 appbuilder:                      # build_android_app: Tony builds Android apps himself (after  jarvis app-setup)
   tools_dir: ""                  # where Flutter/Java/Android SDK go; blank = C:/TonyTools on Windows (NO spaces allowed)
