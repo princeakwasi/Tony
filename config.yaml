@@ -251,6 +251,17 @@ selfcheck:                       # every morning Tony checks his own health and 
   report_ok: false               # true = also send "all good" every day
   offer_fixes: true              # problems Tony can repair himself: he asks your approval, fixes, checks and reports
 
+autonomy:                        # what Tony does when you don't answer (asleep, away)
+  when_no_answer: proceed        # proceed = an ordinary action whose approval gets NO answer goes ahead after
+                                 #   no_answer_minutes (and he tells you); wait = always wait for your yes
+  no_answer_minutes: 10
+  self_repair: auto              # auto = problems with his own workings are fixed by himself and reported after;
+                                 #   ask = ask first
+  repair_check_minutes: 30       # how often he looks for problems
+  quiet_hours: ""                # e.g. "23:00-07:00": no phone calls about approvals in these hours
+  never: []                      # more tools that must always wait for your yes (some are always on that list:
+                                 #   deleting, commands, installing, shutting down, closing, emails, money)
+
 selftest:
   after_update: true             # after each update Tony tests (with his real AI models, nothing really opened or sent)
                                  # that he still follows instructions, and tells you if anything got worse

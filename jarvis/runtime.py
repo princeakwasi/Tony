@@ -88,6 +88,7 @@ class Runtime:
         self._start_school_watch()
         self._start_share_retries()
         self._start_watchers()
+        self._start_self_repair()
         try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
             from jarvis.integrations import google_auth
             from jarvis.skills.google_connect import connected_message
@@ -253,6 +254,30 @@ class Runtime:
                     log.exception("share retry failed")
 
         threading.Thread(target=loop, daemon=True, name="share-retry").start()
+        self._stoppers.append(stop.set)
+
+    def _start_self_repair(self) -> None:
+        """Every half hour (the user's setting): problems with Tony's own machinery are fixed by himself and reported
+        after; problems that need the user are told once a day. Not only in the morning, and not only when asked."""
+        import threading
+
+        from jarvis import autonomy
+        stop = threading.Event()
+
+        def loop() -> None:
+            if stop.wait(300):                       # let start-up finish first
+                return
+            while True:
+                try:
+                    from jarvis import repair
+                    repair.background(self.app, lambda m: self.say(m, alert=True, remember=True))
+                except Exception:
+                    log.exception("self-repair pass failed")
+                mins = autonomy.settings(self.app.cfg)["check_minutes"]
+                if stop.wait(mins * 60):
+                    return
+
+        threading.Thread(target=loop, daemon=True, name="self-repair").start()
         self._stoppers.append(stop.set)
 
     def _start_watchers(self, interval: float = 60) -> None:

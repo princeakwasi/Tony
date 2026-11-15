@@ -369,6 +369,7 @@ class Agent:
                             summary_days=float(a.get("resume_summary_days", 30)))
         agent.address_as = str((cfg.get("user") or {}).get("address_as") or "").strip()
         agent.approval = ApprovalPolicy.from_config(cfg)
+        agent.cfg = cfg                                  # live settings (e.g. autonomy, changed while running)
         agent.offline_overrides = dict(cfg.get("offline_agent") or {})
         return agent
 
@@ -496,6 +497,7 @@ class Agent:
             shared.user_text = user_text            # tools can check what the user actually asked (e.g. to close)
         t_llm = t_tools = 0.0
         llm_calls = 0
+        self.went_ahead = []                             # actions done because no approval answer came in time
         saved = self._intercept_secret(user_text)
         if saved is not None:   # a key was pasted: it's saved and NOT remembered, logged or sent to any AI model
             if stream:
@@ -857,6 +859,12 @@ class Agent:
 
         if not (answer or "").strip() and not reports:
             answer = self._empty_fallback(messages)
+        if self.went_ahead:                              # the user must know what was done without their yes
+            note = ("⏰ You didn't answer, so I went ahead (as you allowed) with: " + "; ".join(self.went_ahead)
+                    + ". Say “always wait for me” if you'd rather I didn't.")
+            answer = note + "\n\n" + (answer or "")
+            if stream:
+                stream("\n\n" + note)
         if reports:   # what a tool says must reach the user word for word ("published and shared on ...")
             head = "\n\n".join(reports)
             own = keep_own_words(answer or "")
@@ -1011,6 +1019,28 @@ class Agent:
         return out
 
     # ------------------------------------------------------------------------
+    def _approve(self, name: str, args: dict, desc: str) -> bool:
+        """Ask the user. With their 'go ahead when I don't answer' setting, an ordinary action that gets NO answer
+        within the set time goes ahead (and the reply says so); anything on the never-list waits for a real yes."""
+        from jarvis import autonomy, channels
+        cfg = getattr(self, "cfg", None)
+        if cfg is None or self.confirm is not channels.confirm:     # tests and other front ends: as before
+            return bool(self.confirm(desc))
+        s = autonomy.settings(cfg)
+        ok, _ = autonomy.may_proceed(s, name, desc, args)
+        if not ok:
+            return bool(self.confirm(desc))
+        mins = s["minutes"]
+        ans = channels.confirm_timed(f"{desc}\n(No answer within {mins:g} min = I go ahead, as you set.)", mins * 60,
+                                     ring=False)
+        if ans is None:
+            activity.info("tool %s: no answer in %g min; going ahead (autonomy setting)", name, mins)
+            self.went_ahead.append(desc.splitlines()[0][:160])
+            return True
+        return bool(ans)
+
+    went_ahead: list = []
+
     def _execute(self, name: str, raw_args: str, seen: dict[str, str]) -> str:
         result = self._execute_tool(name, raw_args, seen)
         if str(result).startswith("ERROR"):          # kept word for word for 'send me a problem report'
@@ -1066,7 +1096,7 @@ class Agent:
             return f"ERROR: {blocked}"
 
         desc = skill.describe_call(args)
-        if self.approval.needs(name, skill, args) and not self.confirm(desc):
+        if self.approval.needs(name, skill, args) and not self._approve(name, args, desc):
             self.on_event("denied", {"tool": name, "desc": desc})
             activity.info("tool %s: declined by the user (or the approval box wasn't answered)", name)
             seen[key] = "denied"

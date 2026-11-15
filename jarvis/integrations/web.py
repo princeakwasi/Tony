@@ -59,18 +59,22 @@ class WebChannel:
     def __init__(self, turn: Turn):
         self.turn = turn
 
-    def _await(self, pending: dict):
+    def _await(self, pending: dict, timeout: float | None = None):
         self.turn.response = None
         self.turn.pending = pending
         self.turn.status = "awaiting"
         self.turn.event.clear()
-        got = self.turn.event.wait(RESPONSE_WAIT)
+        got = self.turn.event.wait(RESPONSE_WAIT if timeout is None else timeout)
         self.turn.pending = None
         self.turn.status = "running"
         return self.turn.response if got else None
 
     def confirm(self, desc: str) -> bool:
         return self._await({"kind": "confirm", "text": desc}) is True
+
+    def confirm_timed(self, desc: str, seconds: float, ring: bool = True) -> bool | None:
+        got = self._await({"kind": "confirm", "text": desc}, timeout=seconds)
+        return None if got is None else got is True
 
     def send_file(self, path: str, caption: str = "") -> str:
         token = uuid.uuid4().hex

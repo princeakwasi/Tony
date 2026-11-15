@@ -142,12 +142,28 @@ class TelegramChannel:
             if timer is not None:
                 timer.cancel()
 
+    def confirm_timed(self, desc: str, seconds: float, ring: bool = True) -> bool | None:
+        """Like confirm, but waits only `seconds`; None = no answer (the buttons then stop working)."""
+        token = self.bot.new_pending(self.chat_id, "confirm")
+        self.bot.send(self.chat_id, f"⚠️ {self.bot.name} wants to {desc}\nAllow?",
+                      buttons=[[("✅ Yes", f"c:{token}:1"), ("❌ No", f"c:{token}:0")]])
+        timer = (self._call_if_slow(token, f"{self.bot.name} needs your approval to {desc.splitlines()[0][:150]}. "
+                                           "Please open Telegram and answer.") if ring else None)
+        try:
+            return self.bot.wait(token, default=None, timeout=seconds)
+        finally:
+            if timer is not None:
+                timer.cancel()
+
     def _call_if_slow(self, token: str, say: str):
         """If the user hasn't answered after a while, ring them on Telegram (falls back to a loud message)."""
         from jarvis.integrations import phone_call
         cfg = getattr(self.bot.app, "cfg", {}) or {}
         after = phone_call.settings(cfg)["approval_after"]
         if not after or not phone_call.ready(cfg):
+            return None
+        from jarvis import autonomy
+        if autonomy.quiet_now(autonomy.settings(cfg)):      # their quiet hours: a message, but no ringing
             return None
 
         def go() -> None:
@@ -357,11 +373,11 @@ class TelegramBot:
         self.pending[token] = _Pending(chat_id, kind, options)
         return token
 
-    def wait(self, token: str, default: Any) -> Any:
+    def wait(self, token: str, default: Any, timeout: float | None = None) -> Any:
         p = self.pending.get(token)
         if p is None:
             return default
-        ok = p.event.wait(WAIT_FOR_USER)
+        ok = p.event.wait(WAIT_FOR_USER if timeout is None else timeout)
         self.pending.pop(token, None)
         return p.result if ok else default
 

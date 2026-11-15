@@ -39,6 +39,7 @@ class Problem:
     you: str = ""                             # the one thing only the user can do ("" = nothing)
     apply: Callable[[], str] | None = None    # does the fix -> what was done, in words (raises if it fails)
     still: Callable[[], bool] | None = None   # is the problem still there? (verification after the fix)
+    safe: bool = False                        # only touches Tony's own machinery: may be done without asking
 
     @property
     def fixable(self) -> bool:
@@ -66,7 +67,7 @@ def _updates() -> list[Problem]:
                     f"{len(files)} of my files were edited on this computer ({', '.join(files[:4])}"
                     + ("…" if len(files) > 4 else "") + "), so I can't update myself",
                     fix="put those edits safely aside (copies are kept, your settings are carried over) so updates work again",
-                    apply=apply, still=lambda: bool(updater.dirty_files(root)))]
+                    apply=apply, still=lambda: bool(updater.dirty_files(root)), safe=True)]
 
 
 def _models(app) -> list[Problem]:
@@ -99,7 +100,7 @@ def _models(app) -> list[Problem]:
         out.append(Problem(f"models.{b.label}", "AI models",
                            f"{b.label} was switched off after an error ({str(st.reason)[9:90]})",
                            fix="test it again and switch it back on if it answers",
-                           you=f"if it still fails: paste a new {provider} key to me here", apply=apply, still=still))
+                           you=f"if it still fails: paste a new {provider} key to me here", apply=apply, still=still, safe=True))
     if not chain:
         out.append(Problem("models.none", "AI models", "no online AI model has a key",
                            you="paste an API key to me here (Groq and Gemini are free)"))
@@ -153,7 +154,7 @@ def _blog(app, ctx) -> list[Problem]:
     return [Problem("blog.stuck_drafts", "Blog",
                     f"{waiting} draft(s) are waiting and none reached Blogger in the last day",
                     fix="send the waiting drafts into Blogger now (as private drafts; nothing is published)",
-                    apply=apply, still=lambda: len(local_only_drafts(ctx)) >= waiting)]
+                    apply=apply, still=lambda: len(local_only_drafts(ctx)) >= waiting, safe=True)]
 
 
 def _workdir(cfg: dict) -> Path:
@@ -199,7 +200,25 @@ def _disk(app, free_gb: Callable[[], float] | None = None) -> list[Problem]:
                     fix=f"delete my OWN old screenshots and reports (older than {OLD_DAYS} days, {len(files)} file(s)) "
                         "and clear my download cache; none of your files",
                     you="if it's still low: tell me which big files or apps of yours to remove",
-                    apply=apply, still=lambda: free_gb() < 3)]
+                    apply=apply, still=lambda: free_gb() < 3, safe=True)]
+
+
+def _browser_needed(app) -> str:
+    """One of Tony's own background jobs needs his Edge window right now: -> what, in words ('' = none)."""
+    mem = getattr(app, "memory", None)
+    try:
+        from jarvis import watchers
+        if any(w.get("status") == "active" for w in watchers.load(mem)):
+            return "a page you asked me to watch"
+    except Exception:
+        pass
+    try:
+        import json
+        if json.loads(mem.kv_get("blog:share_retry", "[]") or "[]"):
+            return "a Facebook/X share waiting to be retried"
+    except Exception:
+        pass
+    return ""
 
 
 def _browser(app, ctx) -> list[Problem]:
@@ -227,7 +246,9 @@ def _browser(app, ctx) -> list[Problem]:
             time.sleep(0.5)
         raise RuntimeError("Edge started but I still can't connect to it")
 
-    return [Problem("browser.edge_closed", "Browser", "my Edge window is closed, so I can't work on web pages",
+    needed = _browser_needed(app)                     # the user may have closed it on purpose: reopen it
+    return [Problem("browser.edge_closed", "Browser", "my Edge window is closed, so I can't work on web pages"
+                    + (f" (and {needed} needs it)" if needed else ""), safe=bool(needed),
                     fix="open my Edge window again (your sign-ins are kept)", apply=apply,
                     still=lambda: not br.debug_port_up(port))]
 
@@ -335,7 +356,7 @@ def _missing_parts(app) -> list[Problem]:
 
     return [Problem("parts.missing", "My parts", f"a tool failed because a part of me isn't installed ({', '.join(hits)})",
                     fix="reinstall my required parts (only the ones listed in my own setup file)",
-                    you="then restart me, if I ask", apply=apply, still=lambda: not gone())]
+                    you="then restart me, if I ask", apply=apply, still=lambda: not gone(), safe=True)]
 
 
 def _telegram() -> list[Problem]:
@@ -352,7 +373,7 @@ def _telegram() -> list[Problem]:
             return "started the Telegram link again"
         return [Problem("telegram.down", "Telegram", "the Telegram link has stopped",
                         fix="start the Telegram link again", you="if it stops again: restart me",
-                        apply=apply, still=lambda: not getattr(bot, "_running", False))]
+                        apply=apply, still=lambda: not getattr(bot, "_running", False), safe=True)]
     return []
 
 
@@ -487,8 +508,19 @@ def offer(app, say: Callable[[str], None], ask: Callable[[str], bool | None] = a
     problems = find(app) if problems is None else problems
     if not problems:
         return "nothing"
+    from jarvis import autonomy
+    if autonomy.settings(getattr(app, "cfg", {}) or {})["self_repair"] == "auto":
+        own = [p for p in problems if p.fixable and p.safe]
+        if own:                                          # his own machinery: fixed now, reported after
+            done = fix(own)
+            say("🔧 I fixed these by myself (they only concern my own workings), and checked each one:\n"
+                + report(done).split("\n", 1)[-1])
+            problems = [p for p in problems if p not in own]
+            if not problems:
+                return "fixed"
     mine = [p for p in problems if p.fixable]
     text = "🩺 " + describe(problems)
+    _mark_told(getattr(app, "memory", None), [p.id for p in problems])   # the half-hourly pass won't repeat it today
     if not mine:
         say(text)
         return "told"
@@ -503,3 +535,70 @@ def offer(app, say: Callable[[str], None], ask: Callable[[str], bool | None] = a
     results = fix(mine)
     say(report(results, problems))
     return "fixed"
+
+
+# ---- the background pass: every half hour, not only in the morning -------------------------------------------------
+
+SEEN = "repair:seen"
+MAX_AUTO_PER_DAY = 3                 # a fix that doesn't hold isn't repeated forever
+
+
+def _seen(memory) -> dict:
+    import json
+    try:
+        return json.loads(memory.kv_get(SEEN, "{}") or "{}")
+    except Exception:
+        return {}
+
+
+def background(app, say: Callable[[str], None], now: float | None = None) -> list[str]:
+    """Look for problems; fix Tony's own ones by himself (setting self_repair: auto) and report after; tell the user
+    once a day about ones that need their yes. -> ids handled."""
+    import json
+    from jarvis import autonomy
+    s = autonomy.settings(getattr(app, "cfg", {}) or {})
+    mem = getattr(app, "memory", None)
+    now = now or time.time()
+    seen = {k: v for k, v in _seen(mem).items() if now - float(v.get("at", 0)) < 86400}
+    problems = find(app)
+    handled: list[str] = []
+    own = []
+    for p in problems:
+        rec = seen.get(p.id, {"at": now, "fixes": 0, "told": 0})
+        if p.fixable and p.safe and s["self_repair"] == "auto":
+            if rec.get("fixes", 0) < MAX_AUTO_PER_DAY:
+                own.append(p)
+                rec["fixes"] = rec.get("fixes", 0) + 1
+            elif not rec.get("told"):
+                say(f"🩺 {p.area}: {p.what}. I've fixed it {MAX_AUTO_PER_DAY} times today and it keeps coming back, "
+                    "so I've stopped retrying. Say “fix them” to make me try again, or send me a problem report.")
+                rec["told"] = 1
+        elif not rec.get("told"):                        # needs their yes (or their hands): told once a day
+            say("🩺 " + describe([p]) + ("\nSay “fix them” and I'll do it and report back." if p.fixable else ""))
+            rec["told"] = 1
+        rec.setdefault("at", now)
+        seen[p.id] = rec
+        handled.append(p.id)
+    if own:
+        say("🔧 I noticed and fixed these by myself (they only concern my own workings), and checked each one:\n"
+            + report(fix(own)).split("\n", 1)[-1])
+    try:
+        mem.kv_set(SEEN, json.dumps(seen))
+    except Exception:
+        pass
+    return handled
+
+
+def _mark_told(memory, ids: list[str]) -> None:
+    import json
+    if memory is None or not ids:
+        return
+    seen = _seen(memory)
+    for i in ids:
+        rec = seen.get(i) or {"at": time.time(), "fixes": 0}
+        rec["told"] = 1
+        seen[i] = rec
+    try:
+        memory.kv_set(SEEN, json.dumps(seen))
+    except Exception:
+        pass

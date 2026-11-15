@@ -27,6 +27,19 @@ def confirm(desc: str) -> bool:
     return bool(ch and ch.confirm(desc))
 
 
+def confirm_timed(desc: str, seconds: float, ring: bool = True) -> bool | None:
+    """Ask yes/no and wait at most `seconds`. -> True / False, or None when nobody answered in time (only a channel
+    that can tell 'no answer' from 'no' says None; others answer as confirm() does). ring=False: don't phone the
+    user about it (an action that goes ahead by itself if they don't answer)."""
+    ch = _current.get()
+    if ch is None:
+        return False
+    fn = getattr(ch, "confirm_timed", None)
+    if fn is None:
+        return bool(ch.confirm(desc))
+    return fn(desc, seconds, ring)
+
+
 def ask(question: str, options: list[str]) -> str | None:
     ch = _current.get()
     return ch.ask(question, options) if ch else None
