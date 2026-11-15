@@ -33,7 +33,7 @@ class FakeThreadBrowser(Browser):
             item = q.get()
             if item is None:
                 break
-            fn, box = item
+            fn, box = item[:2]                       # (fn, box, lane)
             try:
                 if how == "closed":
                     raise RuntimeError("Target page, context or browser has been closed")

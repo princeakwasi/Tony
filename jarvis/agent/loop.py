@@ -338,6 +338,7 @@ class Agent:
         self.context_provider = context_provider
         from jarvis.approval import ApprovalPolicy
         self.approval = ApprovalPolicy()  # default: confirm risky actions; from_config overrides from `approval:`
+        self.stop_flag = threading.Event()  # set by 'stop' while a turn is running: no further step is taken
         from collections import deque
         self.timings: deque = deque(maxlen=20)   # where the time went in recent replies (speed_report)
         self._inbox: list[str] = []          # messages Jarvis said on its own (greeting, alerts, follow-ups)
@@ -447,6 +448,8 @@ class Agent:
         finally:
             self.progress = None
             _channels.set_progress(None)
+            from .leases import DESKTOP                  # the screen is free for other tasks again
+            DESKTOP.release(self)
 
     def _run_with_brief(self, user_text: str, stream: Callable[[str], None] | None = None) -> str:
         brief = self._first_brief_of_day(user_text)
@@ -526,7 +529,8 @@ class Agent:
         from jarvis import rules as standing
         from . import task as tasks
         understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": ""}
-        active = tasks.load(self.memory)                 # what they last told Tony to do (kept across restarts)
+        track = getattr(self, "track_task", True)        # a background task doesn't replace the conversation's task
+        active = tasks.load(self.memory) if track else None   # what they last told Tony to do (kept across restarts)
         if getattr(self, "smart_tools", False) and not local_only:
             # word matching misses tools whose description uses other words than the user: a fast model reads the
             # whole tool list and names what this request needs. Only ever ADDS tools; any failure changes nothing.
@@ -627,7 +631,14 @@ class Agent:
         recent_users = [m.get("content") or "" for m in self.history[-6:] if m.get("role") == "user"]
         schedule_turn = bool(SCHEDULE_ASK.search(user_text) or any(SCHEDULE_ASK.search(t) for t in recent_users))
         grounding_left = 2
+        stop = getattr(self, "stop_flag", None)
+        if stop is not None:
+            stop.clear()
         while step < limit:
+            if stop is not None and stop.is_set():       # the user said stop: no further step
+                activity.info("turn: stopped by the user after %d step(s)", step)
+                answer = "Stopped, as you asked." + (f" I had done: {', '.join(dict.fromkeys(used))}." if used else "")
+                break
             if any(u.startswith("browse") or u.startswith("browser_") for u in used):
                 limit = max(limit, int(getattr(self, "browse_max_steps", 15)))   # browsing takes many small steps
             gate = StreamGate(stream) if stream else None
@@ -895,7 +906,7 @@ class Agent:
                 answer = answer.rstrip() + "\n\n" + learned.noted(lesson)
                 if stream:
                     stream("\n\n" + learned.noted(lesson))
-        if understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text)):
+        if track and (understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text))):
             tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
                                                  verdict, used))
         try:
@@ -1101,6 +1112,15 @@ class Agent:
             activity.info("tool %s: declined by the user (or the approval box wasn't answered)", name)
             seen[key] = "denied"
             return "The user declined this action. Do not retry it; ask what they want instead."
+
+        from .leases import DESKTOP, DESKTOP_TOOLS
+        if name in DESKTOP_TOOLS:                        # one task at a time on the screen, mouse and keyboard
+            def waiting(who: str) -> None:
+                if self.progress:
+                    self.progress(f"waiting for the screen ({who or 'another task'} is using it)")
+            if not DESKTOP.acquire(self, getattr(self, "task_label", "") or "our conversation", on_wait=waiting):
+                return (f"ERROR: the screen, mouse and keyboard are still in use by {DESKTOP.busy_with() or 'another task'}"
+                        " after 15 minutes of waiting. Tell the user; try again when it has finished.")
 
         self.on_event("tool_start", {"tool": name, "desc": desc})
         if self.progress:

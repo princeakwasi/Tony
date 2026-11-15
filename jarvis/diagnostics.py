@@ -37,7 +37,17 @@ def redact(text: str) -> str:
     return re.sub(r"(?i)\bmistral\b([^\n]{0,40}?)\b[A-Za-z0-9]{32}\b", r"mistral\1[removed]", out)
 
 
+import threading
+
+_RING_LOCK = threading.Lock()     # several tasks can finish at once: one read-change-write at a time
+
+
 def _ring(memory, key: str, item: dict, keep: int) -> None:
+    with _RING_LOCK:
+        _ring_unlocked(memory, key, item, keep)
+
+
+def _ring_unlocked(memory, key: str, item: dict, keep: int) -> None:
     try:
         rows = json.loads(memory.kv_get(key, "[]") or "[]")
     except (ValueError, AttributeError):

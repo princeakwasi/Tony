@@ -2,8 +2,14 @@
 for its arguments, and a run() that returns text for the model to observe."""
 from __future__ import annotations
 
+import contextvars
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
+
+# What the user asked, PER TASK: several tasks can run at once (each in its own thread), and a tool must check what
+# ITS task's user asked (e.g. 'close it' in one task mustn't let another task close windows).
+_USER_TEXT: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_user_text", default="")
+_TASK_TEXT: contextvars.ContextVar[str] = contextvars.ContextVar("jarvis_task_text", default="")
 
 
 @dataclass
@@ -14,8 +20,24 @@ class SkillContext:
     router: Any = None  # jarvis.llm.Router, for skills that need a model (e.g. vision)
     ask: Any = None     # callable(question, options) -> answer; None when no human is available
     registry: Any = None  # jarvis.skills.SkillRegistry, for skills that register new skills (self-extension)
-    user_text: str = ""   # the user's message being handled now (set by the agent): tools check what was asked
-    task_text: str = ""   # the whole instruction: the active task plus this follow-up (same as user_text if new)
+
+    # the user's message being handled now (set by the agent; per task): tools check what was asked
+    @property
+    def user_text(self) -> str:
+        return _USER_TEXT.get()
+
+    @user_text.setter
+    def user_text(self, v: str) -> None:
+        _USER_TEXT.set(v or "")
+
+    # the whole instruction: the active task plus this follow-up (same as user_text if new)
+    @property
+    def task_text(self) -> str:
+        return _TASK_TEXT.get()
+
+    @task_text.setter
+    def task_text(self, v: str) -> None:
+        _TASK_TEXT.set(v or "")
 
 
 class Skill:

@@ -9,7 +9,17 @@ KEY = "perf:recent"
 KEEP = 40
 
 
+import threading as _threading
+
+_LOCK = _threading.Lock()         # several tasks can finish at once: one read-change-write at a time
+
+
 def save_timing(memory, t: dict) -> None:
+    with _LOCK:
+        _save_timing(memory, t)
+
+
+def _save_timing(memory, t: dict) -> None:
     try:
         rows = json.loads(memory.kv_get(KEY, "[]") or "[]")
     except ValueError:

@@ -943,6 +943,12 @@ def lost_connection(e: Exception) -> bool:
     return bool(LOST.search(str(e)))
 
 
+import contextvars
+
+# Several tasks can use the browser at once: each works in its OWN tab (its lane), so one task never steers another's
+# page. The conversation is lane "main"; a background task sets its own lane name in its thread.
+LANE: contextvars.ContextVar[str] = contextvars.ContextVar("browser_lane", default="main")
+
 TAB_FILE = Path("~/.jarvis/edge_tabs.json")     # the tabs Tony opened himself, so he finds them again after a restart
 
 
@@ -961,6 +967,8 @@ def tab_id(page) -> str:
 class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
                  mode: str = "private", port: int = 9222, exe: str = ""):
+        self._pages: dict[str, Any] = {}  # each lane's current tab (see LANE)
+        self._lane = "main"
         self.profile_dir = str(Path(profile_dir).expanduser())
         self.headless = headless
         self.mode = "edge" if str(mode).lower() in ("edge", "chrome", "yours", "real") else "private"
@@ -978,12 +986,29 @@ class Browser:
         self.started = False
         self._mine: list = []             # tabs Tony opened himself (reused, so repeated looks don't pile up tabs)
 
+    @property
+    def _page(self):
+        return self._pages.get(self._lane)
+
+    @_page.setter
+    def _page(self, page) -> None:
+        if page is None:
+            self._pages.pop(self._lane, None)
+        else:
+            self._pages[self._lane] = page
+
+    def release_lane(self, lane: str) -> None:
+        """A task has finished: its tab goes back to being one of Tony's tabs anyone may reuse."""
+        if lane != "main":
+            self._pages.pop(lane, None)
+
     # submit a page-op to whichever execution model is in use, block for its result
     def _call(self, fn: Callable[[Any], Any], timeout: float = 180, retry: bool = True) -> Any:
         """Run fn(page) on the browser thread. If the connection to the browser broke (Edge closed, crashed or
         updated, the page hung), reconnect (reopening Edge if needed) and, for steps that are safe to repeat, try
         once more. Clicks/typing/downloads aren't repeated blindly: the error says to check the page first."""
         if self._direct is not None:
+            self._lane = LANE.get()
             return self._direct(lambda: fn(self._page))
         try:
             return self._call_once(fn, timeout)
@@ -1009,7 +1034,7 @@ class Browser:
     def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()
         box: dict = {"done": threading.Event()}
-        self._q.put((fn, box))
+        self._q.put((fn, box, LANE.get()))                   # the op runs in the CALLER's lane (its own tab)
         if not box["done"].wait(timeout):
             raise BrowserError("the browser took too long to answer (the page may be stuck)")
         if "error" in box:
@@ -1029,7 +1054,7 @@ class Browser:
         self._ready = threading.Event()
         self._err = None
         self._ctx = None
-        self._page = None
+        self._pages = {}
         self._mine = []
         self._thread = None
         self.started = False
@@ -1092,13 +1117,18 @@ class Browser:
             item = q.get()
             if item is None:
                 break
-            fn, box = item
+            fn, box, lane = item if len(item) == 3 else (*item, "main")
+            self._lane = lane
             try:
                 if cdp is not None and not cdp.is_connected():
                     raise BrowserError("the browser has been disconnected")
                 pages = ctx.pages
                 if self._page is None or self._page not in pages or self._page.is_closed():
-                    self._page = pages[-1] if pages else ctx.new_page()   # only ever a page of THIS connection
+                    if lane == "main":
+                        self._page = pages[-1] if pages else ctx.new_page()   # only ever a page of THIS connection
+                    else:                                    # a task's first browser step: a tab of its own
+                        self._page = self._my_tab(list(pages)) or ctx.new_page()
+                        self._own(self._page)
                 box["result"] = fn(self._page)
                 self._remember_url()
             except Exception as e:
@@ -1145,8 +1175,9 @@ class Browser:
     def _my_tab(self, pages: list, for_url: str = ""):
         """One of Tony's own open tabs to work in (never a post editor someone may be typing in)."""
         self._mine = [p for p in self._mine if p in pages and not p.is_closed()]
-        ok = [p for p in self._mine if not EDITOR_URL.search(p.url or "")]
-        if self._page in ok:
+        taken = [p for lane, p in self._pages.items() if lane != self._lane]     # another task's tab: never
+        ok = [p for p in self._mine if not EDITOR_URL.search(p.url or "") and not any(p is t for t in taken)]
+        if self._page is not None and any(self._page is p for p in ok):
             return self._page
         return ok[-1] if ok else None
 
@@ -1161,6 +1192,7 @@ class Browser:
     def _ctx_call(self, fn: Callable[[Any], Any], retry: bool = True) -> Any:
         """Run fn(context) on the browser thread (tab operations)."""
         if self._direct is not None:
+            self._lane = LANE.get()
             return self._direct(lambda: fn(self._fake_ctx))
         return self._call(lambda p: fn(self._ctx), retry=retry)
 

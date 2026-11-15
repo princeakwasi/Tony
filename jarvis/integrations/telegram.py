@@ -459,7 +459,8 @@ class TelegramBot:
             f = msg.get("voice") or msg.get("audio")
             # if an approval/question is waiting, the worker thread is blocked on it — transcribe on a side
             # thread and answer there, never via the (blocked) job queue
-            if self._pending_confirm_for(chat_id) or self._pending_ask_for(chat_id):
+            if (self._pending_confirm_for(chat_id) or self._pending_ask_for(chat_id)
+                    or getattr(self, "_busy_since", 0.0)):     # busy: heard now, and run alongside (or 'stop')
                 threading.Thread(target=self._voice_in, args=(chat_id, f["file_id"], True), daemon=True).start()
             else:
                 self.jobs.put((chat_id, lambda: self._voice_in(chat_id, f["file_id"], False)))
@@ -488,7 +489,30 @@ class TelegramBot:
             return
         if text.startswith("/"):
             return self._command(chat_id, text)
+        if self._while_busy(chat_id, text):
+            return
         self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+
+    STOP = __import__("re").compile(r"^\W*(stop|cancel|abort|halt|wait,? stop|stop (it|that|now|what you'?re doing)|"
+                                    r"never ?mind)\W*$", __import__("re").I)
+
+    def _while_busy(self, chat_id: int, text: str) -> bool:
+        """A message while Tony is still working on the last one: 'stop' stops it; anything else runs ALONGSIDE it
+        as a task of its own (instead of waiting in the queue). -> True if handled here."""
+        since = getattr(self, "_busy_since", 0.0)
+        if not since or time.time() - since < 3:
+            return False
+        if self.STOP.match(text):
+            self.app.agent.stop_flag.set()
+            self.send(chat_id, "⏹ Stopping what I'm doing after the step I'm on.")
+            return True
+        if not ((self.app.cfg.get("tasks") or {}).get("while_busy", True)):
+            return False
+        from jarvis import jobs
+        job = jobs.for_app(self.app).start(text, origin=TelegramChannel(self, chat_id))
+        self.send(chat_id, f"🧵 I'm still busy with your last request, so I've started this one alongside it "
+                           f"(task {job.id}). I'll message you when it's done.")
+        return True
 
     def _handle_callback(self, cq: dict) -> None:
         user_id = (cq.get("from") or {}).get("id")
@@ -594,7 +618,11 @@ class TelegramBot:
         slow.start()
         try:
             with self.app.lock:
-                answer = self.app.agent.run(text, progress=show)
+                self._busy_since = time.time()
+                try:
+                    answer = self.app.agent.run(text, progress=show)
+                finally:
+                    self._busy_since = 0.0
         except AllProvidersFailed as e:
             from jarvis.llm.router import friendly
             answer = friendly(e)
@@ -642,6 +670,8 @@ class TelegramBot:
             return
         self.send(chat_id, f"🎙 “{text}”")
         if self._answer_pending(chat_id, text):
+            return
+        if answering and self._while_busy(chat_id, text):
             return
         if answering:   # the pending prompt vanished (timed out / answered elsewhere); treat it as a new turn
             self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text, speak_reply=True)))

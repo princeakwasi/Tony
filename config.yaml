@@ -262,6 +262,11 @@ autonomy:                        # what Tony does when you don't answer (asleep,
   never: []                      # more tools that must always wait for your yes (some are always on that list:
                                  #   deleting, commands, installing, shutting down, closing, emails, money)
 
+tasks:                           # Tony doing several things at once
+  max_parallel: 3                # how many tasks run side by side (more wait their turn); each uses its own browser
+                                 #   tab, and the screen/mouse/keyboard is taken in turns
+  while_busy: true               # a Telegram message sent while he's still working runs alongside, instead of waiting
+
 selftest:
   after_update: true             # after each update Tony tests (with his real AI models, nothing really opened or sent)
                                  # that he still follows instructions, and tells you if anything got worse
