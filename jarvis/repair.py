@@ -232,6 +232,77 @@ def _browser(app, ctx) -> list[Problem]:
                     still=lambda: not br.debug_port_up(port))]
 
 
+def _is_blogger_editor(url: str, title: str = "") -> bool:
+    return "blogger.com" in (url or "") and bool(re.search(r"/(post|page)/(edit|create|new)\b", url or "", re.I))
+
+
+def _leftover_tabs(app, ctx) -> list[Problem]:
+    """Blogger post-editor tabs left open in Tony's Edge window (an earlier version of 'learn my Blogger' opened each
+    post's editor in its own tab)."""
+    bc = (getattr(app, "cfg", {}) or {}).get("browser") or {}
+    if str(bc.get("mode", "private")) != "edge":
+        return []
+    from jarvis.integrations import browser as br
+    if not br.debug_port_up(int(bc.get("debug_port", 9222))):
+        return []
+    b = br.get_browser(ctx)
+
+    def editors() -> list[dict]:
+        return [t for t in b.tabs() if _is_blogger_editor(t.get("url", ""), t.get("title", ""))]
+
+    found = editors()
+    if len(found) < 3:
+        return []
+
+    def apply() -> str:
+        closed = b.close_tabs(_is_blogger_editor)
+        return f"closed {len(closed)} Blogger post-editor tab(s); every other tab is untouched"
+
+    return [Problem("browser.editor_tabs", "Browser",
+                    f"{len(found)} Blogger post-editor tabs are open in my Edge window (I opened them myself by "
+                    "mistake when I studied your Blogger)",
+                    fix=f"close those {len(found)} post-editor tabs and nothing else (if you are writing a post in one "
+                        "of them right now, say no)",
+                    apply=apply, still=lambda: len(editors()) >= 3)]
+
+
+def _empty_drafts(app, ctx) -> list[Problem]:
+    """Empty, untitled drafts in Blogger (made when a 'New post' page was opened by mistake)."""
+    from jarvis.memory.personal import personal
+    from jarvis.skills.blog import blog_cfg, blogger_request
+    if not blog_cfg(ctx).get("blogger_blog_id"):
+        return []
+
+    def empties() -> list[dict]:
+        items = blogger_request(ctx, "GET", "/posts", params={"status": "draft", "view": "ADMIN", "fetchBodies": "true",
+                                                              "maxResults": 50}).get("items") or []
+        mine = {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000) if p.get("remote_id")}
+        out = []
+        for it in items:
+            title = re.sub(r"\s+", " ", it.get("title") or "").strip().lower()
+            body = re.sub(r"<[^>]+>|&nbsp;|\s+", "", it.get("content") or "")
+            if title in ("", "(untitled)", "untitled") and not body and str(it.get("id")) not in mine:
+                out.append(it)
+        return out
+
+    found = empties()
+    if not found:
+        return []
+
+    def apply() -> str:
+        gone = 0
+        for it in found:
+            blogger_request(ctx, "DELETE", f"/posts/{it['id']}")
+            gone += 1
+        return f"deleted {gone} empty untitled draft(s) from Blogger (they had no title and no text)"
+
+    return [Problem("blog.empty_drafts", "Blog",
+                    f"{len(found)} empty, untitled draft(s) are in your Blogger (made when a 'New post' page was "
+                    "opened by mistake)",
+                    fix=f"delete those {len(found)} empty drafts (only ones with no title and no text at all)",
+                    apply=apply, still=lambda: bool(empties()))]
+
+
 MISSING = re.compile(r"No module named '([A-Za-z0-9_]+)|needs? (python-docx|playwright|pillow|mss|psutil)\b|"
                      r"pip install ([A-Za-z0-9_\-]+)", re.I)
 LOST_BROWSER = re.compile(r"browser connection broke|browser has been disconnected|Target (page, context or browser )?"
@@ -294,7 +365,8 @@ def find(app, ctx=None) -> list[Problem]:
             config=getattr(app, "cfg", {}), memory=getattr(app, "memory", None), router=getattr(app, "router", None))
     found: list[Problem] = []
     for fn in (_updates, lambda: _models(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
-               lambda: _browser(app, ctx), lambda: _missing_parts(app), _telegram):
+               lambda: _browser(app, ctx), lambda: _leftover_tabs(app, ctx), lambda: _empty_drafts(app, ctx),
+               lambda: _missing_parts(app), _telegram):
         try:
             found += fn()
         except Exception as e:

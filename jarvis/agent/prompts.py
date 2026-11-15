@@ -77,6 +77,10 @@ TOPICS: list[tuple[frozenset, str]] = [
   settings...): use blogger_page instead (it can also click on it first). Other websites: ONE call with open=the
   site: it opens in your Edge window and photographs the page. "The dashboard" means Blogger's stats dashboard, not
   your own window, unless they say yours."""),
+    (frozenset({"blogger_report"}),
+     """- "The Blogger tabs / sections / pages" are the sections of the Blogger DASHBOARD (Posts, Stats, Comments,
+  Earnings, Pages, Layout, Theme, Settings), never the browser's open tabs. An update, report or status on them:
+  blogger_report (it opens each one and reads it). Its report reaches the user as it is: add nothing to it."""),
     (frozenset({"blogger_page", "learn_blogger"}),
      """- Blogger pages: blogger_page opens the page in your Edge window, clicks what they named (click=[labels, in
   order, exactly as they said]), sends the screenshot and returns what the page REALLY shows. Answer only from that

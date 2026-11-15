@@ -90,9 +90,14 @@ class BrowseWeb(Skill):
         return show(r, mode=_mode(self.ctx))
 
 
+# "an update on all the Blogger tabs" is about Blogger's dashboard sections (blogger_report), not the open tabs
+NOT_TABS = r"\b(update|report|status|summary|overview|rundown)\b.{0,50}\bblog(ger)?\b.{0,25}\b(tabs?|sections?)\b"
+
+
 class BrowserTabs(Skill):
     name = "browser_tabs"
     triggers = TRIGGERS
+    avoid = NOT_TABS
     description = ("List the tabs open in the browser Tony controls (number, title, address). In Edge mode these are the "
                    "user's own tabs in their Tony Edge window. Use when they ask what's open, or before working in a tab.")
     keywords = "browser tabs open list which tabs edge chrome windows what's open my tabs"
@@ -120,6 +125,7 @@ class BrowserTabs(Skill):
 class BrowserSwitchTab(Skill):
     name = "browser_switch_tab"
     triggers = TRIGGERS
+    avoid = NOT_TABS
     description = ("FIND and switch to a browser tab: by number ('3', 'the second tab', 'the last tab') or by what it is "
                    "('my Gmail tab', 'the Blogger one', words from its title/address), and read it. Looks in Tony's "
                    "browser first, then steps through the tabs of the user's own Chrome/Edge windows. After switching "

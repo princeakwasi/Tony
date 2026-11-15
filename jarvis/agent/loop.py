@@ -987,6 +987,7 @@ class Agent:
                 continue
             try:
                 out = re.sub(r"\n*\(Relay this[^)]*\)\s*$", "", s.run())   # notes meant for the model, not the user
+                out = take_reports(out)[0]                                  # a word-for-word report: just its words
             except Exception as e:
                 out = f"I tried to check that but hit a problem: {e}"
             activity.info("turn: answered directly by %s", s.name)

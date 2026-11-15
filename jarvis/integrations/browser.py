@@ -8,6 +8,7 @@ themselves are plain functions of a `page`, so they're unit-tested against a fak
 """
 from __future__ import annotations
 
+import json
 import logging
 import queue
 import re
@@ -942,6 +943,21 @@ def lost_connection(e: Exception) -> bool:
     return bool(LOST.search(str(e)))
 
 
+TAB_FILE = Path("~/.jarvis/edge_tabs.json")     # the tabs Tony opened himself, so he finds them again after a restart
+
+
+def tab_id(page) -> str:
+    """The browser's own id for a tab (stays the same for as long as the tab is open). '' if it can't be read."""
+    try:
+        s = page.context.new_cdp_session(page)
+        try:
+            return str(s.send("Target.getTargetInfo")["targetInfo"]["targetId"])
+        finally:
+            s.detach()
+    except Exception:
+        return ""
+
+
 class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
                  mode: str = "private", port: int = 9222, exe: str = ""):
@@ -1069,6 +1085,8 @@ class Browser:
             return
         if gen == self._gen:
             self._ctx, self._page = ctx, page
+            if self.mode == "edge":
+                self._adopt(ctx)
         ready.set()
         while True:
             item = q.get()
@@ -1094,6 +1112,44 @@ class Browser:
         except Exception:
             pass
 
+    # ---- Tony's own tabs: reused, never piled up -------------------------------------------------------------
+    def _tab_file(self) -> Path | None:
+        return None if self._direct is not None else TAB_FILE.expanduser()
+
+    def _save_tabs(self) -> None:
+        f = self._tab_file()
+        if f is None:
+            return
+        try:
+            ids = [i for i in (tab_id(p) for p in self._mine) if i]
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(ids), encoding="utf-8")
+        except Exception:
+            log.debug("couldn't save my tab list", exc_info=True)
+
+    def _own(self, page) -> None:
+        if page not in self._mine:
+            self._mine.append(page)
+            self._save_tabs()
+
+    def _adopt(self, ctx) -> None:
+        """After a restart: the tabs Tony opened before are still his (so he reuses them instead of opening more)."""
+        f = self._tab_file()
+        try:
+            ids = set(json.loads(f.read_text(encoding="utf-8"))) if f is not None and f.is_file() else set()
+        except Exception:
+            ids = set()
+        if ids:
+            self._mine = [p for p in ctx.pages if tab_id(p) in ids]
+
+    def _my_tab(self, pages: list, for_url: str = ""):
+        """One of Tony's own open tabs to work in (never a post editor someone may be typing in)."""
+        self._mine = [p for p in self._mine if p in pages and not p.is_closed()]
+        ok = [p for p in self._mine if not EDITOR_URL.search(p.url or "")]
+        if self._page in ok:
+            return self._page
+        return ok[-1] if ok else None
+
     def _remember_url(self) -> None:
         try:
             url = self._page.url if self._page is not None else ""
@@ -1111,19 +1167,50 @@ class Browser:
     _fake_ctx = None
 
     # public API
-    def goto(self, url: str, new_tab: bool | None = None) -> dict:
-        """In Edge mode pages open in a NEW tab, so your own tabs are never navigated away from."""
+    def goto(self, url: str, new_tab: bool | str | None = None) -> dict:
+        """In Edge mode pages open in TONY'S OWN tab (a new one only if he has none yet), so your tabs are never
+        navigated away from and his don't pile up. new_tab="new" forces another tab; False = the current page."""
         if new_tab is None:
             new_tab = self.mode == "edge"
         if not new_tab:
             return self._call(lambda p: op_goto(p, url))
 
+        force_new = new_tab == "new"
+
         def go(ctx):
-            page = ctx.new_page()
-            self._mine.append(page)
+            page = None if force_new else self._my_tab(list(ctx.pages))   # his own tab again: tabs don't pile up
+            if page is None:
+                page = ctx.new_page()
+                self._own(page)
+            else:
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
             self._page = page
             return op_goto(page, url)
         return self._ctx_call(go)
+
+    def close_tabs(self, match: Callable[[str, str], bool]) -> list[str]:
+        """Close the tabs whose (address, title) match. Always leaves at least one tab open. -> what was closed."""
+        def go(ctx):
+            closed = []
+            for p in list(ctx.pages):
+                if len(ctx.pages) <= 1:
+                    break
+                try:
+                    url, title = p.url or "", p.title()
+                    if match(url, title):
+                        p.close()
+                        closed.append(title or url)
+                except Exception:
+                    continue
+            self._mine = [p for p in self._mine if p in ctx.pages and not p.is_closed()]
+            self._save_tabs()
+            if self._page is None or self._page not in ctx.pages:
+                self._page = ctx.pages[-1] if ctx.pages else None
+            return closed
+        return self._ctx_call(go, retry=False)
 
     def open_in_tab(self, url: str, reuse: str = "", front: bool = True, wait_ms: int = 0) -> dict:
         """Open `url` in a tab Tony opened before whose address starts with `reuse` (never a post/page editor), or in
@@ -1136,9 +1223,11 @@ class Browser:
             page = (next((p for p in self._mine if reuse and ok(p.url) and p.url.startswith(reuse)), None)
                     or next((p for p in pages if ok(p.url) and p.url.split("#")[0].rstrip("/") == url.rstrip("/")),
                             None))
+            if page is None and front:                   # no tab on that site yet: his working tab, not a new one
+                page = self._my_tab(pages)
             if page is None:
                 page = ctx.new_page()
-                self._mine.append(page)
+                self._own(page)
             prev = self._page
             if front:
                 try:
