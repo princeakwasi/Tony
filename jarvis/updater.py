@@ -59,7 +59,8 @@ def settings(cfg: dict) -> dict:
     u = cfg.get("updates") or {}
     return {"auto": bool(u.get("auto", True)), "check_minutes": max(1.0, float(u.get("check_minutes", 5) or 5)),
             "branch": os.environ.get("TONY_BRANCH") or u.get("branch") or DEFAULT_BRANCH,
-            "local_edits": str(u.get("local_edits", "set_aside")).lower()}
+            "local_edits": str(u.get("local_edits", "set_aside")).lower(),
+            "require_tests": bool(u.get("require_tests", True))}
 
 
 # ---- edits made on this computer ---------------------------------------------------------------------------------
@@ -276,7 +277,7 @@ def tests_state(root: Path, sha: str, fetch=None, now: float | None = None) -> s
             headers = {"Accept": "application/vnd.github+json", "User-Agent": "tony-updater"}
             if os.environ.get("GITHUB_TOKEN"):
                 headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-            r = httpx.get(url, headers=headers, timeout=20)
+            r = httpx.get(url, headers=headers, timeout=20, follow_redirects=True)   # the repo may have been renamed
             r.raise_for_status()
             return r.json()
     try:
@@ -295,6 +296,52 @@ def tests_state(root: Path, sha: str, fetch=None, now: float | None = None) -> s
     return "passed"
 
 
+def newest_tested(root: Path, branch: str) -> str:
+    """The newest version GitHub's tests PASSED: after a green run the workflow moves the branch 'tested/<branch>' to
+    that version. Read with plain git, so it also works for a private repo with no API token. '' if there is none."""
+    ref = f"refs/remotes/origin/tested/{branch}"
+    code, _ = git(root, "fetch", "--quiet", "origin", f"+refs/heads/tested/{branch}:{ref}", timeout=120)
+    if code:
+        return ""
+    code, sha = git(root, "rev-parse", "--verify", "--quiet", ref)
+    return sha.strip() if code == 0 else ""
+
+
+def _is_ancestor(root: Path, a: str, b: str) -> bool:
+    return bool(a and b) and git(root, "merge-base", "--is-ancestor", a, b)[0] == 0
+
+
+def choose_version(root: Path, branch: str, old: str, remote: str) -> dict:
+    """Which version may be installed, given GitHub's automatic tests. -> {"target": sha or "", "reason", "tests"}
+    Never blocks when no tests are set up for that version."""
+    if git(root, "cat-file", "-e", f"{remote}:{WORKFLOW}")[0] != 0:
+        return {"target": remote, "tests": "unknown", "reason": ""}
+    tested = newest_tested(root, branch)
+    state = "passed" if tested and tested == remote else tests_state(root, remote)
+    if state == "passed":
+        return {"target": remote, "tests": state, "reason": ""}
+    if tested and tested != old and _is_ancestor(root, old, tested) and _is_ancestor(root, tested, remote):
+        return {"target": tested, "tests": "held back", "reason": ""}      # the newest one that DID pass
+    name = subject(root, remote) or remote[:10]
+    if state == "failed":
+        return {"target": "", "tests": state,
+                "reason": f"the new version ({name}) FAILED its automatic tests, so I'm staying on the version that "
+                          "works until a fixed one arrives"}
+    if state == "unknown" and tested:                 # tests are in use here, but this version has no pass mark yet
+        _, when = git(root, "show", "-s", "--format=%ct", remote)
+        young = (when or "").strip().isdigit() and time.time() - float(when) < TESTS_WAIT
+        if not young:
+            return {"target": "", "tests": "not passed",
+                    "reason": f"the newest version ({name}) hasn't passed its automatic tests, so I'm staying on the "
+                              "newest one that did"}
+        state = "running"
+    if state == "running":
+        return {"target": "", "tests": state,
+                "reason": "a new version is there, but its automatic tests are still running; I'll install it when "
+                          "they pass"}
+    return {"target": remote, "tests": state, "reason": ""}
+
+
 def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside", require_tests: bool = True) -> dict:
     """Fetch and fast-forward if possible. -> {"updated": bool, "old", "new", "install": bool, "reason",
     "set_aside": {...} when edits made on this computer were put aside first}"""
@@ -307,16 +354,12 @@ def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside", req
         return {"updated": False, "reason": "up to date"}
     if git(root, "merge-base", "--is-ancestor", old, remote)[0] != 0:
         return {"updated": False, "reason": "your copy has its own commits; not updating automatically"}
+    target = remote
     if require_tests:
-        state = tests_state(root, remote)
-        if state == "failed":
-            return {"updated": False, "tests": state,
-                    "reason": f"the new version ({subject(root, remote) or remote[:10]}) FAILED its automatic tests, "
-                              "so I'm staying on the version that works until a fixed one arrives"}
-        if state == "running":
-            return {"updated": False, "tests": state,
-                    "reason": "a new version is there, but its automatic tests are still running; I'll install it "
-                              "when they pass"}
+        pick = choose_version(root, branch, old, remote)
+        if not pick["target"]:
+            return {"updated": False, "tests": pick["tests"], "reason": pick["reason"]}
+        target = pick["target"]
     files = dirty_files(root)
     aside: dict = {}
     if files:
@@ -326,11 +369,11 @@ def check_and_apply(root: Path, branch: str, local_edits: str = "set_aside", req
         aside = set_aside_local_edits(root, files)
         if not aside.get("ok"):
             return {"updated": False, "reason": "some of my files were edited on this computer and " + aside["reason"]}
-    code, out = git(root, "merge", "--ff-only", "--quiet", remote, timeout=120)
+    code, out = git(root, "merge", "--ff-only", "--quiet", target, timeout=120)
     if code:
         return {"updated": False, "reason": f"update failed: {out[:200]}"}
-    _, changed = git(root, "diff", "--name-only", old, remote)
-    return {"updated": True, "old": old, "new": remote, "set_aside": aside,
+    _, changed = git(root, "diff", "--name-only", old, target)
+    return {"updated": True, "old": old, "new": target, "set_aside": aside, "held_back": target != remote,
             "install": any(f in ("pyproject.toml", "requirements.txt") for f in changed.splitlines())}
 
 
@@ -346,7 +389,8 @@ class UpdateWatcher:
         self._told = ""
 
     def poll_once(self) -> bool:
-        res = check_and_apply(self.root, self.branch, self.local_edits)
+        res = check_and_apply(self.root, self.branch, self.local_edits,
+                              require_tests=getattr(self, "require_tests", True))
         now = head(self.root)
         if res.get("updated") or (now and now != self.running):      # we pulled, or you ran `git pull` yourself
             install = bool(res.get("install"))
@@ -366,7 +410,7 @@ class UpdateWatcher:
             self.restart()
             return True
         reason = res.get("reason", "")
-        if reason.startswith(("you've edited", "your copy", "some of my files", "the new version")) and reason != self._told:
+        if reason.startswith(("you've edited", "your copy", "some of my files", "the new version", "the newest version")) and reason != self._told:
             self._told = reason
             self.say("I couldn't update myself: " + reason + ".")
         return False

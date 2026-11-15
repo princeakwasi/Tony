@@ -95,9 +95,16 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
 EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "new", "rule": ""}
 
 
+def _role(router, role: str) -> str:
+    """The `check` models when they're set up (their own free allowance), else the role asked for."""
+    chains = getattr(router, "chains", {}) or {}
+    return "check" if role == "utility" and chains.get("check") else role
+
+
 def understand(router, registry, user_text: str, recent: str = "", role: str = "utility", active: str = "") -> dict:
     """-> {"tools", "steps", "dont", "relates", "rule"} (the EMPTY values on any failure). `recent` = the last thing
     said, for follow-ups like 'now send it'; `active` = the task Tony was last given, in words."""
+    role = _role(router, role)
     if not worth_picking(user_text) or not (getattr(router, "chains", {}) or {}).get(role):
         return dict(EMPTY)
     ask = ((f"ACTIVE TASK (given earlier): {active[:900]}\n\n" if active else "")
@@ -173,6 +180,7 @@ def check(router, asked: str, steps: list[str], did: list[tuple[str, str, str]],
     """An independent look at the finished work. -> {"verdict", "missing", "extra"}; 'done' on any failure (a broken
     checker must never hold up or redo a request)."""
     ok = {"verdict": "done", "missing": [], "extra": []}
+    role = _role(router, role)
     if not (getattr(router, "chains", {}) or {}).get(role):
         return ok
     log_text = "\n".join(f"- {n}({a[:200]}) -> {r[:300]}" for n, a, r in did[-12:]) or "(no tools were used)"

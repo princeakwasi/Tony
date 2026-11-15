@@ -33,7 +33,8 @@ class UpdateTony(Skill):
             raise SkillError("this copy of Tony wasn't installed from GitHub, so it can't update itself")
         cfg = updater.settings(self.ctx.config or {})
         before = updater.subject(root)
-        res = updater.check_and_apply(root, cfg["branch"], cfg["local_edits"])
+        res = updater.check_and_apply(root, cfg["branch"], cfg["local_edits"],
+                                      require_tests=cfg.get("require_tests", True))
         aside = updater.set_aside_words(updater.take_set_aside_note()) if res.get("set_aside") else ""
         watcher = getattr(getattr(self.ctx, "app", None), "update_watcher", None)
         pending = watcher is not None and updater.head(root) != watcher.running

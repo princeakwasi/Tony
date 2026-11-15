@@ -272,9 +272,16 @@ def _telegram() -> list[Problem]:
         return []
     from jarvis.integrations import telegram as tg
     bot = tg.CURRENT
-    if bot is None or not getattr(bot, "_running", False):
+    if bot is None:
         return [Problem("telegram.down", "Telegram", "the Telegram link isn't running",
                         you="restart me (say 'restart yourself' on the dashboard, or close and open Tony)")]
+    if not getattr(bot, "_running", False):
+        def apply() -> str:
+            bot.start()
+            return "started the Telegram link again"
+        return [Problem("telegram.down", "Telegram", "the Telegram link has stopped",
+                        fix="start the Telegram link again", you="if it stops again: restart me",
+                        apply=apply, still=lambda: not getattr(bot, "_running", False))]
     return []
 
 

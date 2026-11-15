@@ -42,7 +42,7 @@ def _readable(page) -> str:
 NUMBER_JS = r"""(() => {
   document.querySelectorAll('[data-tony-id]').forEach(e => e.removeAttribute('data-tony-id'));
   const out = []; let n = 0;
-  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[onclick]';
+  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemradio],[role=option],[role=combobox],[role=listbox],[aria-haspopup],[onclick]';
   for (const el of document.querySelectorAll(sel)) {
     const r = el.getBoundingClientRect(), st = getComputedStyle(el);
     if (r.width < 2 || r.height < 2 || st.visibility === 'hidden' || st.display === 'none' || el.disabled) continue;
@@ -50,7 +50,9 @@ NUMBER_JS = r"""(() => {
     el.setAttribute('data-tony-id', String(n));
     const tag = el.tagName;
     const kind = tag === 'A' ? 'link' : tag === 'SELECT' ? 'dropdown'
-      : (tag === 'INPUT' || tag === 'TEXTAREA') ? ('box' + (el.type && !['text', 'textarea'].includes(el.type) ? ' ' + el.type : '')) : 'button';
+      : (tag === 'INPUT' || tag === 'TEXTAREA') ? ('box' + (el.type && !['text', 'textarea'].includes(el.type) ? ' ' + el.type : ''))
+      : ((el.getAttribute('aria-haspopup') || 'false') !== 'false' || ['combobox', 'listbox'].includes(el.getAttribute('role'))) ? 'menu'
+      : ['option', 'menuitemradio'].includes(el.getAttribute('role')) ? 'option' : 'button';   // 'menu' opens a list of choices
     const label = (el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.title || el.name || el.alt || '')
       .trim().replace(/\s+/g, ' ').slice(0, 70);
     out.push([n, kind, label, tag === 'A' ? (el.getAttribute('href') || '').slice(0, 90) : '']);
@@ -1186,6 +1188,14 @@ class Browser:
 
     def click(self, target: str) -> dict:
         return self._call(lambda p: op_click(p, target), retry=False)
+
+    def press(self, key: str) -> dict:
+        """Press a key on the page ('Escape' closes an open menu)."""
+        def go(p):
+            p.keyboard.press(key)
+            p.wait_for_timeout(300)
+            return _page(p, 3000)
+        return self._call(go, retry=False)
 
     def type(self, target: str, text: str, submit: bool = False) -> dict:
         return self._call(lambda p: op_type(p, target, text, submit), retry=False)

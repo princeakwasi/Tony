@@ -14,10 +14,11 @@ import json
 import re
 import time
 
-from jarvis.llm.embed import stems
+from jarvis.llm.embed import cosine, stems
 
 KEY = "lessons:list"
 MAX_LESSONS = 60
+MEANING = 0.72                    # how alike two requests must be by meaning (embedding) when their words differ
 # words of a correction that carry no content of their own
 EMPTY = re.compile(r"\b(that(?:'s| is|’s)?|this|isn(?:'|’)?t|is|not|what|i|you|asked|wanted|said|meant|told|for|to|did(?:n(?:'|’)?t)?|"
                    r"do|it|again|wrong|no|tony|sir|please|the|a|an|me|my|listen|follow|instructions?|properly|right)\b", re.I)
@@ -47,6 +48,14 @@ def _similar(a: str, b: str) -> float:
     return len(sa & sb) / min(len(sa), len(sb))
 
 
+def _vec(memory, text: str) -> list[float] | None:
+    try:
+        v = memory.embedder.embed_one(text)
+        return [round(float(x), 4) for x in v] if v else None
+    except Exception:
+        return None
+
+
 def add(memory, asked: str, correction: str, tools: list[str]) -> dict | None:
     """Save a lesson (a newer correction of the same request replaces the older one). -> the lesson, or None."""
     asked, correction = " ".join((asked or "").split())[:400], " ".join((correction or "").split())[:400]
@@ -54,15 +63,25 @@ def add(memory, asked: str, correction: str, tools: list[str]) -> dict | None:
         return None
     rows = [r for r in load(memory) if _similar(r["asked"], asked) < 0.8]
     row = {"id": max([r.get("id", 0) for r in load(memory)] or [0]) + 1, "asked": asked, "correction": correction,
-           "tools": list(dict.fromkeys(tools))[:6], "at": time.strftime("%d %b %Y")}
+           "tools": list(dict.fromkeys(tools))[:6], "at": time.strftime("%d %b %Y"),
+           "vec": _vec(memory, asked)}                  # so a differently worded request still finds it
     _save(memory, rows + [row])
     return row
 
 
 def relevant(memory, user_text: str, k: int = 2, threshold: float = 0.6) -> list[dict]:
     """Lessons from requests like this one (most of the shorter text's meaningful words in common)."""
-    scored = [(max(_similar(r["asked"], user_text), 0.0), r) for r in load(memory)]
-    scored = [(s, r) for s, r in scored if s >= threshold and len(stems(r["asked"]) & stems(user_text)) >= 2]
+    rows = load(memory)
+    qv = _vec(memory, user_text) if any(r.get("vec") for r in rows) else None
+    scored = []
+    for r in rows:
+        words = _similar(r["asked"], user_text)
+        if words >= threshold and len(stems(r["asked"]) & stems(user_text)) >= 2:
+            scored.append((1.0 + words, r))             # the same words: the surest match
+        elif qv and r.get("vec") and len(qv) == len(r["vec"]):
+            meaning = cosine(qv, r["vec"])
+            if meaning >= MEANING:
+                scored.append((meaning, r))
     scored.sort(key=lambda x: (x[0], x[1].get("id", 0)), reverse=True)
     return [r for _, r in scored[:k]]
 

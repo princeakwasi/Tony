@@ -92,7 +92,8 @@ def block(memory) -> str:
     if not ls:
         return ""
     return ("\n\nTHE USER'S STANDING RULES (they apply to EVERY request, including this one; only the user's newest "
-            "message can override one, and only for what it says):\n" + "\n".join(f"- {t}" for t in ls))
+            "message can override one, and only for what it says; if two rules disagree, the LATER one in "
+            "this list wins):\n" + "\n".join(f"- {t}" for t in ls))
 
 
 # 'I never got the email', 'he always calls late', 'you never listen': a remark about someone, not a rule for Tony

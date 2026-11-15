@@ -534,6 +534,7 @@ def run_service(app, open_browser: bool | None = None) -> int:
         watcher = updater.UpdateWatcher(root, ucfg["branch"], ucfg["check_minutes"], srv.dashboard.idle, restart.set,
                                         say=lambda m: say(m, alert=True, remember=False),
                                         local_edits=ucfg["local_edits"])
+        watcher.require_tests = ucfg.get("require_tests", True)
         if ucfg["auto"]:
             watcher.start()            # automatic checks; "update yourself" works either way
         app.update_watcher = watcher   # so "update yourself" can run a check right now

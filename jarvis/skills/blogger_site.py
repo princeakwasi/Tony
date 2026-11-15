@@ -101,6 +101,12 @@ class BloggerPage(Skill):
             raise SkillError("Blogger is asking to sign in in my Edge window, so I can't see the page. Sign in once there")
         landed = r.get("url") or url
         if not bm.landed_ok(url, landed):
+            alt = bm.via_menu(b, bid, name)                   # the usual address is wrong: use Blogger's own menu
+            if alt is not None:
+                r, url = alt
+                landed = r.get("url") or url
+                self._remember(name, r, url=url)              # and remember the real address for next time
+        if not bm.landed_ok(url, landed):
             raise SkillError(f"I asked Blogger for the {name} page ({url}), but it showed “{r.get('title') or landed}” "
                              f"({landed}) instead, so I'm NOT on the {name} page. Tell the user exactly that; don't "
                              "describe this page as the one they asked for.")
@@ -111,6 +117,25 @@ class BloggerPage(Skill):
             if bm._words(target) - {"the", "page", "tab", "section", "blogger"} <= bm._words(name):
                 continue                                    # 'click Earnings' while already on the Earnings page
             hit = bm.match_control(r.get("elements") or [], target)
+            opened = ""
+            if hit is None:                                 # maybe it's inside a drop-down: open each and look
+                for mn, mlabel in bm.menus(r.get("elements") or []):
+                    try:
+                        b.click(mn)
+                        _sleep(0.8)
+                        inside = b.read()
+                    except Exception:
+                        continue
+                    hit = bm.match_control(inside.get("elements") or [], target)
+                    if hit is not None:
+                        r, opened = inside, mlabel
+                        break
+                    press = getattr(b, "press", None)       # not in this one: close it again
+                    try:
+                        r = press("Escape") if press else b.read()
+                        r = b.read()
+                    except Exception:
+                        pass
             if hit is None:
                 labels = ", ".join(bm._controls(r, 40)) or "(none)"
                 raise SkillError(f"there's no button or link called '{target}' on the Blogger {name} page"
@@ -124,7 +149,7 @@ class BloggerPage(Skill):
                 r = b.read()
             except Exception as e:
                 raise SkillError(f"couldn't click '{label}' on the Blogger {name} page: {e}") from e
-            done.append(f"'{label}'")
+            done.append(f"'{label}'" + (f" (in the “{opened[:40]}” menu)" if opened else ""))
         if not done:
             self._remember(name, r)
         shows = bm._summary(r, 2500)
@@ -145,13 +170,15 @@ class BloggerPage(Skill):
                 + "WHAT THE PAGE SHOWS (word for word; answer ONLY from this, never from memory or a guess):\n"
                 + (shows or "(the page showed no text)"))
 
-    def _remember(self, name: str, r: dict) -> None:
+    def _remember(self, name: str, r: dict, url: str = "") -> None:
         """Keep the map current with what was just seen."""
         try:
             data = bm.load(self.ctx.memory)
             pages = data.setdefault("pages", {})
             p = pages.setdefault(name, {"url": r.get("url", ""), "aka": ""})
             p.update(title=r.get("title") or p.get("title", ""), shows=bm._summary(r), controls=bm._controls(r))
+            if url:
+                p["url"] = url
             data.setdefault("blog_id", bm.blog_id(self.ctx))
             bm.save(self.ctx.memory, data)
         except Exception:

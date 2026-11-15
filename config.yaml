@@ -85,6 +85,12 @@ roles:
     - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: low}}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 4000}}
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}
+  check:                         # reading each request (tools, steps) and checking Tony's work against it, on a
+                                 # different free allowance than `utility` when those keys exist (skipped otherwise)
+    - {provider: mistral, model: mistral-small-latest}
+    - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: low}}
+    - {provider: gemini, model: gemini-3.1-flash-lite}
+    - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}
   utility:                       # background jobs: fact extraction, summarisation (after EVERY message, so they go
                                  # to the biggest free allowance first and Groq is kept for talking to you)
     - {provider: gemini, model: gemini-3.1-flash-lite}   # ~500 free requests a day
@@ -259,6 +265,8 @@ updates:                         # Tony keeps himself up to date while he runs
   branch: ccr-bc29123b-wqsgy6    # the branch Tony follows
   local_edits: set_aside         # if Tony's files were edited on this computer: set_aside = move settings to
                                  #   ~/.jarvis/config.yaml, keep a copy of the rest, then update | stop = don't update
+  require_tests: true            # only install versions that passed their automatic tests on GitHub (a version
+                                 #   that failed is skipped; Tony stays on the newest one that passed)
 
 companion:                       # Tony as a companion: check-ins and getting-to-know-you questions (never nagging)
   enabled: true

@@ -207,15 +207,71 @@ def match_control(elements: list, target: str) -> tuple[str, str] | None:
     rows = []
     for el in elements or []:
         try:
-            rows.append((str(el[0]), (el[2] or "").strip()))
+            rows.append((str(el[0]), (el[2] or "").strip(), str(el[1])))
         except (IndexError, TypeError):
             continue
     tw = _words(t)
-    for test in (lambda l: l == t, lambda l: l.startswith(t), lambda l: t in l,
-                 lambda l: bool(tw) and tw <= _words(l)):
-        for n, label in rows:
+    for i, test in enumerate((lambda l: l == t, lambda l: l.startswith(t), lambda l: t in l,
+                              lambda l: bool(tw) and tw <= _words(l))):
+        for n, label, kind in rows:
+            if kind == "menu" and i:      # a closed list of choices only 'contains' the words: it must be opened first
+                continue
             if label and test(" ".join(label.lower().split())):
                 return n, label
+    return None
+
+
+def menus(elements: list, limit: int = 4) -> list[tuple[str, str]]:
+    """Things on the page that open a list of choices (a drop-down, a date-range picker). -> [(number, label)]"""
+    out = []
+    for el in elements or []:
+        try:
+            if str(el[1]) in ("menu", "dropdown"):
+                out.append((str(el[0]), (el[2] or "").strip() or "a menu"))
+        except (IndexError, TypeError):
+            continue
+    return out[:limit]
+
+
+def menu_link(elements: list, bid: str, name: str) -> str | None:
+    """The dashboard's OWN link to the section called `name` (its left menu). -> that page's address."""
+    want = _words(name) - {"page", "the"}
+    best, score = None, 0
+    for el in elements or []:
+        try:
+            kind, label, href = el[1], el[2] or "", el[3] or ""
+        except (IndexError, TypeError):
+            continue
+        if kind != "link" or not href or not want:
+            continue
+        url = href if href.startswith("http") else "https://www.blogger.com" + (href if href.startswith("/") else "/" + href)
+        lw = _words(label)
+        s_ = 2 if lw == want else 1 if want <= lw else 0
+        if s_ > score and is_section_url(url, bid):
+            best, score = url, s_
+    return best
+
+
+def via_menu(browser, bid: str, name: str) -> tuple[dict, str] | None:
+    """When a page's usual address doesn't lead to it: find it through Blogger's own menu and open that.
+    -> (the page as read, its real address), or None."""
+    for start in (f"{BASE}/stats/week/{bid}", f"{BASE}/posts/{bid}"):
+        try:
+            r = open_page(browser, start, front=True)
+        except Exception:
+            continue
+        if r.get("login"):
+            return None
+        url = menu_link(r.get("elements") or [], bid, name)
+        if not url or section_of(url) == section_of(r.get("url") or start):
+            continue
+        try:
+            r2 = open_page(browser, url, front=True)
+        except Exception:
+            continue
+        landed = r2.get("url") or url
+        if is_section_url(landed.split("?")[0], bid) and section_of(landed) == section_of(url):
+            return r2, landed
     return None
 
 

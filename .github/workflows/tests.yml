@@ -1,19 +1,24 @@
-# Runs Tony's tests on every change. Tony's updater reads the result: a version whose tests fail is not installed.
+# Runs Tony's tests on every change. When they pass, the branch "tested/<branch>" is moved to that version: Tony's
+# updater only installs versions that carry this mark (it reads it with plain git, so a private repo needs no token).
 name: tests
 on:
   push:
+    branches-ignore: ["tested/**"]
   pull_request:
 permissions:
-  contents: read
+  contents: write
 jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install --quiet -e ".[dev]"
       - run: python -m pytest -q -p no:cacheprovider
+      - name: Mark this version as tested
+        if: github.event_name == 'push'
+        run: git push --force origin "HEAD:refs/heads/tested/${{ github.ref_name }}"
