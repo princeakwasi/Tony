@@ -267,6 +267,8 @@ def test_local_model_command_switches_then_removes_the_old_one(monkeypatch, tmp_
     monkeypatch.setattr("shutil.which", lambda n: "/usr/bin/ollama")
     monkeypatch.setattr("jarvis.config.set_user_setting", lambda k, v: saved.update({k: v}))
     monkeypatch.setattr("jarvis.config.load_config", lambda *a, **k: {})
+    import types
+    monkeypatch.setattr("psutil.virtual_memory", lambda: types.SimpleNamespace(total=16 * 2**30))   # not this machine's
     assert cli._local_model(["qwen2.5:7b-instruct", "--remove-old"]) == 0
     assert calls == [["ollama", "pull", "qwen2.5:7b-instruct"], ["ollama", "rm", "qwen2.5:3b-instruct"]]   # pull first
     assert saved == {"local_model": "qwen2.5:7b-instruct"} and "Removed the old model" in capsys.readouterr().out
