@@ -19,10 +19,31 @@ MAX_PICKS = 6
 SMALL_TALK = re.compile(r"^\W*(hi|hello|hey|thanks?( you)?|thank you|ok(ay)?|yes|no|yeah|nope|good (morning|night|"
                         r"evening|afternoon)|how are you|cool|great|nice|bye)\b[\W\w]{0,20}$", re.I)
 
-PROMPT = ("You choose tools for an assistant called Tony that controls the user's Windows laptop, browser, blog, "
-          "email, files and phone. Read the user's request and pick the tools Tony needs to do EXACTLY what was asked, "
-          "in order (at most {n}). Pick a tool only if the request needs it. If it's just conversation, pick none.\n"
-          "Reply with JSON only: {{\"tools\": [\"name\", ...]}}\n\nTOOLS:\n{catalogue}")
+PROMPT = ("You prepare a request for an assistant called Tony that controls the user's Windows laptop, browser, blog, "
+          "email, files and phone. Read the user's request and answer with JSON only:\n"
+          "{{\"tools\": [up to {n} tool names Tony needs to do EXACTLY what was asked, in order; none for conversation],\n"
+          " \"steps\": [the separate things the user told Tony to do, in their order, each a short phrase in the user's "
+          "OWN words (1 to 5). Add nothing they didn't ask. Empty for a question or conversation],\n"
+          " \"dont\": [things the user said NOT to do, in their own words; usually empty]}}\n\nTOOLS:\n{catalogue}")
+
+STOP = set("a an the to of in on at for and or my me you your it is are be do please tony sir then also with that this "
+           "i so can could would will just now from into up out all any some".split())
+
+
+def _content(s: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in STOP and len(w) > 1}
+
+
+def own_words(items, source: str, limit: int = 5) -> list[str]:
+    """Keep only steps made of the user's OWN words (most of each step's words appear in what they wrote). A step
+    the model invented or reworded into something else is dropped, so the brief can never add to the instruction."""
+    src, out = _content(source), []
+    for it in items if isinstance(items, list) else []:
+        t = " ".join(str(it).split())[:200]
+        w = _content(t)
+        if t and w and len(w & src) / len(w) >= 0.6 and t not in out:
+            out.append(t)
+    return out[:limit]
 
 
 def catalogue(registry) -> str:
@@ -48,13 +69,15 @@ def worth_picking(user_text: str) -> bool:
 def parse_picks(content: str, known: set[str]) -> list[str]:
     """Names from the model's reply that are real tools (tolerates prose or code fences around the JSON)."""
     names: list = []
+    parsed = False
     m = re.search(r"\{.*\}", content or "", re.S)
     if m:
         try:
             names = list((json.loads(m.group(0)) or {}).get("tools") or [])
-        except (ValueError, AttributeError):
+            parsed = True
+        except (ValueError, AttributeError, TypeError):
             names = []
-    if not names:
+    if not parsed:                                       # prose instead of JSON: any real tool names in it
         names = re.findall(r"\b[a-z][a-z0-9_]{2,}\b", content or "")
     out = []
     for n in names:
@@ -64,10 +87,12 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
     return out[:MAX_PICKS]
 
 
-def pick(router, registry, user_text: str, recent: str = "", role: str = "utility") -> list[str]:
-    """-> tool names the request needs ([] on any failure). `recent` = the last thing said, for follow-ups."""
+def understand(router, registry, user_text: str, recent: str = "", role: str = "utility") -> dict:
+    """-> {"tools": [...], "steps": [...], "dont": [...]} (all empty on any failure). `recent` = the last thing said,
+    for follow-ups like 'now send it'."""
+    empty = {"tools": [], "steps": [], "dont": []}
     if not worth_picking(user_text) or not (getattr(router, "chains", {}) or {}).get(role):
-        return []
+        return empty
     ask = (f"Earlier in the conversation: {recent[:400]}\n\n" if recent else "") + f"User's request: {user_text[:1500]}"
     try:
         msg = router.chat(role, [{"role": "system", "content": PROMPT.format(n=MAX_PICKS, catalogue=catalogue(registry))},
@@ -75,5 +100,80 @@ def pick(router, registry, user_text: str, recent: str = "", role: str = "utilit
                           json_mode=True, temperature=0, max_wait=8, skip_local=True)
     except Exception as e:
         log.info("tool picker skipped: %s", e)
-        return []
-    return parse_picks(getattr(msg, "content", "") or "", set(registry.skills))
+        return empty
+    content = getattr(msg, "content", "") or ""
+    d: dict = {}
+    m = re.search(r"\{.*\}", content, re.S)
+    if m:
+        try:
+            d = json.loads(m.group(0)) or {}
+        except ValueError:
+            d = {}
+    if not isinstance(d, dict):
+        d = {}
+    return {"tools": parse_picks(content, set(registry.skills)),
+            "steps": own_words(d.get("steps"), user_text), "dont": own_words(d.get("dont"), user_text, 3)}
+
+
+def pick(router, registry, user_text: str, recent: str = "", role: str = "utility") -> list[str]:
+    """-> tool names the request needs ([] on any failure)."""
+    return understand(router, registry, user_text, recent, role)["tools"]
+
+
+def brief(steps: list[str], dont: list[str]) -> str:
+    """The instruction as a checklist, added to Tony's prompt for this one request."""
+    if not steps and not dont:
+        return ""
+    out = "\n\nTHIS REQUEST, in the user's own words (their message is the authority):"
+    if steps:
+        out += "\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1))
+        out += ("\nDo exactly these, in this order, with tools. Nothing else: no other page, file, post or action they "
+                "didn't ask for, and never something similar in place of what they asked. If a step can't be done, say "
+                "which one and the tool's exact reason; don't swap it for another thing.")
+    if dont:
+        out += "\nThey said NOT to: " + "; ".join(dont) + "."
+    return out
+
+
+CHECK = """You check an assistant's work against what its user told it to do. Be strict but fair.
+
+THE USER SAID: {asked}
+{steps}
+WHAT THE ASSISTANT DID (tool calls and their results, in order):
+{did}
+
+ITS REPLY TO THE USER: {reply}
+
+Answer with JSON only:
+{{"verdict": "done" | "missing" | "different" | "blocked",
+  "missing": ["each thing the user asked for that was NOT done, in the user's words"],
+  "extra": ["each action taken that the user did not ask for"]}}
+- "done": every part was done (or it was only a question, and it was answered).
+- "missing": a part was skipped, or the reply claims it without a tool result showing it.
+- "different": the assistant did something else than what was asked (wrong page, wrong file, wrong thing).
+- "blocked": it tried the right thing, a tool failed, and the reply says so honestly.
+Looking something up before acting is not "extra". Judge only from the tool results above."""
+
+
+def check(router, asked: str, steps: list[str], did: list[tuple[str, str, str]], reply: str,
+          role: str = "utility") -> dict:
+    """An independent look at the finished work. -> {"verdict", "missing", "extra"}; 'done' on any failure (a broken
+    checker must never hold up or redo a request)."""
+    ok = {"verdict": "done", "missing": [], "extra": []}
+    if not (getattr(router, "chains", {}) or {}).get(role):
+        return ok
+    log_text = "\n".join(f"- {n}({a[:200]}) -> {r[:300]}" for n, a, r in did[-12:]) or "(no tools were used)"
+    step_text = ("AS STEPS:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1)) + "\n") if steps else ""
+    try:
+        msg = router.chat(role, [{"role": "user", "content": CHECK.format(asked=asked[:1500], steps=step_text,
+                                                                          did=log_text, reply=(reply or "")[:1200])}],
+                          json_mode=True, temperature=0, max_wait=8, skip_local=True)
+        m = re.search(r"\{.*\}", getattr(msg, "content", "") or "", re.S)
+        d = json.loads(m.group(0)) if m else {}
+    except Exception as e:
+        log.info("obedience check skipped: %s", e)
+        return ok
+    if not isinstance(d, dict) or d.get("verdict") not in ("done", "missing", "different", "blocked"):
+        return ok
+    lst = lambda v: [" ".join(str(x).split())[:200] for x in v if str(x).strip()][:5] if isinstance(v, list) else []
+    return {"verdict": d["verdict"], "missing": lst(d.get("missing")), "extra": lst(d.get("extra"))}

@@ -144,6 +144,8 @@ agent:
   smart_routing: true            # hard requests use the `reasoning` models, everything else `chat`
   smart_tools: true              # a fast model reads ALL of Tony's tools and adds the ones each request needs
                                  # (the word-matching picker alone sometimes misses them, and Tony then says he can't)
+  obey_check: true               # before replying, a second model compares what Tony did with what you told him;
+                                 # a missed part or "did something else" is sent back to be done properly (once)
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
   resume_summary_days: 30        # ...and always bring back the last conversation's summary, incl. what was still open
 

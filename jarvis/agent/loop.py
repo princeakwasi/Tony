@@ -360,6 +360,7 @@ class Agent:
         agent.name = assistant_name(cfg)
         agent.smart_routing = bool(a.get("smart_routing", True))
         agent.smart_tools = bool(a.get("smart_tools", False))
+        agent.obey_check = bool(a.get("obey_check", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
         agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
@@ -519,15 +520,17 @@ class Agent:
         lean = self.offline_overrides if local_only else {}
         facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
+        understood: dict = {"tools": [], "steps": [], "dont": []}
         if getattr(self, "smart_tools", False) and not local_only:
             # word matching misses tools whose description uses other words than the user: a fast model reads the
             # whole tool list and names what this request needs. Only ever ADDS tools; any failure changes nothing.
-            from .picker import pick
+            from .picker import understand
             t_pick = time.monotonic()
             last_reply = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), "")
             have = {s.name for s in skills}
             added = []
-            for name in pick(self.router, self.registry, user_text, recent=last_reply):
+            understood = understand(self.router, self.registry, user_text, recent=last_reply)
+            for name in understood["tools"]:
                 sk = self.registry.get(name)
                 if sk is None or name in have or getattr(sk, "trigger_only", False):
                     continue
@@ -553,6 +556,9 @@ class Agent:
                                       memory_block=memory_block(facts, self.summary) + self._learned(user_text),
                                       schedule_block=extra)
         system += topic_rules(known, user_text)
+        if understood["steps"] or understood["dont"]:    # the instruction as a checklist, in the user's own words
+            from .picker import brief
+            system += brief(understood["steps"], understood["dont"])
         history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
@@ -570,7 +576,8 @@ class Agent:
         self.last_role = role
 
         step, limit = 0, self.max_steps
-        corrected = nudged = False
+        corrected = nudged = checked = False
+        done_log: list[tuple[str, str, str]] = []        # every tool call of this request and what it returned
         ok_used: set[str] = set()
         reports: list[str] = []
         gate = None
@@ -731,6 +738,41 @@ class Agent:
                     answer = None
                     step += 1
                     continue
+                if (not checked and getattr(self, "obey_check", False) and not local_only
+                        and (understood["steps"] or used)):
+                    # an independent look: is this what they told Tony to do? Sent back ONCE if a part is missing or
+                    # he did something else. A failing checker answers 'done', so it can never block a reply.
+                    checked = True
+                    from .picker import check as obey
+                    t0 = time.monotonic()
+                    v = obey(self.router, user_text, understood["steps"], done_log, answer)
+                    t_llm += time.monotonic() - t0
+                    activity.info("turn: instruction check: %s%s%s", v["verdict"],
+                                  f", missing {v['missing']}" if v["missing"] else "",
+                                  f", not asked for {v['extra']}" if v["extra"] else "")
+                    if v["verdict"] in ("missing", "different"):
+                        want = " ".join(v["missing"]) or user_text
+                        more = [sk for sk in self.registry.select(want, 8) if sk.name not in known]
+                        for sk in more:
+                            tools.append(sk.schema())
+                            known.add(sk.name)
+                        messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                            "(System note, not from the user: a check of your work against the user's message found it "
+                            "is NOT what they told you to do. They said: “" + user_text[:600] + "”. "
+                            + ("Not done yet: " + "; ".join(v["missing"]) + ". " if v["missing"] else
+                               "You did something else than what they asked. ")
+                            + ("Not asked for: " + "; ".join(v["extra"]) + ". " if v["extra"] else "")
+                            + "Do exactly the missing part NOW with the tools"
+                            + (f" (more are offered: {', '.join(sk.name for sk in more)})" if more else "")
+                            + ". Don't repeat anything that already succeeded, and do nothing they didn't ask. If a "
+                            "part truly can't be done, say which part and quote the tool's exact error. If a tool "
+                            "result above already shows it done, say what that result was.)")}]
+                        if gate and gate.emitted:
+                            stream("\n\n…that wasn't everything you asked for. Doing the rest now.\n\n")
+                        answer = None
+                        step += 1
+                        limit = max(limit, step + 3)
+                        continue
                 if gate and not gate.emitted and answer:
                     stream(answer)
                 break
@@ -749,6 +791,7 @@ class Agent:
                     result += ("\n(The user gets this summary word for word at the top of your reply: don't repeat "
                                "it. Add at most one short line of your own, or nothing.)")
                 t_tools += time.monotonic() - t0
+                done_log.append((call.name, str(call.arguments), " ".join(str(result).split())))
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
             step += 1
 
