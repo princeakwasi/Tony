@@ -15,6 +15,7 @@ class SkillContext:
     ask: Any = None     # callable(question, options) -> answer; None when no human is available
     registry: Any = None  # jarvis.skills.SkillRegistry, for skills that register new skills (self-extension)
     user_text: str = ""   # the user's message being handled now (set by the agent): tools check what was asked
+    task_text: str = ""   # the whole instruction: the active task plus this follow-up (same as user_text if new)
 
 
 class Skill:

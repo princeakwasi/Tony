@@ -156,6 +156,7 @@ class BuildAndroidApp(_FileSkill):
             if rt is not None:
                 rt.say(msg, alert=True, remember=True)
 
+        description = with_own_words(self.ctx, description)
         try:
             ab.start_job(name, description, self.ctx.router, cfg, notify)
         except ab.AppBuildError as e:
@@ -167,6 +168,17 @@ class BuildAndroidApp(_FileSkill):
         return (first + f"Started building '{name}'. It runs in the background and takes roughly 10-40 minutes on this "
                 "computer; I'll announce it when the app is on the Desktop, or say exactly why if I can't finish it. "
                 f"Ask 'how is the app build going?' any time. {ios} Nobody needs to be at the computer.")
+
+
+OWN_WORDS = "\n\nThe user's own words (authoritative: where they differ from the text above, follow these): "
+
+
+def with_own_words(ctx, text: str) -> str:
+    """Whoever writes the code gets what the user actually said, not only the chat model's summary of it."""
+    said = " ".join((getattr(ctx, "task_text", "") or getattr(ctx, "user_text", "") or "").split())
+    if len(said.split()) < 8 or said in text or OWN_WORDS.strip() in text:
+        return text
+    return text + OWN_WORDS + said[:2500]
 
 
 BUILD_THING = (r"\b(build|make|create|develop|code|write|design)\b.{0,60}\b(website|web ?site|web ?page|web ?app|"
@@ -229,6 +241,10 @@ class BuildProject(_FileSkill):
             if rt is not None:
                 rt.say(msg, alert=True, remember=True)
 
+        if change and exists:
+            change = with_own_words(self.ctx, change)
+        elif description:
+            description = with_own_words(self.ctx, description)
         try:
             b.start_job(name, description, self.ctx.router, cfg, notify, kind="" if kind == "auto" else kind,
                         change=change, exe=bool(make_exe))

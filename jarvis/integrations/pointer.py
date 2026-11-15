@@ -57,6 +57,25 @@ def monitor_box(monitor: int) -> tuple[int, int, int, int]:
         return m["left"], m["top"], m["left"] + m["width"], m["top"] + m["height"]
 
 
+def changed(before: bytes, after: bytes) -> bool | None:
+    """Did the picture change between two screenshots? None when it can't be told (different sizes, no image
+    library). Small differences (a blinking cursor, the clock) don't count."""
+    if not before or not after:
+        return None
+    if before == after:
+        return False
+    try:
+        import io
+
+        from PIL import Image, ImageChops
+        a = Image.open(io.BytesIO(before)).convert("L").resize((160, 100))
+        b = Image.open(io.BytesIO(after)).convert("L").resize((160, 100))
+        diff = ImageChops.difference(a, b).point(lambda v: 255 if v > 24 else 0)
+        return sum(diff.histogram()[255:]) / (160 * 100) > 0.004
+    except Exception:
+        return None
+
+
 def click_on(router, target: str, window: str = "", monitor: int = 1, button: str = "left", double: bool = False,
              ask=None, sw=None, control=None, sleep=time.sleep) -> dict:
     """-> {"clicked": label, "where": words, "at": (x, y), "after": window title after the click}"""
@@ -98,8 +117,16 @@ def click_on(router, target: str, window: str = "", monitor: int = 1, button: st
     control.click(x, y, button=button, double=double)
     sleep(1.5)
     after = ""
-    if win is not None:
-        now = next((w for w in sw.list_windows() if w["hwnd"] == win["hwnd"]), None)
-        after = (now or {}).get("title", "")
+    moved = None                                  # verify: did anything on the screen actually change?
+    try:
+        if win is not None:
+            now = next((w for w in sw.list_windows() if w["hwnd"] == win["hwnd"]), None)
+            after = (now or {}).get("title", "")
+            moved = True if now is None else changed(png, sw.capture(now))   # the window closed = it changed
+        else:
+            from jarvis.skills.vision import grab_screen
+            moved = changed(png, grab_screen(monitor))
+    except Exception:
+        moved = None
     return {"clicked": point["label"] or target, "where": where, "at": (x, y), "after": after,
-            "others": point.get("others", 0)}
+            "others": point.get("others", 0), "changed": moved}

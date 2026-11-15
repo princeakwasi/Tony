@@ -274,6 +274,13 @@ class ClickOnScreen(Skill):
         except pointer.PointerError as e:
             raise SkillError(str(e)) from e
         extra = f" The window now shows: “{got['after']}”." if got["after"] else ""
+        if got.get("changed") is False:
+            return (f"I clicked “{got['clicked']}” in {got['where']}, but NOTHING on the screen changed afterwards, so "
+                    "the click probably missed or that thing does nothing. Don't say it worked. Look again "
+                    "(look_at_screen or send_screenshot), then click again with a more exact description, or tell the "
+                    "user plainly that the click had no effect.")
+        if got.get("changed"):
+            extra += " The screen changed after the click."
         warn = (f" ({got['others']} other thing(s) looked similar: check with send_screenshot that it was the right "
                 "one.)" if got["others"] else "")
         return (f"Clicked “{got['clicked']}” in {got['where']}.{extra}{warn} To show the user the result, use "

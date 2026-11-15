@@ -24,7 +24,12 @@ PROMPT = ("You prepare a request for an assistant called Tony that controls the 
           "{{\"tools\": [up to {n} tool names Tony needs to do EXACTLY what was asked, in order; none for conversation],\n"
           " \"steps\": [the separate things the user told Tony to do, in their order, each a short phrase in the user's "
           "OWN words (1 to 5). Add nothing they didn't ask. Empty for a question or conversation],\n"
-          " \"dont\": [things the user said NOT to do, in their own words; usually empty]}}\n\nTOOLS:\n{catalogue}")
+          " \"dont\": [things the user said NOT to do, in their own words; usually empty],\n"
+          " \"relates\": \"new\" | \"continue\" | \"correct\"  (only when an ACTIVE TASK is shown: does this message "
+          "start a new task, carry on with or add to the active task, or say the active task was done wrong? Otherwise "
+          "\"new\"),\n"
+          " \"rule\": \"a standing instruction for ALL future requests, if the user gives one now ('from now on...', "
+          "'always...', 'never...'), in their own words; otherwise empty\"}}\n\nTOOLS:\n{catalogue}")
 
 STOP = set("a an the to of in on at for and or my me you your it is are be do please tony sir then also with that this "
            "i so can could would will just now from into up out all any some".split())
@@ -87,20 +92,23 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
     return out[:MAX_PICKS]
 
 
-def understand(router, registry, user_text: str, recent: str = "", role: str = "utility") -> dict:
-    """-> {"tools": [...], "steps": [...], "dont": [...]} (all empty on any failure). `recent` = the last thing said,
-    for follow-ups like 'now send it'."""
-    empty = {"tools": [], "steps": [], "dont": []}
+EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "new", "rule": ""}
+
+
+def understand(router, registry, user_text: str, recent: str = "", role: str = "utility", active: str = "") -> dict:
+    """-> {"tools", "steps", "dont", "relates", "rule"} (the EMPTY values on any failure). `recent` = the last thing
+    said, for follow-ups like 'now send it'; `active` = the task Tony was last given, in words."""
     if not worth_picking(user_text) or not (getattr(router, "chains", {}) or {}).get(role):
-        return empty
-    ask = (f"Earlier in the conversation: {recent[:400]}\n\n" if recent else "") + f"User's request: {user_text[:1500]}"
+        return dict(EMPTY)
+    ask = ((f"ACTIVE TASK (given earlier): {active[:900]}\n\n" if active else "")
+           + (f"Earlier in the conversation: {recent[:400]}\n\n" if recent else "") + f"User's request: {user_text[:1500]}")
     try:
         msg = router.chat(role, [{"role": "system", "content": PROMPT.format(n=MAX_PICKS, catalogue=catalogue(registry))},
                                  {"role": "user", "content": ask}],
                           json_mode=True, temperature=0, max_wait=8, skip_local=True)
     except Exception as e:
         log.info("tool picker skipped: %s", e)
-        return empty
+        return dict(EMPTY)
     content = getattr(msg, "content", "") or ""
     d: dict = {}
     m = re.search(r"\{.*\}", content, re.S)
@@ -111,8 +119,12 @@ def understand(router, registry, user_text: str, recent: str = "", role: str = "
             d = {}
     if not isinstance(d, dict):
         d = {}
+    source = user_text + " " + active                    # a follow-up's steps may use the active task's words
+    rel = str(d.get("relates") or "new").lower()
     return {"tools": parse_picks(content, set(registry.skills)),
-            "steps": own_words(d.get("steps"), user_text), "dont": own_words(d.get("dont"), user_text, 3)}
+            "steps": own_words(d.get("steps"), source), "dont": own_words(d.get("dont"), source, 3),
+            "relates": rel if active and rel in ("continue", "correct") else "new",
+            "rule": " ".join(str(d.get("rule") or "").split())[:300]}
 
 
 def pick(router, registry, user_text: str, recent: str = "", role: str = "utility") -> list[str]:
@@ -138,7 +150,7 @@ def brief(steps: list[str], dont: list[str]) -> str:
 CHECK = """You check an assistant's work against what its user told it to do. Be strict but fair.
 
 THE USER SAID: {asked}
-{steps}
+{steps}{rules}
 WHAT THE ASSISTANT DID (tool calls and their results, in order):
 {did}
 
@@ -150,13 +162,14 @@ Answer with JSON only:
   "extra": ["each action taken that the user did not ask for"]}}
 - "done": every part was done (or it was only a question, and it was answered).
 - "missing": a part was skipped, or the reply claims it without a tool result showing it.
-- "different": the assistant did something else than what was asked (wrong page, wrong file, wrong thing).
+- "different": the assistant did something else than what was asked (wrong page, wrong file, wrong thing), or
+  broke one of the user's standing rules.
 - "blocked": it tried the right thing, a tool failed, and the reply says so honestly.
 Looking something up before acting is not "extra". Judge only from the tool results above."""
 
 
 def check(router, asked: str, steps: list[str], did: list[tuple[str, str, str]], reply: str,
-          role: str = "utility") -> dict:
+          role: str = "utility", rules: list[str] | None = None) -> dict:
     """An independent look at the finished work. -> {"verdict", "missing", "extra"}; 'done' on any failure (a broken
     checker must never hold up or redo a request)."""
     ok = {"verdict": "done", "missing": [], "extra": []}
@@ -164,9 +177,11 @@ def check(router, asked: str, steps: list[str], did: list[tuple[str, str, str]],
         return ok
     log_text = "\n".join(f"- {n}({a[:200]}) -> {r[:300]}" for n, a, r in did[-12:]) or "(no tools were used)"
     step_text = ("AS STEPS:\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1)) + "\n") if steps else ""
+    rule_text = ("THE USER'S STANDING RULES:\n" + "\n".join(f"- {r}" for r in rules[:12]) + "\n") if rules else ""
     try:
-        msg = router.chat(role, [{"role": "user", "content": CHECK.format(asked=asked[:1500], steps=step_text,
-                                                                          did=log_text, reply=(reply or "")[:1200])}],
+        msg = router.chat(role, [{"role": "user", "content": CHECK.format(asked=asked[:2000], steps=step_text,
+                                                                          rules=rule_text, did=log_text,
+                                                                          reply=(reply or "")[:1200])}],
                           json_mode=True, temperature=0, max_wait=8, skip_local=True)
         m = re.search(r"\{.*\}", getattr(msg, "content", "") or "", re.S)
         d = json.loads(m.group(0)) if m else {}

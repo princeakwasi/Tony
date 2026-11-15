@@ -520,7 +520,10 @@ class Agent:
         lean = self.offline_overrides if local_only else {}
         facts = self.memory.relevant_facts(user_text, k=lean.get("facts_per_turn", self.facts_per_turn))
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
-        understood: dict = {"tools": [], "steps": [], "dont": []}
+        from jarvis import rules as standing
+        from . import task as tasks
+        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "new", "rule": ""}
+        active = tasks.load(self.memory)                 # what they last told Tony to do (kept across restarts)
         if getattr(self, "smart_tools", False) and not local_only:
             # word matching misses tools whose description uses other words than the user: a fast model reads the
             # whole tool list and names what this request needs. Only ever ADDS tools; any failure changes nothing.
@@ -529,7 +532,8 @@ class Agent:
             last_reply = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), "")
             have = {s.name for s in skills}
             added = []
-            understood = understand(self.router, self.registry, user_text, recent=last_reply)
+            understood = understand(self.router, self.registry, user_text, recent=last_reply,
+                                    active=tasks.describe(active) if active else "")
             for name in understood["tools"]:
                 sk = self.registry.get(name)
                 if sk is None or name in have or getattr(sk, "trigger_only", False):
@@ -541,6 +545,24 @@ class Agent:
                 added.append(name)
             if added:
                 activity.info("turn: tool picker added %s (%.1fs)", added, time.monotonic() - t_pick)
+        # 'continue', 'try again', 'that isn't what I wanted': about the ACTIVE task, not a fresh request
+        relation = tasks.relation(user_text, active, understood["relates"])
+        task_text = user_text
+        if relation != "new":
+            task_text = tasks.full_text(active, user_text)
+            if not understood["steps"]:
+                understood["steps"] = list((active.get("missing") if relation == "continue" else None)
+                                           or active.get("steps") or [])
+            for name in active.get("tools", []):         # the same tools as when the task was given
+                sk = self.registry.get(name)
+                if sk is not None and sk not in skills:
+                    skills.append(sk)
+            activity.info("turn: this message %ss the active task “%s”", relation, active["asked"][:80])
+        if shared is not None:
+            shared.task_text = task_text                 # builders and sub-jobs get the user's own words
+        new_rule = standing.capture(self.memory, user_text, understood["rule"])
+        if new_rule:
+            activity.info("turn: saved a standing rule: %s", new_rule)
         tools = [s.schema() for s in skills]
         known = {s.name for s in skills}
         self.on_event("context", {"facts": facts, "skills": sorted(known)})
@@ -556,9 +578,15 @@ class Agent:
                                       memory_block=memory_block(facts, self.summary) + self._learned(user_text),
                                       schedule_block=extra)
         system += topic_rules(known, user_text)
+        system += standing.block(self.memory)            # their standing rules: in view on EVERY request
+        if relation != "new":
+            system += tasks.block(active, relation)
         if understood["steps"] or understood["dont"]:    # the instruction as a checklist, in the user's own words
             from .picker import brief
             system += brief(understood["steps"], understood["dont"])
+        if new_rule:
+            system += (f"\n\nThey just gave you a standing rule; it is saved: “{new_rule}”. Say in one short sentence "
+                       "that you'll follow it from now on, and follow it in this reply too.")
         history = self._history_tail(lean["history_char_budget"]) if "history_char_budget" in lean else self.history
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
@@ -576,7 +604,9 @@ class Agent:
         self.last_role = role
 
         step, limit = 0, self.max_steps
-        corrected = nudged = checked = False
+        corrected = nudged = False
+        checks_left = 2 if len(understood["steps"]) >= 3 else 1   # long instructions may need a second send-back
+        verdict: dict | None = None
         done_log: list[tuple[str, str, str]] = []        # every tool call of this request and what it returned
         ok_used: set[str] = set()
         reports: list[str] = []
@@ -699,7 +729,7 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if not nudged and (promises_retry(answer) or not used and (
+                if not nudged and (promises_retry(answer) or not used and not new_rule and (
                         not answer.strip() or says_cant(answer) or promises_without_doing(answer)
                         or promises_future(answer) or claims_done(answer))):
                     # "I can't do that" / "I'll do that" with no tool called: usually the right tool just wasn't among
@@ -738,14 +768,15 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if (not checked and getattr(self, "obey_check", False) and not local_only
+                if (checks_left > 0 and getattr(self, "obey_check", False) and not local_only
                         and (understood["steps"] or used)):
                     # an independent look: is this what they told Tony to do? Sent back ONCE if a part is missing or
                     # he did something else. A failing checker answers 'done', so it can never block a reply.
-                    checked = True
+                    checks_left -= 1
                     from .picker import check as obey
                     t0 = time.monotonic()
-                    v = obey(self.router, user_text, understood["steps"], done_log, answer)
+                    v = verdict = obey(self.router, task_text, understood["steps"], done_log, answer,
+                                       rules=standing.lines(self.memory))
                     t_llm += time.monotonic() - t0
                     activity.info("turn: instruction check: %s%s%s", v["verdict"],
                                   f", missing {v['missing']}" if v["missing"] else "",
@@ -758,7 +789,7 @@ class Agent:
                             known.add(sk.name)
                         messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
                             "(System note, not from the user: a check of your work against the user's message found it "
-                            "is NOT what they told you to do. They said: “" + user_text[:600] + "”. "
+                            "is NOT what they told you to do. They said: “" + task_text[:800] + "”. "
                             + ("Not done yet: " + "; ".join(v["missing"]) + ". " if v["missing"] else
                                "You did something else than what they asked. ")
                             + ("Not asked for: " + "; ".join(v["extra"]) + ". " if v["extra"] else "")
@@ -769,6 +800,8 @@ class Agent:
                             "result above already shows it done, say what that result was.)")}]
                         if gate and gate.emitted:
                             stream("\n\n…that wasn't everything you asked for. Doing the rest now.\n\n")
+                        if checks_left == 0:             # no later check: don't carry 'missing' into the next message
+                            verdict = {"verdict": "sent back", "missing": []}
                         answer = None
                         step += 1
                         limit = max(limit, step + 3)
@@ -831,6 +864,9 @@ class Agent:
             save_timing(self.memory, self.timings[-1])
         except Exception:
             log.debug("couldn't save the timing", exc_info=True)
+        if understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text)):
+            tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
+                                                 verdict, used))
         try:
             from jarvis.diagnostics import record_turn
             record_turn(self.memory, user_text, answer or "", self.timings[-1].get("model", ""), list(used),
