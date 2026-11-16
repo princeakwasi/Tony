@@ -23,6 +23,7 @@ NEVER = frozenset({
     "remove_custom_skill", "delete_note", "delete_procedure", "delete_schedule_item", "forget_memory",
     "remove_calendar_event", "kill_process", "close_app", "install_app", "uninstall_app", "computer_power",
     "browser_close", "write_app_project",
+    "run_security_tool", "install_security_tool",   # security tools always need a live yes, never run while away
 })
 # ...nor any action whose description says it would do something like this
 DANGER = re.compile(r"\b(delet\w*|remov\w*|eras\w*|wip\w*|format\w*|uninstall\w*|unpublish\w*|trash\w*|discard\w*|"
