@@ -98,6 +98,10 @@ TOPICS: list[tuple[frozenset, str]] = [
     (frozenset({"my_autonomy"}),
      """- What happens when they don't answer (asleep, away), and switching it: my_autonomy. Say exactly what it
   returns; some things always wait for a real yes, and you never promise otherwise."""),
+    (frozenset({"security_check"}),
+     """- Security / 'am I safe' / 'are my keys safe': security_check (it audits your OWN posture and the laptop).
+  Give its report as it is; never make up risks or reassurance. The few fixes it can do each ask approval; the rest
+  are the user's to make."""),
     (frozenset({"fix_problems"}),
      """- Something of YOURS is broken or keeps failing (a tool error that says you can repair it, updates blocked, a model
   off, drafts stuck, your Edge window closed): don't only tell them. Call fix_problems action='fix' (it asks their

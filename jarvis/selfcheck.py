@@ -156,5 +156,21 @@ def daily(app, say) -> None:
         threading.Thread(target=lambda: repair.offer(app, say, problems=problems), daemon=True,
                          name="repair-offer").start()   # waits for the user's yes without holding up anything else
         return
+    try:                                              # once a week, surface security findings (report-only here)
+        from jarvis import safety_audit
+        sec = safety_audit.find(app)
+        if sec and sc.get("security_weekly", True):
+            import json
+            import time as _t
+            last = 0.0
+            try:
+                last = float(app.memory.kv_get("selfcheck:security", "0") or 0)
+            except (ValueError, AttributeError):
+                last = 0.0
+            if _t.time() - last >= 7 * 86400:
+                app.memory.kv_set("selfcheck:security", str(_t.time()))
+                say(safety_audit.describe(sec))
+    except Exception as e:
+        log.warning("self-check: security scan failed: %s", e)
     if text:
         say(text)
