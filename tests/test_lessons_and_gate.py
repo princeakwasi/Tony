@@ -32,13 +32,13 @@ def test_a_correction_becomes_a_lesson_used_on_the_next_similar_request(memory, 
         call("open_app", '{"app": "notepad"}', id="c3"), "Opened Notepad."])
     agent.run("open my writing app on the laptop")
     out = agent.run("That isn't what I wanted. My writing app is Notepad, not WordPad")
-    assert "Noted for next time" in out and "forget lesson 1" in out
+    assert "Noted: when you say “my writing app”, you mean Notepad." in out    # the phrase, and the lesson below
     [row] = lessons.load(memory)
     assert row["asked"] == "open my writing app on the laptop" and "Notepad" in row["correction"]
     assert row["tools"] == ["open_app"]
     agent.run("please open my writing app")                       # days later, worded a little differently
     system = llm.calls[4]["messages"][0]["content"]
-    assert "LESSONS from the user's earlier corrections" in system and "My writing app is Notepad" in system
+    assert "LESSONS from requests like this one" in system and "My writing app is Notepad" in system
 
 
 def test_an_empty_complaint_or_an_unrelated_request_teaches_nothing(memory):

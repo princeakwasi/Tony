@@ -528,7 +528,7 @@ class Agent:
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
         from jarvis import rules as standing
         from . import task as tasks
-        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": ""}
+        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}}
         track = getattr(self, "track_task", True)        # a background task doesn't replace the conversation's task
         active = tasks.load(self.memory) if track else None   # what they last told Tony to do (kept across restarts)
         if getattr(self, "smart_tools", False) and not local_only:
@@ -539,8 +539,10 @@ class Agent:
             last_reply = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), "")
             have = {s.name for s in skills}
             added = []
+            from jarvis import dictionary as _words
             understood = understand(self.router, self.registry, user_text, recent=last_reply,
-                                    active=tasks.describe(active) if active else "")
+                                    active=tasks.describe(active) if active else "",
+                                    words=_words.used_in(self.memory, user_text))
             for name in understood["tools"]:
                 sk = self.registry.get(name)
                 if sk is None or name in have or getattr(sk, "trigger_only", False):
@@ -578,7 +580,13 @@ class Agent:
             activity.info("turn: %d lesson(s) from earlier corrections apply", len(taught))
         if shared is not None:
             shared.task_text = task_text                 # builders and sub-jobs get the user's own words
+        from jarvis import dictionary as words
+        their_words = words.used_in(self.memory, user_text)   # 'the dashboard' = Blogger's stats page...
         new_rule = standing.capture(self.memory, user_text, understood["rule"])
+        if not new_rule:                                 # 'make it a rule': the rule Tony offered after repeated corrections
+            agreed = learned.accept_proposal(self.memory, user_text)
+            if agreed:
+                new_rule = standing.add(self.memory, agreed)
         if new_rule:
             activity.info("turn: saved a standing rule: %s", new_rule)
         tools = [s.schema() for s in skills]
@@ -600,6 +608,7 @@ class Agent:
         if relation != "new":
             system += tasks.block(active, relation)
         system += learned.block(taught)                  # their earlier corrections of requests like this one
+        system += words.block(their_words)               # what THEY mean by the phrases in this request
         if understood["steps"] or understood["dont"]:    # the instruction as a checklist, in the user's own words
             from .picker import brief
             system += brief(understood["steps"], understood["dont"])
@@ -626,6 +635,7 @@ class Agent:
         corrected = nudged = False
         checks_left = 2 if len(understood["steps"]) >= 3 else 1   # long instructions may need a second send-back
         verdict: dict | None = None
+        sent_back: dict | None = None                    # his own check caught a mistake in this turn
         done_log: list[tuple[str, str, str]] = []        # every tool call of this request and what it returned
         ok_used: set[str] = set()
         reports: list[str] = []
@@ -808,6 +818,7 @@ class Agent:
                                   f", missing {v['missing']}" if v["missing"] else "",
                                   f", not asked for {v['extra']}" if v["extra"] else "")
                     if v["verdict"] in ("missing", "different"):
+                        sent_back = {"missing": list(v["missing"]), "at": len(done_log)}
                         want = " ".join(v["missing"]) or user_text
                         more = [sk for sk in self.registry.select(want, 8) if sk.name not in known]
                         for sk in more:
@@ -899,15 +910,44 @@ class Agent:
             save_timing(self.memory, self.timings[-1])
         except Exception:
             log.debug("couldn't save the timing", exc_info=True)
-        if (relation == "correct" and ok_used and answer
-                and (verdict or {}).get("verdict") not in ("missing", "different")):
+        notes: list[str] = []
+        fine = (verdict or {}).get("verdict") not in ("missing", "different")
+        if relation == "correct" and ok_used and answer and fine:
             # they corrected Tony and the second attempt did something: keep it, so it isn't needed twice
             lesson = learned.add(self.memory, active["asked"], user_text, [u for u in used if u in ok_used])
             if lesson:
-                activity.info("turn: saved a lesson from this correction (#%s)", lesson["id"])
-                answer = answer.rstrip() + "\n\n" + learned.noted(lesson)
-                if stream:
-                    stream("\n\n" + learned.noted(lesson))
+                activity.info("turn: saved a lesson from this correction (#%s, needed %s time(s))", lesson["id"],
+                              lesson.get("count", 1))
+                notes.append(learned.noted(lesson))
+                offer = learned.propose_rule(self.memory, lesson)      # the same correction again and again
+                if offer:
+                    notes.append(offer)
+        try:
+            if track and getattr(self, "learn_from_mistakes", True):
+                if sent_back is not None:                # his own check caught it, and the second go did more
+                    after = [n for n, _, r in done_log[sent_back["at"]:] if not str(r).startswith("ERROR")]
+                    if after:
+                        row = learned.from_own_check(self.memory, task_text if relation != "new" else user_text,
+                                                     sent_back["missing"], after)
+                        if row:
+                            activity.info("turn: saved a lesson from my own caught mistake (#%s)", row["id"])
+                if fine and any(str(r).startswith("ERROR") for _, _, r in done_log):
+                    row = learned.from_failed_attempt(self.memory, user_text, done_log)   # failed, then what worked
+                    if row:
+                        activity.info("turn: saved what worked after a failed attempt (#%s)", row["id"])
+            # the user explained one of their own phrases ('when I say X I mean Y', or inside a correction)
+            entry = words.learn(self.memory, user_text, correcting=relation == "correct",
+                                suggested=understood.get("meaning"))
+            if entry:
+                activity.info("turn: learned the user's word “%s”", entry[0])
+                notes = [n for n in notes if not n.startswith("(Noted for next time")]   # one note says it all
+                notes.insert(0, words.noted(entry))
+        except Exception:
+            log.debug("couldn't save a lesson", exc_info=True)
+        if notes and answer is not None:
+            answer = answer.rstrip() + "\n\n" + "\n".join(notes)
+            if stream:
+                stream("\n\n" + "\n".join(notes))
         if track and (understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text))):
             tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
                                                  verdict, used, reply=answer or ""))

@@ -29,7 +29,9 @@ PROMPT = ("You prepare a request for an assistant called Tony that controls the 
           "start a new task, carry on with or add to the active task, or say the active task was done wrong? Otherwise "
           "\"new\"),\n"
           " \"rule\": \"a standing instruction for ALL future requests, if the user gives one now ('from now on...', "
-          "'always...', 'never...'), in their own words; otherwise empty\"}}\n\nTOOLS:\n{catalogue}")
+          "'always...', 'never...'), in their own words; otherwise empty\",\n"
+          " \"meaning\": {{\"phrase\": \"a word or phrase of theirs\", \"means\": \"what they say it means\"}} ONLY if "
+          "the user explains in this message what one of their own phrases means; otherwise {{}}}}\n\nTOOLS:\n{catalogue}")
 
 STOP = set("a an the to of in on at for and or my me you your it is are be do please tony sir then also with that this "
            "i so can could would will just now from into up out all any some".split())
@@ -92,7 +94,7 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
     return out[:MAX_PICKS]
 
 
-EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": ""}     # relates "" = nobody could tell
+EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}}   # relates "" = nobody could tell
 
 
 def _role(router, role: str) -> str:
@@ -101,13 +103,16 @@ def _role(router, role: str) -> str:
     return "check" if role == "utility" and chains.get("check") else role
 
 
-def understand(router, registry, user_text: str, recent: str = "", role: str = "utility", active: str = "") -> dict:
+def understand(router, registry, user_text: str, recent: str = "", role: str = "utility", active: str = "",
+               words: dict | None = None) -> dict:
     """-> {"tools", "steps", "dont", "relates", "rule"} (the EMPTY values on any failure). `recent` = the last thing
     said, for follow-ups like 'now send it'; `active` = the task Tony was last given, in words."""
     role = _role(router, role)
     if not worth_picking(user_text) or not (getattr(router, "chains", {}) or {}).get(role):
         return dict(EMPTY)
-    ask = ((f"ACTIVE TASK (given earlier): {active[:900]}\n\n" if active else "")
+    ask = (("What the user means by their own words: " + "; ".join(f"“{p}” = {m}" for p, m in words.items())[:600]
+            + "\n\n" if words else "")
+           + (f"ACTIVE TASK (given earlier): {active[:900]}\n\n" if active else "")
            + (f"Earlier in the conversation: {recent[:400]}\n\n" if recent else "") + f"User's request: {user_text[:1500]}")
     try:
         msg = router.chat(role, [{"role": "system", "content": PROMPT.format(n=MAX_PICKS, catalogue=catalogue(registry))},
@@ -131,7 +136,8 @@ def understand(router, registry, user_text: str, recent: str = "", role: str = "
     return {"tools": parse_picks(content, set(registry.skills)),
             "steps": own_words(d.get("steps"), source), "dont": own_words(d.get("dont"), source, 3),
             "relates": (rel if rel in ("continue", "correct") else "new") if active else "",
-            "rule": " ".join(str(d.get("rule") or "").split())[:300]}
+            "rule": " ".join(str(d.get("rule") or "").split())[:300],
+            "meaning": d.get("meaning") if isinstance(d.get("meaning"), dict) else {}}
 
 
 def pick(router, registry, user_text: str, recent: str = "", role: str = "utility") -> list[str]:

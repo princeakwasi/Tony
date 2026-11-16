@@ -1,7 +1,7 @@
 """'From now on…', 'always…', 'never…': the user's standing rules, which Tony sees on every request."""
 from __future__ import annotations
 
-from jarvis import lessons, rules
+from jarvis import dictionary, lessons, rules
 
 from .base import Skill, SkillError
 
@@ -54,3 +54,33 @@ class MyLessons(Skill):
                 return "No lesson matches that. " + lessons.describe(mem)
             return f"Forgotten {len(gone)} lesson(s): " + "; ".join(f"“{r['asked'][:80]}”" for r in gone) + "."
         return lessons.describe(mem)
+
+
+class MyWords(Skill):
+    name = "my_words"
+    description = ("The user's OWN WORDS and what they mean ('the dashboard' = Blogger's stats page, 'my writing app' = "
+                   "Notepad): action=list shows them all, 'explain' says what Tony takes ONE phrase to mean, 'add' "
+                   "saves 'when I say X I mean Y', 'forget' removes one. Use when they ask what Tony thinks a phrase "
+                   "means, or tell him what they mean by one.")
+    keywords = "when I say I mean what do you think means my words dictionary phrase meaning forget what means"
+    triggers = (r"\bwhen i say\b.{1,60}\bi mean\b|\bwhat do you (think|understand).{1,60}\bmeans?\b|\bby .{1,40} i mean\b|"
+                r"\bforget what .{1,60} means\b|\b(my|your) (words|dictionary)\b|\bwhat do(es)? .{1,40} mean to you\b")
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["list", "explain", "add", "forget"], "default": "list"},
+        "phrase": {"type": "string", "description": "the user's word or phrase"},
+        "means": {"type": "string", "description": "action=add: what they mean by it, in their words"}}}
+
+    def run(self, action: str = "list", phrase: str = "", means: str = "") -> str:
+        mem = self.ctx.memory
+        if action == "add":
+            got = dictionary.add(mem, phrase, means)
+            if not got:
+                raise SkillError("say both the phrase and what it means")
+            return f"Saved: when you say “{got[0]}”, you mean {got[1]}. I'll see this whenever you use it."
+        if action == "forget":
+            if not dictionary.remove(mem, phrase):
+                return "I have no special meaning saved for that. " + dictionary.describe(mem)
+            return f"Forgotten: “{phrase.strip()}” has no special meaning for me any more."
+        if action == "explain" or phrase:
+            return dictionary.describe(mem, phrase) + "\n(Tell the user this as it is.)"
+        return dictionary.describe(mem) + "\n(Tell the user this as it is.)"
