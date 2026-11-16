@@ -134,3 +134,65 @@ def test_tool_selection_reaches_the_skills(memory, embedder):
             "scan my network 192.168.1.0/24 with nmap": "run_security_tool", "my domain is example.com": "my_targets"}
     for q, tool in want.items():
         assert tool in [s.name for s in reg.select(q, 6)], (q, tool)
+
+
+# ---- expansion: live discovery, registry, and new curated tools ---------------------------------------------------
+
+def _apt(depends: dict, shows: dict | None = None):
+    """Fake apt-cache: depends -> {metapkg: [pkgs]}, show -> {pkg: description}."""
+    def run(cmd):
+        if cmd[:2] == ["apt-cache", "depends"]:
+            meta = cmd[-1]
+            return (0, "\n".join(f"  Depends: {p}" for p in depends.get(meta, [])))
+        if cmd[:2] == ["apt-cache", "show"]:
+            return (0, f"Package: {cmd[-1]}\nVersion: 1.0\nDescription: {(shows or {}).get(cmd[-1], 'a tool')}\n")
+        return (1, "")
+    return run
+
+
+def test_discovery_reads_the_metapackages_and_adds_info_only(memory):
+    run = _apt({"kali-tools-web": ["nikto", "zzuf-new-tool", "kali-tools-web"],
+                "kali-tools-exploitation": ["metasploit-framework", "brand-new-exploit"]},
+               {"zzuf-new-tool": "a new web helper", "brand-new-exploit": "a new exploit"})
+    rows = kali.discover_catalog(run=run, with_desc=True)
+    names = {r["name"] for r in rows}
+    assert "zzuf-new-tool" in names and "brand-new-exploit" in names and "kali-tools-web" not in names
+    assert all(r["tier"] == "info" for r in rows)                    # discovery grants no execution
+    kali.save_discovered(memory, rows)
+    pool = kali.merged(memory)
+    assert kali.get("brand-new-exploit", pool) is not None and kali.get("brand-new-exploit") is None   # not curated
+    assert any("new web helper" in (r.get("what") or "") for r in rows)
+
+
+def test_a_discovered_tool_is_installable_but_never_run(memory, monkeypatch):
+    kali.save_discovered(memory, [{"name": "brand-new-exploit", "package": "brand-new-exploit",
+                                   "category": "Exploitation Frameworks", "tier": "info", "what": "x", "source": "kali-repo"}])
+    ctx = SkillContext(config={}, memory=memory)
+    ctx.app = SimpleNamespace(cfg={})
+    out = SecurityScan(ctx).run(tool="brand-new-exploit", target="")
+    assert "information-only" in out and "won't run it" in out
+
+
+def test_the_integration_registry_counts_are_honest(memory):
+    c = kali.registry(memory)["counts"]
+    assert c["catalogued"] == len(kali.catalog()) and c["categories"] == 25
+    assert c["executable"] == c["fully_integrated"] + c["supervised"]
+    # every tool the registry calls executable really has a runner
+    for r in kali.registry(memory)["rows"]:
+        if r["executable"]:
+            assert kali.has_runner(r["name"]), r["name"]
+        if r["tier"] in ("guided", "info"):
+            assert not r["executable"]                               # offensive/manual never executable
+
+
+def test_famous_offensive_tools_present_and_guided():
+    for n in ("impacket", "netexec", "responder", "nuclei"):
+        assert kali.get(n) and kali.get(n)["tier"] in ("guided", "info") and kali.runnable(n) != ""
+
+
+def test_new_scan_tools_have_runners_and_are_owned_target_gated(memory, monkeypatch):
+    scope.add(memory, "mine.com")
+    ctx = SkillContext(config={}, memory=memory); ctx.app = SimpleNamespace(cfg={})
+    monkeypatch.setattr(kali, "run_tool", lambda n, t: {"ok": True, "output": "TLS 1.2 ok", "cmd": f"sslscan {t}"})
+    assert "TLS 1.2 ok" in SecurityScan(ctx).run(tool="sslscan", target="mine.com")
+    assert "isn't registered as yours" in SecurityScan(ctx).run(tool="sslscan", target="someone-else.com")

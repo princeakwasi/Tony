@@ -27,7 +27,7 @@ class KaliCatalog(Skill):
                 r"\bwhich tool.{0,30}\b(analy[sz]e|audit|scan|investigate|inspect|test)\b|\bwhat tools are installed\b")
     parameters = {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["list", "installed", "missing", "category", "search", "recommend",
-                                              "describe"], "default": "list"},
+                                              "describe", "discover", "registry"], "default": "list"},
         "query": {"type": "string", "description": "the search text, category, goal or tool name for the action"}}}
 
     def _installed(self):
@@ -38,13 +38,32 @@ class KaliCatalog(Skill):
 
     def run(self, action: str = "list", query: str = "") -> str:
         inst = self._installed()
+        pool = kali.merged(self.ctx.memory)                   # curated + whatever discovery has found on this machine
+        if action == "discover":
+            try:
+                rows = kali.discover_catalog(with_desc=True)
+            except Exception as e:
+                raise SkillError(f"couldn't read the Kali package metadata: {e}")
+            if not rows:
+                return ("I read this machine's Kali metapackages and found no extra tools to add — either Kali's tool "
+                        "metapackages aren't installed here, or everything is already in my catalogue. On a full Kali "
+                        "system this pulls in the whole collection. (Install the lists with: sudo apt-get install "
+                        "kali-linux-default, or a kali-tools-* metapackage.)")
+            kali.save_discovered(self.ctx.memory, rows)
+            known = {t["package"] for t in kali.catalog()}
+            new = [r for r in rows if r["package"] not in known]
+            return (f"Discovered {len(rows)} tools from this machine's Kali catalogue; {len(new)} are beyond my "
+                    f"curated set and I've added them as information-only (I can explain and install them, but I "
+                    f"won't run a tool until it's given a verified integration tier). {kali.registry_report(self.ctx.memory, inst)}")
+        if action == "registry":
+            return kali.registry_report(self.ctx.memory, inst) + "\n(Tell the user this as it is.)"
         if action == "installed":
             if not inst:
                 return "None of the catalogued Kali tools are installed on this machine yet."
             return "Installed security tools:\n" + "\n".join(
                 f"- {n} ({kali.get(n)['category']}): {kali.TIERS[kali.get(n)['tier']]}" for n in sorted(inst))
         if action == "missing":
-            miss = [t for t in kali.catalog() if t["name"] not in inst]
+            miss = [t for t in pool if t["name"] not in inst]
             return (f"{len(miss)} catalogued tools aren't installed. Say “install <tool>” for any you want. "
                     "Examples: " + ", ".join(t["name"] for t in miss[:20]) + ("…" if len(miss) > 20 else ""))
         if action == "category":
@@ -56,7 +75,7 @@ class KaliCatalog(Skill):
                     f"- {t['name']}{' ✓' if t['name'] in inst else ''}: {t['what']}" for t in rows))
             return "\n\n".join(out)
         if action == "search":
-            hits = kali.search(query)
+            hits = kali.search(query, pool)
             if not hits:
                 return f"No Kali tool matches “{query}”."
             return f"Kali tools matching “{query}”:\n" + "\n".join(
@@ -74,22 +93,16 @@ class KaliCatalog(Skill):
                 lines.append(f"- {t['name']} ({tag}): {t['what']} — {how}.")
             return "\n".join(lines) + "\n(Tell the user this; don't run anything unless they ask.)"
         if action == "describe":
-            return kali.describe(query, inst)
+            return kali.describe(query, inst, pool)
         # list
-        extra = []
-        try:
-            extra = kali.discover_extra()
-        except Exception:
-            extra = []
-        s = kali.summary(inst, extra)
-        return (f"My Kali security toolkit: {s['catalogued']} tools I know across {s['categories']} categories; "
-                f"{s['installed']} installed here. Of the catalogue, {s['runnable_by_tony']} I can run myself (on your "
-                f"own machine or a target you register), {s['guided']} I give you the command for (offensive/manual "
-                f"tools I won't run), {s['information']} I just explain"
-                + (f"; {s['discovered_extra']} more security packages are installed that I treat as information-only "
-                   "until a real integration is added" if extra else "")
-                + ".\nAsk 'which tool for <goal>', 'search kali tools <x>', 'what's installed', or 'describe <tool>'. "
-                "To run one: 'scan <my target> with <tool>'. (Tell the user this overview.)")
+        c = kali.registry(self.ctx.memory, inst)["counts"]
+        disc = " Say 'discover kali tools' to pull in this machine's full Kali collection." if c["discovered"] <= len(kali.catalog()) else ""
+        return (f"My Kali security toolkit: {c['discovered']} tools known across {c['categories']} categories, "
+                f"{c['installed']} installed here. I can run {c['executable']} myself ({c['fully_integrated']} on your "
+                f"own machine, {c['supervised']} as supervised scans of a target you register); {c['guided']} I give "
+                f"you the command for (offensive/manual tools I won't run); {c['information_only']} I just explain."
+                + disc + "\nAsk 'which tool for <goal>', 'search kali tools <x>', 'what's installed', 'the registry', "
+                "or 'describe <tool>'. To run one: 'scan <my target> with <tool>'. (Tell the user this overview.)")
 
 
 class KaliInstall(Skill):
@@ -107,7 +120,7 @@ class KaliInstall(Skill):
         return f"install {t['package'] if t else args.get('tool')} (apt-get, as administrator)"
 
     def run(self, tool: str) -> str:
-        t = kali.get(tool)
+        t = kali.get(tool, kali.merged(self.ctx.memory))
         if t is None:
             return f"“{tool}” isn't in my catalogue. Say 'search kali tools {tool}' to find the right name."
         from jarvis.integrations.control import run_as_admin, run_command, is_admin
@@ -150,9 +163,12 @@ class SecurityScan(Skill):
         return None
 
     def run(self, tool: str, target: str = "") -> str:
-        t = kali.get(tool)
+        t = kali.get(tool, kali.merged(self.ctx.memory))
         if t is None:
             return f"“{tool}” isn't a tool I know. Say 'search kali tools {tool}'."
+        if kali.get(tool) is None:                 # known from discovery but not curated: information-only
+            return (f"I know {t['name']} ({t['category']}) but it's information-only — it hasn't been given a verified "
+                    f"integration, so I won't run it. Install it with 'install {t['name']}', and run it yourself.")
         why = kali.runnable(t["name"])
         if why:                                    # offensive/manual: hand over the command, never run it
             return (f"I don't run {t['name']} myself. {kali.guided_steps(t['name'], target)}\n"

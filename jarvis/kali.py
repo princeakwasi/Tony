@@ -52,7 +52,7 @@ _C: list[tuple] = [
     ("gobuster", "gobuster", "Web Application Analysis", "scan", "Brute-forces hidden directories/files/subdomains."),
     ("feroxbuster", "feroxbuster", "Web Application Analysis", "scan", "Fast recursive content discovery on a web server."),
     ("dirb", "dirb", "Web Application Analysis", "scan", "Classic web content/directory scanner."),
-    ("ffuf", "ffuf", "Web Application Analysis", "scan", "Fast web fuzzer for paths, params and vhosts."),
+    ("ffuf", "ffuf", "Web Application Analysis", "guided", "Fast web fuzzer for paths, params and vhosts.", "needs a FUZZ placeholder; run it yourself"),
     ("sqlmap", "sqlmap", "Web Application Analysis", "guided", "Finds and EXPLOITS SQL-injection, dumps databases.", "active exploitation tool: dumps/modifies databases"),
     ("commix", "commix", "Web Application Analysis", "guided", "Automated command-injection exploitation.", "active exploitation"),
     ("zaproxy", "zaproxy", "Web Application Analysis", "guided", "OWASP ZAP: web proxy; passive and ACTIVE attack scans.", "active scan mode attacks the target"),
@@ -69,7 +69,7 @@ _C: list[tuple] = [
     ("hash-identifier", "hash-identifier", "Password Auditing", "info", "Tells you what type a hash is."),
     ("hashid", "hashid", "Password Auditing", "local", "Identifies hash types from a string or file."),
     ("cewl", "cewl", "Password Auditing", "scan", "Builds a wordlist from words on YOUR website."),
-    ("crunch", "crunch", "Password Auditing", "local", "Generates wordlists from patterns."),
+    ("crunch", "crunch", "Password Auditing", "info", "Generates wordlists from patterns."),
     # Wireless Security
     ("aircrack-ng", "aircrack-ng", "Wireless Security", "guided", "Cracks WEP/WPA Wi-Fi keys from captured handshakes.", "Wi-Fi attack suite; only your own network"),
     ("airodump-ng", "aircrack-ng", "Wireless Security", "guided", "Captures Wi-Fi traffic and handshakes.", "monitor-mode capture; only your own network"),
@@ -85,7 +85,7 @@ _C: list[tuple] = [
     ("binwalk", "binwalk", "Reverse Engineering", "local", "Finds and extracts embedded files/firmware in a file you give."),
     # Exploitation Frameworks
     ("metasploit", "metasploit-framework", "Exploitation Frameworks", "guided", "The Metasploit exploitation framework.", "launches real exploits; authorised targets only"),
-    ("searchsploit", "exploitdb", "Exploitation Frameworks", "local", "Searches the local Exploit-DB archive (offline lookup)."),
+    ("searchsploit", "exploitdb", "Exploitation Frameworks", "guided", "Searches the local Exploit-DB archive offline (run: searchsploit <term>)."),
     ("beef-xss", "beef-xss", "Exploitation Frameworks", "guided", "Browser-exploitation framework.", "hooks and attacks browsers"),
     ("armitage", "armitage", "Exploitation Frameworks", "info", "GUI front-end for Metasploit."),
     # Sniffing & Spoofing
@@ -110,7 +110,7 @@ _C: list[tuple] = [
     # Reporting Tools
     ("faraday", "faraday", "Reporting Tools", "info", "Collaborative pentest findings/reporting platform."),
     ("maltego", "maltego", "Reporting Tools", "info", "Link-analysis and OSINT mapping (GUI)."),
-    ("pipal", "pipal", "Reporting Tools", "local", "Analyses patterns in a password list you own."),
+    ("pipal", "pipal", "Reporting Tools", "info", "Analyses patterns in a password list you own."),
     # Social Engineering
     ("set", "set", "Social Engineering", "guided", "Social-Engineer Toolkit: phishing/payload builder.", "builds phishing and attack payloads"),
     ("king-phisher", "king-phisher", "Social Engineering", "guided", "Phishing-campaign framework.", "runs phishing campaigns"),
@@ -166,6 +166,19 @@ _C: list[tuple] = [
     ("bluetoothctl", "bluez", "Bluetooth Security", "info", "Manages and inspects Bluetooth devices."),
     ("btscanner", "btscanner", "Bluetooth Security", "guided", "Scans for discoverable Bluetooth devices."),
     ("spooftooph", "spooftooph", "Bluetooth Security", "guided", "Clones/spoofs Bluetooth device info.", "Bluetooth spoofing"),
+    # --- more well-known tools (verified tiers) ---
+    ("impacket", "impacket-scripts", "Post-Exploitation", "guided", "Python scripts for network-protocol attacks (SMB/Kerberos/etc).", "lateral-movement/attack toolkit"),
+    ("netexec", "netexec", "Post-Exploitation", "guided", "Network service exploitation across hosts (ex-CrackMapExec).", "mass credential/attack tool"),
+    ("responder", "responder", "Sniffing & Spoofing", "guided", "LLMNR/NBT-NS poisoner to capture credentials.", "active spoofing"),
+    ("nuclei", "nuclei", "Vulnerability Analysis", "guided", "Template-based vulnerability scanner.", "runs thousands of active checks; owned targets only"),
+    ("wapiti", "wapiti", "Web Application Analysis", "guided", "Black-box web-application vulnerability scanner.", "active web attack scanner"),
+    ("enum4linux", "enum4linux", "Information Gathering", "scan", "Enumerates SMB/Windows shares and users on a host."),
+    ("sslscan", "sslscan", "Vulnerability Analysis", "scan", "Checks a server's SSL/TLS configuration and ciphers."),
+    ("wafw00f", "wafw00f", "Web Application Analysis", "scan", "Detects which web-application firewall a site uses."),
+    ("subfinder", "subfinder", "OSINT", "scan", "Passive subdomain discovery for a domain."),
+    ("httpx", "httpx-toolkit", "Information Gathering", "scan", "Probes a host for live web servers and details."),
+    ("dnsenum", "dnsenum", "Information Gathering", "scan", "Enumerates DNS info and subdomains of a domain."),
+    ("exploitdb", "exploitdb", "Exploitation Frameworks", "info", "Local Exploit-DB archive; searchsploit looks it up offline."),
 ]
 
 TIERS = {"local": "I can run it (on your own machine/files)", "scan": "I can run it against a target you own",
@@ -225,13 +238,13 @@ def discover_extra(run=None, known: set[str] | None = None, limit: int = 60) -> 
     return sorted(set(out))[:limit]
 
 
-def search(query: str) -> list[dict]:
+def search(query: str, pool: list[dict] | None = None) -> list[dict]:
     q = (query or "").lower().strip()
     if not q:
         return []
     words = [w for w in re.findall(r"[a-z0-9]+", q) if len(w) > 1]
     rows = []
-    for t in catalog():
+    for t in (pool if pool is not None else catalog()):
         hay = f"{t['name']} {t['category']} {t['what']}".lower()
         score = sum(2 if w in t["name"] else 1 for w in words if w in hay)
         if score:
@@ -271,12 +284,13 @@ def recommend(goal: str) -> list[dict]:
     return out
 
 
-def get(name: str) -> dict | None:
-    return next((t for t in catalog() if t["name"] == (name or "").lower().strip()), None)
+def get(name: str, pool: list[dict] | None = None) -> dict | None:
+    n = (name or "").lower().strip()
+    return next((t for t in (pool if pool is not None else catalog()) if t["name"] == n or t["package"] == n), None)
 
 
-def describe(name: str, inst: dict | None = None) -> str:
-    t = get(name)
+def describe(name: str, inst: dict | None = None, pool: list[dict] | None = None) -> str:
+    t = get(name, pool)
     if t is None:
         return f"“{name}” isn't in my Kali catalogue. Try “search kali tools {name}”."
     inst = inst or {}
@@ -344,6 +358,12 @@ SCAN_RUNNERS = {   # name -> (argv builder from a validated target, timeout seco
     "sublist3r": (lambda t: ["sublist3r", "-d", _host(t)], 240, False),
     "cewl": (lambda t: ["cewl", "-d", "1", t], 120, False),
     "dmitry": (lambda t: ["dmitry", "-winse", _host(t)], 180, False),
+    "enum4linux": (lambda t: ["enum4linux", "-A", _host(t)], 240, False),
+    "sslscan": (lambda t: ["sslscan", "--no-colour", t], 120, False),
+    "wafw00f": (lambda t: ["wafw00f", t], 120, False),
+    "subfinder": (lambda t: ["subfinder", "-silent", "-d", _host(t)], 240, False),
+    "httpx": (lambda t: ["httpx", "-silent", "-u", t], 120, False),
+    "dnsenum": (lambda t: ["dnsenum", "--nocolor", _host(t)], 240, False),
 }
 
 LOCAL_RUNNERS = {   # name -> (argv builder from an optional file/dir path, timeout, path required?)
@@ -404,3 +424,145 @@ def run_tool(name: str, target: str, which=None, runner=None) -> dict:
     if len(out) > 6000:
         out = out[:6000] + "\n… (trimmed)"
     return {"ok": code == 0, "output": out or "(no output)", "cmd": " ".join(argv)}
+
+
+# ---- live discovery of the WHOLE Kali ecosystem from the machine's own package metadata --------------------------
+# Kali's official tool list IS its `kali-tools-*` metapackages. Reading their dependencies (apt) enumerates every
+# tool in each category, with the real description/version — the authoritative, self-updating source. On a real Kali
+# box this yields the full ~600+ collection; elsewhere it yields little. A discovered tool that isn't curated is
+# information-only until a person assigns it a tier: discovery never grants execution (your point 9/10).
+METAPACKAGES = {
+    "kali-tools-information-gathering": "Information Gathering", "kali-tools-vulnerability": "Vulnerability Analysis",
+    "kali-tools-web": "Web Application Analysis", "kali-tools-database": "Database Assessment",
+    "kali-tools-passwords": "Password Auditing", "kali-tools-wireless": "Wireless Security",
+    "kali-tools-reverse-engineering": "Reverse Engineering", "kali-tools-exploitation": "Exploitation Frameworks",
+    "kali-tools-sniffing-spoofing": "Sniffing & Spoofing", "kali-tools-post-exploitation": "Post-Exploitation",
+    "kali-tools-forensics": "Digital Forensics", "kali-tools-reporting": "Reporting Tools",
+    "kali-tools-social-engineering": "Social Engineering", "kali-tools-crypto-stego": "Cryptography",
+    "kali-tools-fuzzing": "Vulnerability Analysis", "kali-tools-802-11": "Wireless Security",
+    "kali-tools-bluetooth": "Bluetooth Security", "kali-tools-rfid": "Hardware & Embedded",
+    "kali-tools-sdr": "Hardware & Embedded", "kali-tools-hardware": "Hardware & Embedded",
+    "kali-tools-voip": "Network Utilities", "kali-tools-windows-resources": "Post-Exploitation",
+    "kali-tools-detect": "System Security", "kali-tools-protect": "System Security",
+}
+DISCO_KEY = "kali:discovered"
+DISCO_TTL = 7 * 86400
+
+
+def discover_catalog(run=None, with_desc=False, desc_cap: int = 500) -> list[dict]:
+    """Every tool Kali lists, from the `kali-tools-*` metapackages on this machine. Real on Kali, ~empty elsewhere."""
+    seen, out = set(), []
+    for meta, cat in METAPACKAGES.items():
+        code, text = _run(["apt-cache", "depends", "--no-recommends", "--no-suggests", meta], runner=run, timeout=40)
+        if code != 0:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"\s*(?:Depends|Recommends):\s*([a-z0-9][a-z0-9.+-]{1,})", line)
+            if not m:
+                continue
+            pkg = m.group(1)
+            if pkg in seen or pkg.startswith("kali-"):
+                continue
+            seen.add(pkg)
+            out.append({"name": pkg, "package": pkg, "category": cat, "what": "", "tier": "info",
+                        "sensitive": "", "source": "kali-repo"})
+    if with_desc:
+        for t in out[:desc_cap]:
+            code, text = _run(["apt-cache", "show", t["package"]], runner=run, timeout=10)
+            if code == 0:
+                d = re.search(r"^Description(?:-\w+)?:\s*(.+)$", text, re.M)
+                if d:
+                    t["what"] = d.group(1).strip()[:200]
+    return out
+
+
+def save_discovered(memory, rows: list[dict]) -> None:
+    if memory is not None:
+        memory.kv_set(DISCO_KEY, json.dumps({"at": __import__("time").time(), "rows": rows}, ensure_ascii=False))
+
+
+def load_discovered(memory) -> list[dict]:
+    try:
+        d = json.loads(memory.kv_get(DISCO_KEY, "") or "{}") if memory is not None else {}
+        return d.get("rows", []) if isinstance(d, dict) else []
+    except (ValueError, AttributeError):
+        return []
+
+
+def discovered_stale(memory) -> bool:
+    try:
+        d = json.loads(memory.kv_get(DISCO_KEY, "") or "{}")
+        return __import__("time").time() - float(d.get("at", 0)) > DISCO_TTL
+    except (ValueError, AttributeError):
+        return True
+
+
+def merged(memory) -> list[dict]:
+    """Curated tools (authoritative tier) + any discovered-only tools (information-only)."""
+    cur = catalog()
+    have = {t["package"] for t in cur} | {t["name"] for t in cur}
+    extra = [t for t in load_discovered(memory) if t["package"] not in have and t["name"] not in have]
+    return cur + extra
+
+
+# ---- the integration registry: what's discovered / catalogued / installed / executable --------------------------
+INTEGRATION = {"local": "fully integrated", "scan": "supervised execution", "guided": "guided manual operation",
+               "info": "information-only"}
+ISOLATED = {"cuckoo"}                                   # must run in an isolated lab
+ADAPTER_CANDIDATES = {"volatility3", "autopsy", "sleuthkit", "bulk-extractor", "mobsf", "foremost"}
+
+
+def has_runner(name: str) -> bool:
+    n = (name or "").lower()
+    return n in LOCAL_RUNNERS or n in SCAN_RUNNERS
+
+
+def integration_of(t: dict) -> tuple[str, bool]:
+    """-> (integration level in words, is it executable by Tony?). Executable is strictly 'has a working runner'."""
+    name, tier = t["name"], t.get("tier", "info")
+    if tier in ("local", "scan"):
+        if has_runner(name):
+            return (INTEGRATION[tier], True)
+        return ("guided manual operation", False)        # a tier without a runner: not executed, handed over instead
+    if name in ISOLATED:
+        return ("isolated-lab (guided)", False)
+    if name in ADAPTER_CANDIDATES:
+        return ("specialized adapter needed", False)     # a real candidate for a future dedicated runner
+    return (INTEGRATION[tier], False)
+
+
+def registry(memory=None, inst: dict | None = None) -> dict:
+    """Every tool with its true status. Honest: 'catalogued' != 'executable'."""
+    inst = inst if inst is not None else installed()
+    rows, counts = [], {"fully integrated": 0, "supervised execution": 0, "guided manual operation": 0,
+                        "information-only": 0, "isolated-lab (guided)": 0, "specialized adapter needed": 0}
+    cur_names = {t["name"] for t in catalog()}
+    for t in (merged(memory) if memory is not None else catalog()):
+        level, execu = integration_of(t)
+        counts[level] = counts.get(level, 0) + 1
+        rows.append({"name": t["name"], "category": t["category"], "tier": t.get("tier", "info"),
+                     "integration": level, "executable": execu, "installed": t["name"] in inst,
+                     "catalogued": t["name"] in cur_names, "source": t.get("source", "curated")})
+    discovered = len(rows)
+    executable = sum(1 for r in rows if r["executable"])
+    return {"rows": rows, "counts": {
+        "discovered": discovered, "catalogued": sum(1 for r in rows if r["catalogued"]),
+        "installed": sum(1 for r in rows if r["installed"]), "executable": executable,
+        "fully_integrated": counts["fully integrated"], "supervised": counts["supervised execution"],
+        "guided": counts["guided manual operation"] + counts["isolated-lab (guided)"],
+        "information_only": counts["information-only"], "needs_adapter": counts["specialized adapter needed"],
+        "categories": len(CATEGORIES)}}
+
+
+def registry_report(memory=None, inst: dict | None = None) -> str:
+    c = registry(memory, inst)["counts"]
+    return ("Kali integration registry:\n"
+            f"- Tools known (catalogue + discovered on this machine): {c['discovered']}\n"
+            f"- In my curated catalogue (verified integration tier): {c['catalogued']}\n"
+            f"- Installed on this machine: {c['installed']}\n"
+            f"- Executable by Tony (have a working runner): {c['executable']}  "
+            f"(fully integrated {c['fully_integrated']} + supervised {c['supervised']})\n"
+            f"- Guided (you run them; offensive/manual): {c['guided']}\n"
+            f"- Information-only: {c['information_only']}\n"
+            f"- Would need a specialised adapter to run safely: {c['needs_adapter']}\n"
+            f"- Categories: {c['categories']}")
