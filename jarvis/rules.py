@@ -44,7 +44,7 @@ def add(memory, text: str) -> str:
     rows, tw = load(memory), _words(t)
     rows = [r for r in rows if len(tw & _words(r["text"])) / max(1, len(tw | _words(r["text"]))) < 0.8]
     rows.append({"id": (max([r.get("id", 0) for r in load(memory)] or [0]) + 1), "text": t,
-                 "at": time.strftime("%d %b %Y")})
+                 "at": time.strftime("%d %b %Y"), "t": time.time()})
     _save(memory, rows)
     return t
 

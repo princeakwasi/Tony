@@ -40,6 +40,15 @@ def confirm_timed(desc: str, seconds: float, ring: bool = True) -> bool | None:
     return fn(desc, seconds, ring)
 
 
+def ask_timed(question: str, options: list[str], seconds: float) -> str | None:
+    """Ask a question and wait at most `seconds` (no phone call about it). None = no answer in time, or nobody to ask."""
+    ch = _current.get()
+    if ch is None:
+        return None
+    fn = getattr(ch, "ask_timed", None)
+    return fn(question, options, seconds) if fn else ch.ask(question, options)
+
+
 def ask(question: str, options: list[str]) -> str | None:
     ch = _current.get()
     return ch.ask(question, options) if ch else None

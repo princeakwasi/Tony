@@ -89,6 +89,14 @@ class Runtime:
         self._start_share_retries()
         self._start_watchers()
         self._start_self_repair()
+        rv = self.app.cfg.get("review") or {}
+        if rv.get("enabled", True):                  # once a week: what I learned, what keeps failing, what's stale
+            from jarvis import review
+            job = DailyJob(rv.get("time", "18:30"),
+                           lambda: review.weekly(self.app, lambda t: self.say(t, alert=False, remember=True)),
+                           "~/.jarvis/review_checked")
+            job.start()
+            self._stoppers.append(job.stop)
         try:   # a Google sign-in link opened on this computer finishes by itself: say so in the chat
             from jarvis.integrations import google_auth
             from jarvis.skills.google_connect import connected_message

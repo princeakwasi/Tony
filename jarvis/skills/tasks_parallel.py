@@ -49,7 +49,9 @@ class TaskStatus(Skill):
     name = "task_status"
     description = "How the background tasks Tony is doing at the same time are going: running, waiting, done (results)."
     keywords = "tasks status how are my tasks going background progress running done what are you working on"
-    triggers = r"\b(how are|status of|progress (of|on)) (my |the |your )?(background )?tasks\b|\bwhat are you (working on|doing)\b"
+    triggers = (r"\b(how are|status of|progress (of|on)) (my |the |your )?(background )?tasks\b|\bwhat are you (working on|"
+                r"doing)\b|\b(background|running|parallel) tasks\b|\btasks (going|running|doing)\b")
+    trigger_only = True                 # 'what are my tasks' is the to-do list (list_tasks), not this
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
@@ -61,6 +63,7 @@ class StopTask(Skill):
     description = "Stop a background task Tony is doing (by its number or words from it), or all of them."
     keywords = "stop cancel task background abort halt"
     triggers = r"\b(stop|cancel|abort) (task|the task|all (the )?tasks|my tasks|background)\b"
+    trigger_only = True
     parameters = {"type": "object", "properties": {
         "which": {"type": "string", "description": "the task's number, words from it, or 'all'"}}}
 

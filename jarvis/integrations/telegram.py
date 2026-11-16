@@ -193,6 +193,14 @@ class TelegramChannel:
                 timer.cancel()
 
 
+    def ask_timed(self, question: str, options: list[str], seconds: float) -> str | None:
+        token = self.bot.new_pending(self.chat_id, "ask", options)
+        buttons = [[(o[:40], f"a:{token}:{i}")] for i, o in enumerate(options)] if options else None
+        self.bot.send(self.chat_id, f"❓ {question}" + ("\n(tap an option or type your answer)" if options else ""),
+                      buttons=buttons)
+        return self.bot.wait(token, default=None, timeout=seconds)
+
+
 CURRENT: "TelegramBot | None" = None   # the bot running in this process (one per process), for the telegram_status skill
 MAX_WRONG_PER_USER = 5                 # wrong /pair codes before that account is ignored
 MAX_WRONG_TOTAL = 20                   # wrong codes overall before a new code is made

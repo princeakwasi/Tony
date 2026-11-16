@@ -79,6 +79,10 @@ class JobChannel:
     def ask(self, question: str, options: list[str]):
         return self.inner.ask(self._tag(question), options) if self.inner else None
 
+    def ask_timed(self, question: str, options: list[str], seconds: float):
+        fn = getattr(self.inner, "ask_timed", None)
+        return fn(self._tag(question), options, seconds) if fn else self.ask(question, options)
+
     def send_file(self, path: str, caption: str = ""):
         fn = getattr(self.inner, "send_file", None)
         if fn is not None:

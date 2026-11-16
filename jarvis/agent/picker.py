@@ -31,7 +31,11 @@ PROMPT = ("You prepare a request for an assistant called Tony that controls the 
           " \"rule\": \"a standing instruction for ALL future requests, if the user gives one now ('from now on...', "
           "'always...', 'never...'), in their own words; otherwise empty\",\n"
           " \"meaning\": {{\"phrase\": \"a word or phrase of theirs\", \"means\": \"what they say it means\"}} ONLY if "
-          "the user explains in this message what one of their own phrases means; otherwise {{}}}}\n\nTOOLS:\n{catalogue}")
+          "the user explains in this message what one of their own phrases means; otherwise {{}},\n"
+          " \"unclear\": {{\"question\": \"one short question\", \"options\": [\"reading A\", \"reading B\"]}} ONLY if "
+          "the request is something to DO, could mean two clearly DIFFERENT actions, and doing the wrong one would "
+          "waste real work or change the wrong thing. Never for questions or chat, never when one reading is the "
+          "usual one, never to ask permission. Almost always {{}}}}\n\nTOOLS:\n{catalogue}")
 
 STOP = set("a an the to of in on at for and or my me you your it is are be do please tony sir then also with that this "
            "i so can could would will just now from into up out all any some".split())
@@ -94,7 +98,22 @@ def parse_picks(content: str, known: set[str]) -> list[str]:
     return out[:MAX_PICKS]
 
 
-EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}}   # relates "" = nobody could tell
+EMPTY = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}, "unclear": {}}
+
+
+def clear_question(u) -> dict:
+    """A usable clarifying question: one question, two or three short, different readings. Else {}."""
+    if not isinstance(u, dict):
+        return {}
+    q = " ".join(str(u.get("question") or "").split())[:200]
+    opts = []
+    for o in (u.get("options") or []) if isinstance(u.get("options"), list) else []:
+        o = " ".join(str(o).split())[:80]
+        if o and o.lower() not in [x.lower() for x in opts]:
+            opts.append(o)
+    if not q or not 2 <= len(opts) <= 3:
+        return {}
+    return {"question": q if q.endswith("?") else q + "?", "options": opts}
 
 
 def _role(router, role: str) -> str:
@@ -137,7 +156,8 @@ def understand(router, registry, user_text: str, recent: str = "", role: str = "
             "steps": own_words(d.get("steps"), source), "dont": own_words(d.get("dont"), source, 3),
             "relates": (rel if rel in ("continue", "correct") else "new") if active else "",
             "rule": " ".join(str(d.get("rule") or "").split())[:300],
-            "meaning": d.get("meaning") if isinstance(d.get("meaning"), dict) else {}}
+            "meaning": d.get("meaning") if isinstance(d.get("meaning"), dict) else {},
+            "unclear": clear_question(d.get("unclear"))}
 
 
 def pick(router, registry, user_text: str, recent: str = "", role: str = "utility") -> list[str]:

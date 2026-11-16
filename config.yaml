@@ -152,6 +152,8 @@ agent:
                                  # (the word-matching picker alone sometimes misses them, and Tony then says he can't)
   obey_check: true               # before replying, a second model compares what Tony did with what you told him;
                                  # a missed part or "did something else" is sent back to be done properly (once)
+  ask_when_unsure: true          # a request with two clearly different readings, where the wrong one would cost
+                                 # real work: ONE short question first (not when a lesson or your own words settle it)
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
   resume_summary_days: 30        # ...and always bring back the last conversation's summary, incl. what was still open
 
@@ -261,6 +263,10 @@ autonomy:                        # what Tony does when you don't answer (asleep,
   quiet_hours: ""                # e.g. "23:00-07:00": no phone calls about approvals in these hours
   never: []                      # more tools that must always wait for your yes (some are always on that list:
                                  #   deleting, commands, installing, shutting down, closing, emails, money)
+
+review:                          # once a week Tony tells you what he learned (lessons, your words, rules), what
+  enabled: true                  #   kept going wrong, and which remembered facts look out of date, so a wrong
+  time: "18:30"                  #   lesson doesn't stay unseen. Nothing new = no message.
 
 tasks:                           # Tony doing several things at once
   max_parallel: 3                # how many tasks run side by side (more wait their turn); each uses its own browser

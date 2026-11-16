@@ -92,6 +92,9 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Several things at once: start_tasks with each independent task as one full instruction in their words (it
   runs them side by side and each reports back). Then just say they've started: don't do them yourself too, and
   never split steps that depend on each other. 'How are my tasks going': task_status. 'Stop task 2': stop_task."""),
+    (frozenset({"about_me"}),
+     """- Questions about YOURSELF (can you do X, do you have a tool for Y, how does your Z work, how do you learn or
+  update): about_me, and answer only from what it returns. Never describe your own workings from imagination."""),
     (frozenset({"my_autonomy"}),
      """- What happens when they don't answer (asleep, away), and switching it: my_autonomy. Say exactly what it
   returns; some things always wait for a real yes, and you never promise otherwise."""),
@@ -178,7 +181,9 @@ def address_line(address_as: str) -> str:
 def memory_block(facts: list[dict], summary: str) -> str:
     parts = []
     if facts:
-        parts.append("What you know about the user (from long-term memory):\n" + "\n".join(f"- {f['text']}" for f in facts))
+        from jarvis.memory.freshness import note        # an old price/status/schedule is marked as possibly out of date
+        parts.append("What you know about the user (from long-term memory):\n"
+                     + "\n".join(f"- {f['text']}{note(f['text'], f.get('updated', ''))}" for f in facts))
     if summary:
         parts.append("Summary of earlier in this conversation:\n" + summary)
     return ("\n" + "\n\n".join(parts)) if parts else ""

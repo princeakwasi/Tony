@@ -363,6 +363,7 @@ class Agent:
         agent.smart_routing = bool(a.get("smart_routing", True))
         agent.smart_tools = bool(a.get("smart_tools", False))
         agent.obey_check = bool(a.get("obey_check", False))
+        agent.ask_when_unsure = bool(a.get("ask_when_unsure", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
         agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
@@ -528,7 +529,7 @@ class Agent:
         skills = self.registry.select(user_text, lean.get("top_k_skills", self.top_k), sticky=self.recent_skills)
         from jarvis import rules as standing
         from . import task as tasks
-        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}}
+        understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}, "unclear": {}}
         track = getattr(self, "track_task", True)        # a background task doesn't replace the conversation's task
         active = tasks.load(self.memory) if track else None   # what they last told Tony to do (kept across restarts)
         if getattr(self, "smart_tools", False) and not local_only:
@@ -582,6 +583,12 @@ class Agent:
             shared.task_text = task_text                 # builders and sub-jobs get the user's own words
         from jarvis import dictionary as words
         their_words = words.used_in(self.memory, user_text)   # 'the dashboard' = Blogger's stats page...
+        # two clearly different readings, and the wrong one would cost real work: ONE short question first
+        clarified = self._clarify(user_text, understood, relation, bool(taught or their_words))
+        if clarified:
+            task_text = f"{task_text}\n(They were asked “{clarified['question']}” and {clarified['how']}: {clarified['answer']})"
+            if shared is not None:
+                shared.task_text = task_text
         new_rule = standing.capture(self.memory, user_text, understood["rule"])
         if not new_rule:                                 # 'make it a rule': the rule Tony offered after repeated corrections
             agreed = learned.accept_proposal(self.memory, user_text)
@@ -609,6 +616,10 @@ class Agent:
             system += tasks.block(active, relation)
         system += learned.block(taught)                  # their earlier corrections of requests like this one
         system += words.block(their_words)               # what THEY mean by the phrases in this request
+        if clarified:
+            system += (f"\n\nBefore starting you asked them: “{clarified['question']}” They {clarified['how']}: "
+                       f"“{clarified['answer']}”. Do the request with exactly that meaning."
+                       + ("" if clarified["answered"] else " Start your reply by saying which meaning you assumed."))
         if understood["steps"] or understood["dont"]:    # the instruction as a checklist, in the user's own words
             from .picker import brief
             system += brief(understood["steps"], understood["dont"])
@@ -912,6 +923,12 @@ class Agent:
             log.debug("couldn't save the timing", exc_info=True)
         notes: list[str] = []
         fine = (verdict or {}).get("verdict") not in ("missing", "different")
+        if clarified and clarified["answered"] and ok_used and fine:    # their answer is kept: not asked twice
+            kept = learned.add(self.memory, user_text, f"By this I mean: {clarified['answer']}",
+                               [u for u in used if u in ok_used])
+            if kept:
+                notes.append(f"(Noted: next time you ask this, I'll take it to mean “{clarified['answer']}” without asking. "
+                             f"Say “forget lesson {kept['id']}” if that's wrong.)")
         if relation == "correct" and ok_used and answer and fine:
             # they corrected Tony and the second attempt did something: keep it, so it isn't needed twice
             lesson = learned.add(self.memory, active["asked"], user_text, [u for u in used if u in ok_used])
@@ -1072,6 +1089,36 @@ class Agent:
         return out
 
     # ------------------------------------------------------------------------
+    CLARIFY_WAIT = 180            # seconds to wait for the answer to a clarifying question
+    CLARIFY_GAP = 120             # never two clarifying questions within this many seconds
+
+    def _clarify(self, user_text: str, understood: dict, relation: str, already_known: bool) -> dict | None:
+        """Ask ONE short question when the request has two clearly different readings and the wrong one would cost
+        real work. Not when a lesson or the user's own words already settle it, not for follow-ups, not twice in a
+        row, not when there's nobody to ask. No answer in 3 minutes: the first (likeliest) reading, said openly."""
+        from jarvis import channels
+        u = understood.get("unclear") or {}
+        if (not getattr(self, "ask_when_unsure", False) or not u or relation != "new" or already_known
+                or not understood.get("steps") or channels.current() is None):
+            return None
+        try:
+            last = float(self.memory.kv_get("clarify:last", "0") or 0)
+        except (ValueError, AttributeError):
+            last = 0.0
+        if time.time() - last < self.CLARIFY_GAP:
+            return None
+        self.memory.kv_set("clarify:last", str(time.time()))
+        activity.info("turn: the request could mean two things; asking: %s %s", u["question"], u["options"])
+        got = channels.ask_timed(u["question"], u["options"], self.CLARIFY_WAIT)
+        got = " ".join(str(got or "").split())[:200]
+        if got:
+            m = re.fullmatch(r"\W*(\d)\W*", got)                       # '1' / '2' typed instead of tapping
+            if m and 1 <= int(m.group(1)) <= len(u["options"]):
+                got = u["options"][int(m.group(1)) - 1]
+            return {"question": u["question"], "answer": got, "answered": True, "how": "answered"}
+        return {"question": u["question"], "answer": u["options"][0], "answered": False,
+                "how": "didn't answer in 3 minutes, so take the likeliest meaning"}
+
     def _approve(self, name: str, args: dict, desc: str) -> bool:
         """Ask the user. With their 'go ahead when I don't answer' setting, an ordinary action that gets NO answer
         within the set time goes ahead (and the reply says so); anything on the never-list waits for a real yes."""

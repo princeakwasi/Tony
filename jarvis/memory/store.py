@@ -215,7 +215,8 @@ class MemoryStore:
             if s >= threshold:
                 scored.append((s, f))
         scored.sort(key=lambda x: x[0], reverse=True)
-        return [{"id": f["id"], "text": f["text"], "score": round(s, 3)} for s, f in scored[:k]]
+        return [{"id": f["id"], "text": f["text"], "score": round(s, 3), "updated": f.get("updated", "")}
+                for s, f in scored[:k]]
 
     def supersede_facts(self, old_ids: list[int], new_text: str, source: str = "auto") -> int:
         """Replace one or more facts with a corrected one: the old facts are kept but marked inactive (history),
@@ -278,7 +279,8 @@ class MemoryStore:
                 if s > 0:
                     scored.append((s, f))
         scored.sort(key=lambda x: x[0], reverse=True)
-        return [{"id": f["id"], "text": f["text"], "score": round(s, 3)} for s, f in scored[:k]]
+        return [{"id": f["id"], "text": f["text"], "score": round(s, 3), "updated": f.get("updated", "")}
+                for s, f in scored[:k]]
 
     def list_facts(self, include_inactive: bool = False) -> list[dict[str, Any]]:
         where = "" if include_inactive else " WHERE active=1"

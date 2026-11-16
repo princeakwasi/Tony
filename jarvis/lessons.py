@@ -80,7 +80,7 @@ def add(memory, asked: str, correction: str, tools: list[str], source: str = "us
     old = [r for r in rows if same(r)]
     count = max([r.get("count", 1) for r in old] or [0]) + 1
     row = {"id": max([r.get("id", 0) for r in rows] or [0]) + 1, "asked": asked, "correction": correction,
-           "tools": list(dict.fromkeys(tools))[:6], "at": time.strftime("%d %b %Y"), "source": source, "count": count,
+           "tools": list(dict.fromkeys(tools))[:6], "at": time.strftime("%d %b %Y"), "t": time.time(), "source": source, "count": count,
            "vec": _vec(memory, asked)}                  # so a differently worded request still finds it
     rows = [r for r in rows if r not in old] + [row]
     mine = [r for r in rows if r.get("source", "user") != "user"]

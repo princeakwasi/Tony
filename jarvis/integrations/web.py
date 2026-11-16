@@ -89,6 +89,9 @@ class WebChannel:
     def ask(self, question: str, options: list[str]) -> str | None:
         return self._await({"kind": "ask", "text": question, "options": options})
 
+    def ask_timed(self, question: str, options: list[str], seconds: float) -> str | None:
+        return self._await({"kind": "ask", "text": question, "options": options}, timeout=seconds)
+
 
 class WebOutput:
     """Messages Tony starts himself (morning brief, reminders, deadline warnings, blog drafts), kept for the browser

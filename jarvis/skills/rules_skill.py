@@ -84,3 +84,56 @@ class MyWords(Skill):
         if action == "explain" or phrase:
             return dictionary.describe(mem, phrase) + "\n(Tell the user this as it is.)"
         return dictionary.describe(mem) + "\n(Tell the user this as it is.)"
+
+
+class LearningReview(Skill):
+    name = "learning_review"
+    description = ("What Tony LEARNED this week: new lessons from the user's corrections and from his own mistakes, new "
+                   "words, new rules, what kept going wrong, and remembered facts that may be out of date, each with "
+                   "how to remove it. He also sends this by himself once a week.")
+    keywords = "weekly review what did you learn this week learned lately mistakes summary learning report"
+    direct = (r"\b(weekly|this week'?s?) (review|learning|lessons)\b|\bwhat (did|have) you learn(ed|t)? (this|last) week\b|"
+              r"\blearning (review|report)\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis import review
+        return review.build(self.ctx.memory) or ("Nothing new this week: no corrections, no mistakes I caught, no new "
+                                                 "words or rules, and nothing I remember looks out of date.")
+
+
+class AboutMe(Skill):
+    name = "about_me"
+    description = ("Facts about TONY HIMSELF, from his real tools and the explanations in his own parts: action='can' "
+                   "(with `about`: can he do this? which tools do it), 'how' (how one of his features works: watching "
+                   "pages, self-repair, updates, learning, approvals...), 'manual' (the whole manual as "
+                   "a file sent to the user). Use for 'are you able to…', 'do you have a tool for…', 'how does your … "
+                   "work', 'how do you learn/update/decide'. Answer ONLY from what it returns.")
+    keywords = ("are you able can you do do you have a tool ability how does your work how do you learn update decide "
+                "remember your manual about yourself explain yourself features")
+    triggers = (r"\bare you able to\b|\bdo you have (a|an|the|any) (tool|ability|feature|way|skill)\b|\byour manual\b|"
+                r"\bhow do(es)? (your|you) .{0,60}\b(work|learn|update|decide|remember|check|fix|watch|choose)\b|"
+                r"\bhow do you (work|learn|update|decide|remember)\b|\bexplain (yourself|how you)\b|\babout yourself\b")
+    parameters = {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["can", "how", "manual"], "default": "can"},
+        "about": {"type": "string", "description": "what they ask about, in their words"}}}
+
+    def run(self, action: str = "can", about: str = "") -> str:
+        from jarvis import selfknowledge as sk
+        reg = self.ctx.registry
+        if reg is None:
+            raise SkillError("I can't look at my own tools right now")
+        about = about or getattr(self.ctx, "user_text", "")
+        if action == "manual":
+            from jarvis import channels
+            from jarvis.config import expand
+            folder = expand((self.ctx.config or {}).get("python", {}).get("workdir", "~/jarvis-workspace")) / "reports"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / "Tony-manual.txt"
+            path.write_text(sk.manual(reg), encoding="utf-8")
+            where = channels.send_file(str(path), "Tony's manual: how each part of me works, and every tool")
+            return (f"I've sent you my manual on {where}." if where else f"My manual is saved at {path}.") + \
+                   " It's made from my real tools and parts, so it's current as of now."
+        if action == "how":
+            return sk.how(about) + "\n(Answer only from this; say so if it doesn't cover what they asked.)"
+        return sk.can(reg, about) + "\n(Answer only from this. If a tool is listed, you CAN: offer to do it or do it.)"
