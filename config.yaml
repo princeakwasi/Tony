@@ -268,6 +268,9 @@ kali:                            # Tony's knowledge of the Kali Linux security t
   enabled: true                  # browse/search/recommend/describe (information); install with approval; run only the
                                  #   safe subset — local checks of your own machine, or scans of a target you register
                                  #   as yours (say 'my network is 192.168.1.0/24'). Offensive tools are guided, never run.
+  auto_sync: true                # once a day, refresh the tool catalogue from this machine's Kali repos and mention
+                                 #   genuinely new tools (added as information-only; nothing gains execution)
+  sync_time: "07:40"
 
 review:                          # once a week Tony tells you what he learned (lessons, your words, rules), what
   enabled: true                  #   kept going wrong, and which remembered facts look out of date, so a wrong

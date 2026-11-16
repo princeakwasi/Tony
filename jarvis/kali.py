@@ -85,7 +85,7 @@ _C: list[tuple] = [
     ("binwalk", "binwalk", "Reverse Engineering", "local", "Finds and extracts embedded files/firmware in a file you give."),
     # Exploitation Frameworks
     ("metasploit", "metasploit-framework", "Exploitation Frameworks", "guided", "The Metasploit exploitation framework.", "launches real exploits; authorised targets only"),
-    ("searchsploit", "exploitdb", "Exploitation Frameworks", "guided", "Searches the local Exploit-DB archive offline (run: searchsploit <term>)."),
+    ("searchsploit", "exploitdb", "Exploitation Frameworks", "local", "Searches the local Exploit-DB archive offline for a keyword."),
     ("beef-xss", "beef-xss", "Exploitation Frameworks", "guided", "Browser-exploitation framework.", "hooks and attacks browsers"),
     ("armitage", "armitage", "Exploitation Frameworks", "info", "GUI front-end for Metasploit."),
     # Sniffing & Spoofing
@@ -266,6 +266,16 @@ RECOMMEND = {
     "cloud": ["prowler", "scoutsuite"], "domain": ["amass", "sublist3r", "theharvester", "dnsrecon"],
     "osint": ["theharvester", "amass", "spiderfoot"], "subdomain": ["amass", "sublist3r"],
     "sql": ["sqlmap"], "exploit": ["searchsploit", "metasploit"], "wordpress": ["wpscan"],
+    "port": ["nmap"], "service": ["nmap"], "ssl": ["sslscan"], "tls": ["sslscan"], "certificate": ["sslscan"],
+    "firewall": ["wafw00f"], "waf": ["wafw00f"], "smb": ["enum4linux"], "share": ["enum4linux"],
+    "dns": ["dnsrecon", "dnsenum"], "antivirus": ["clamav"], "virus": ["clamav"], "scan file": ["clamav", "yara"],
+    "image": ["exiftool", "binwalk"], "firmware": ["binwalk"], "photo": ["exiftool"], "exif": ["exiftool"],
+    "vulnerab": ["nikto", "nuclei", "lynis"], "web server": ["whatweb", "nikto", "httpx"], "directory": ["gobuster", "feroxbuster"],
+    "brute": ["hydra", "gobuster"], "login": ["hydra"], "crack": ["hashcat", "john"],
+    "database": ["sqlmap"], "mobile": ["mobsf"], "android": ["apktool", "jadx"], "bluetooth": ["btscanner"],
+    "cloud audit": ["prowler", "scoutsuite"], "docker": ["trivy", "dockle"], "vulnerability scan": ["nikto", "nuclei", "lynis"],
+    "reverse": ["ghidra", "radare2"], "binary": ["binwalk", "radare2"], "packet": ["tcpdump", "wireshark"],
+    "capture": ["tcpdump", "wireshark"], "mitm": ["bettercap"], "sniff": ["tcpdump", "bettercap"],
 }
 
 
@@ -566,3 +576,132 @@ def registry_report(memory=None, inst: dict | None = None) -> str:
             f"- Information-only: {c['information_only']}\n"
             f"- Would need a specialised adapter to run safely: {c['needs_adapter']}\n"
             f"- Categories: {c['categories']}")
+
+
+# ---- expansion: a safe offline adapter, dependency/health checks, execution history, auto-sync -------------------
+import os as _os
+import time as _time
+
+
+def _safe_terms(q: str) -> list[str]:
+    return [w for w in re.findall(r"[\w.+-]{1,40}", q or "")][:6]
+
+
+LOCAL_RUNNERS["searchsploit"] = (lambda q: ["searchsploit", "--colour", *(_safe_terms(q) or ["-h"])], 60, True)
+
+
+def depends(name: str, run=None) -> list[str]:
+    """A catalogue tool's apt dependencies (real on a Debian/Kali box)."""
+    t = get(name)
+    if t is None:
+        return []
+    code, text = _run(["apt-cache", "depends", "--no-recommends", "--no-suggests", t["package"]], runner=run, timeout=20)
+    if code != 0:
+        return []
+    return [m.group(1) for line in text.splitlines() for m in [re.match(r"\s*Depends:\s*([a-z0-9][a-z0-9.+-]+)", line)] if m]
+
+
+def health(which=None, exists=None) -> dict:
+    """Integration health of every tool Tony is wired to run: is the binary installed, and are its concrete
+    dependencies (a wordlist, Exploit-DB) present? -> {ok, not_installed, broken}. Runs on the real machine."""
+    which = which or shutil.which
+    exists = exists or _os.path.exists
+    ok, not_installed, broken = [], [], []
+    for t in catalog():
+        n = t["name"]
+        if not has_runner(n):
+            continue
+        if not (which(n) or which(t["package"])):
+            not_installed.append(n)
+            continue
+        needs_wl = n in SCAN_RUNNERS and SCAN_RUNNERS[n][2]
+        if needs_wl and not exists(WORDLIST):
+            broken.append({"tool": n, "why": f"needs a wordlist at {WORDLIST} — sudo apt-get install wordlists"})
+            continue
+        if n == "searchsploit" and not (exists("/usr/share/exploitdb") or exists("/opt/exploitdb")):
+            broken.append({"tool": n, "why": "the Exploit-DB archive isn't present — sudo apt-get install exploitdb"})
+            continue
+        ok.append(n)
+    return {"ok": sorted(ok), "not_installed": sorted(not_installed), "broken": broken}
+
+
+def health_report(which=None, exists=None) -> str:
+    h = health(which, exists)
+    lines = [f"Integration health: {len(h['ok'])} working, {len(h['not_installed'])} not installed, "
+             f"{len(h['broken'])} broken."]
+    if h["ok"]:
+        lines.append("Working now: " + ", ".join(h["ok"]))
+    if h["not_installed"]:
+        lines.append("Wired but not installed (say 'install <tool>'): " + ", ".join(h["not_installed"]))
+    for b in h["broken"]:
+        lines.append(f"Broken — {b['tool']}: {b['why']}")
+    return "\n".join(lines)
+
+
+def verified_executable(which=None, exists=None) -> set[str]:
+    """Tools that aren't just wired but actually WORK here (point 9: never call a tool executable unless it works)."""
+    return set(health(which, exists)["ok"])
+
+
+# ---- execution history -------------------------------------------------------------------------------------------
+HIST_KEY = "kali:history"
+
+
+def log_run(memory, tool: str, target: str, ok: bool, cmd: str = "", kind: str = "run") -> None:
+    if memory is None:
+        return
+    try:
+        rows = json.loads(memory.kv_get(HIST_KEY, "[]") or "[]")
+    except (ValueError, AttributeError):
+        rows = []
+    rows = (rows + [{"at": _time.strftime("%d %b %H:%M"), "tool": tool, "target": target[:80], "ok": bool(ok),
+                     "kind": kind}])[-60:]
+    memory.kv_set(HIST_KEY, json.dumps(rows, ensure_ascii=False))
+
+
+def history_text(memory, limit: int = 15) -> str:
+    try:
+        rows = json.loads(memory.kv_get(HIST_KEY, "[]") or "[]")
+    except (ValueError, AttributeError):
+        rows = []
+    if not rows:
+        return "I haven't run any security tools yet."
+    mark = {True: "✓", False: "✗"}
+    return "Recent security-tool runs:\n" + "\n".join(
+        f"- [{r['at']}] {r['tool']} {r.get('target') or ''} {mark.get(r['ok'], '·')}".rstrip() for r in rows[-limit:][::-1])
+
+
+# ---- automatic catalogue synchronisation -------------------------------------------------------------------------
+def sync(app, say, now=None) -> bool:
+    """Refresh the discovered catalogue from the Kali repos when it's stale, and mention genuinely new tools.
+    Safe everywhere: on a non-Kali machine discovery returns nothing and this does nothing. -> did it refresh?"""
+    cfg = (getattr(app, "cfg", {}) or {}).get("kali") or {}
+    mem = getattr(app, "memory", None)
+    if mem is None or not cfg.get("enabled", True) or not cfg.get("auto_sync", True):
+        return False
+    if load_discovered(mem) and not discovered_stale(mem):
+        return False
+    try:
+        rows = discover_catalog(with_desc=False)
+    except Exception:
+        return False
+    if not rows:
+        return False
+    before = {r["package"] for r in load_discovered(mem)}
+    save_discovered(mem, rows)
+    new = [r["name"] for r in rows if r["package"] not in before]
+    if before and new:
+        say(f"🧰 Kali catalogue synced: {len(new)} new tool(s) available — {', '.join(new[:15])}"
+            + ("…" if len(new) > 15 else "") + ". I've added them as information-only.")
+    return True
+
+
+def verify_report(memory=None, which=None, exists=None) -> str:
+    """The real verification, run ON the machine: discovery + registry + health together."""
+    inst = installed(which=which) if which else installed()
+    reg = registry_report(memory, inst)
+    hea = health_report(which, exists)
+    disc = load_discovered(memory) if memory is not None else []
+    disc_line = (f"\nLive discovery cache: {len(disc)} tools from this machine's Kali repos"
+                 + (" (run 'discover kali tools' to refresh)" if not disc else "")) if memory is not None else ""
+    return reg + "\n\n" + hea + disc_line

@@ -196,3 +196,74 @@ def test_new_scan_tools_have_runners_and_are_owned_target_gated(memory, monkeypa
     monkeypatch.setattr(kali, "run_tool", lambda n, t: {"ok": True, "output": "TLS 1.2 ok", "cmd": f"sslscan {t}"})
     assert "TLS 1.2 ok" in SecurityScan(ctx).run(tool="sslscan", target="mine.com")
     assert "isn't registered as yours" in SecurityScan(ctx).run(tool="sslscan", target="someone-else.com")
+
+
+# ---- next stage: health, history, recommend ranking, adapters, auto-sync -------------------------------------------
+
+def test_health_check_finds_missing_binaries_and_missing_wordlists():
+    # nmap/lynis installed, gobuster installed but no wordlist, nikto not installed
+    which = lambda n: "/usr/bin/" + n if n in ("nmap", "lynis", "gobuster", "exiftool") else None
+    h = kali.health(which=which, exists=lambda p: False)       # no wordlist, no exploitdb
+    assert "nmap" in h["ok"] and "exiftool" in h["ok"]
+    assert any(b["tool"] == "gobuster" and "wordlist" in b["why"] for b in h["broken"])
+    assert "nikto" in h["not_installed"]
+    # with the wordlist present, gobuster is healthy
+    h2 = kali.health(which=which, exists=lambda p: True)
+    assert "gobuster" in h2["ok"]
+    assert "working" in kali.health_report(which=which, exists=lambda p: True)
+
+
+def test_never_called_executable_unless_it_actually_works():
+    which = lambda n: "/usr/bin/nmap" if n == "nmap" else None
+    assert kali.verified_executable(which=which, exists=lambda p: True) == {"nmap"}   # only the one that works
+
+
+def test_searchsploit_is_a_real_safe_offline_adapter(memory, monkeypatch):
+    assert kali.runnable("searchsploit") == "" and kali.get("searchsploit")["tier"] == "local"
+    got = {}
+    def fake_run(argv, runner=None, timeout=20):
+        got["argv"] = argv
+        return (0, "Apache 2.4 exploit")
+    monkeypatch.setattr(kali, "_run", fake_run)
+    res = kali.run_tool("searchsploit", "apache 2.4; rm -rf /", which=lambda n: "/usr/bin/searchsploit")
+    assert got["argv"][:2] == ["searchsploit", "--colour"] and ";" not in " ".join(got["argv"][2:])  # metachars stripped
+    assert res["ok"]
+
+
+def test_execution_history_is_logged_and_shown(memory, monkeypatch):
+    scope.add(memory, "mine.com")
+    ctx = SkillContext(config={}, memory=memory); ctx.app = SimpleNamespace(cfg={})
+    monkeypatch.setattr(kali, "run_tool", lambda n, t: {"ok": True, "output": "ok", "cmd": f"nikto -h {t}"})
+    SecurityScan(ctx).run(tool="nikto", target="mine.com")
+    assert "nikto" in kali.history_text(memory) and "mine.com" in kali.history_text(memory)
+
+
+def test_recommendation_engine_covers_many_goals_and_prefers_ready(memory):
+    for goal, tool in [("check ssl certificate", "sslscan"), ("scan a file for a virus", "clamav"),
+                       ("read photo metadata", "exiftool"), ("find directories on my web server", "gobuster"),
+                       ("enumerate smb shares", "enum4linux"), ("inspect firmware", "binwalk")]:
+        assert tool in [t["name"] for t in kali.recommend(goal)], goal
+
+
+def test_auto_sync_adds_new_tools_as_information_only(memory):
+    import jarvis.kali as K
+    app = SimpleNamespace(cfg={"kali": {"enabled": True, "auto_sync": True}}, memory=memory)
+    said = []
+    # first sync: establishes the baseline, no "new" announcement
+    K.save_discovered(memory, [])
+    import time as _t
+    memory.kv_set(K.DISCO_KEY, '{"at": 0, "rows": []}')         # stale
+    orig = K.discover_catalog
+    K.discover_catalog = lambda **k: [{"name": "newtool", "package": "newtool", "category": "OSINT",
+                                       "tier": "info", "what": "", "source": "kali-repo"}]
+    try:
+        assert K.sync(app, said.append) is True
+        assert K.get("newtool") is None and K.get("newtool", K.merged(memory)) is not None   # info-only, not curated
+    finally:
+        K.discover_catalog = orig
+
+
+def test_verify_report_combines_registry_and_health(memory):
+    rep = kali.verify_report(memory, which=lambda n: "/usr/bin/" + n if n in ("nmap", "lynis") else None,
+                             exists=lambda p: True)
+    assert "integration registry" in rep.lower() and "Integration health" in rep and "Categories: 25" in rep

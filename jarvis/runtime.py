@@ -89,6 +89,14 @@ class Runtime:
         self._start_share_retries()
         self._start_watchers()
         self._start_self_repair()
+        kc = self.app.cfg.get("kali") or {}
+        if kc.get("enabled", True) and kc.get("auto_sync", True):
+            from jarvis import kali
+            job = DailyJob(kc.get("sync_time", "07:40"),
+                           lambda: kali.sync(self.app, lambda t: self.say(t, alert=False, remember=True)),
+                           "~/.jarvis/kali_synced")
+            job.start()
+            self._stoppers.append(job.stop)
         rv = self.app.cfg.get("review") or {}
         if rv.get("enabled", True):                  # once a week: what I learned, what keeps failing, what's stale
             from jarvis import review

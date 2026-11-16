@@ -27,7 +27,8 @@ class KaliCatalog(Skill):
                 r"\bwhich tool.{0,30}\b(analy[sz]e|audit|scan|investigate|inspect|test)\b|\bwhat tools are installed\b")
     parameters = {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["list", "installed", "missing", "category", "search", "recommend",
-                                              "describe", "discover", "registry"], "default": "list"},
+                                              "describe", "discover", "registry", "health", "history",
+                                              "verify"], "default": "list"},
         "query": {"type": "string", "description": "the search text, category, goal or tool name for the action"}}}
 
     def _installed(self):
@@ -57,6 +58,12 @@ class KaliCatalog(Skill):
                     f"won't run a tool until it's given a verified integration tier). {kali.registry_report(self.ctx.memory, inst)}")
         if action == "registry":
             return kali.registry_report(self.ctx.memory, inst) + "\n(Tell the user this as it is.)"
+        if action == "health":
+            return kali.health_report() + "\n(Tell the user this as it is.)"
+        if action == "history":
+            return kali.history_text(self.ctx.memory)
+        if action == "verify":
+            return kali.verify_report(self.ctx.memory) + "\n(Give the user this whole report as it is.)"
         if action == "installed":
             if not inst:
                 return "None of the catalogued Kali tools are installed on this machine yet."
@@ -86,11 +93,12 @@ class KaliCatalog(Skill):
             if not hits:
                 return (f"I don't have a set recommendation for “{query}”. Try 'search kali tools {query}', or name "
                         "the area (network, website, malware, wireless, forensics, passwords, system, container).")
+            working = kali.verified_executable()
+            hits.sort(key=lambda t: (t["name"] not in inst, t["name"] not in working))
             lines = [f"For “{query}” I'd use:"]
             for t in hits[:6]:
-                tag = "✓installed" if t["name"] in inst else "not installed"
-                how = kali.TIERS[t["tier"]]
-                lines.append(f"- {t['name']} ({tag}): {t['what']} — {how}.")
+                tag = ("✓ ready" if t["name"] in working else "✓ installed" if t["name"] in inst else "not installed")
+                lines.append(f"- {t['name']} ({tag}): {t['what']} — {kali.TIERS[t['tier']]}.")
             return "\n".join(lines) + "\n(Tell the user this; don't run anything unless they ask.)"
         if action == "describe":
             return kali.describe(query, inst, pool)
@@ -189,6 +197,7 @@ class SecurityScan(Skill):
             raise SkillError(f"couldn't run {t['name']}: {e}") from e
         if res.get("error"):
             return res["error"]
+        kali.log_run(self.ctx.memory, t["name"], target, res.get("ok", False), res.get("cmd", ""))
         head = f"Ran: {res['cmd']}\n\n"
         body = res["output"]
         return head + body + "\n\n(Give the user the findings from this output as they are; don't invent any.)"
