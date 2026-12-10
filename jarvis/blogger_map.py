@@ -31,6 +31,14 @@ SECTIONS: list[tuple[str, str, str]] = [
 
 SECTION_URL = re.compile(r"^https://www\.blogger\.com/(?:u/\d+/)?blog/(?!post/|page/)((?:[a-z-]+/)+)(\d+)/?(?:[?#].*)?$", re.I)
 EDITOR = re.compile(r"/(post|page)/(edit|create|new)\b|/(edit|create)\b", re.I)
+# a control that STARTS a new post/page (clicking it opens an empty editor and does nothing useful)
+CREATE_CTRL = re.compile(r"^\W*(\+\s*)?(new|create|compose|start|add)\b|\bnew (post|page|entry|story|article|item)\b", re.I)
+# the user actually asking to create something (only then may a create control be clicked)
+WANTS_CREATE = re.compile(r"\b(new|create|compose|start a|add a|write a|draft a|make a) \b|\bnew (post|page|entry)\b", re.I)
+
+
+def is_create_control(label: str) -> bool:
+    return bool(CREATE_CTRL.search(label or ""))
 
 
 def is_section_url(url: str, bid: str) -> bool:
@@ -211,12 +219,18 @@ def match_control(elements: list, target: str) -> tuple[str, str] | None:
         except (IndexError, TypeError):
             continue
     tw = _words(t)
+    wants_create = bool(WANTS_CREATE.search(t)) or "new" in tw or "create" in tw
     for i, test in enumerate((lambda l: l == t, lambda l: l.startswith(t), lambda l: t in l,
                               lambda l: bool(tw) and tw <= _words(l))):
         for n, label, kind in rows:
             if kind == "menu" and i:      # a closed list of choices only 'contains' the words: it must be opened first
                 continue
-            if label and test(" ".join(label.lower().split())):
+            norm = " ".join(label.lower().split())
+            # never fuzzy-match the 'New post'/'Create' button (opening an empty editor does nothing the user wanted),
+            # unless they explicitly asked to create — or named it exactly
+            if not wants_create and is_create_control(label) and not (i == 0 and norm == t):
+                continue
+            if label and test(norm):
                 return n, label
     return None
 

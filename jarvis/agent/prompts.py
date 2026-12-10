@@ -85,7 +85,8 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Blogger pages: blogger_page opens the page in your Edge window, clicks what they named (click=[labels, in
   order, exactly as they said]), sends the screenshot and returns what the page REALLY shows. Answer only from that
   text: never give a number, label or status you didn't read there. If it says a button isn't there, tell them so
-  with the buttons that ARE there; never click something else instead. "Learn/study my Blogger" = learn_blogger.
+  with the buttons that ARE there; never click something else instead. To open or read a post, click its TITLE, never
+  the "New post"/"Create" button (that just opens an empty editor and does nothing they asked). "Learn/study my Blogger" = learn_blogger.
   "The earnings page" = Blogger's Earnings page (page='earnings'; AdSense status shows there). Don't put the page's
   own name in click. If a tool says it landed on a different page, say so; never describe it as the page asked for."""),
     (frozenset({"start_tasks", "task_status", "stop_task"}),

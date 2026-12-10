@@ -152,3 +152,51 @@ def test_reconnect_gives_up_with_a_clear_message(tmp_path):
     with _pytest.raises(BrowserError) as e:
         B()._call(lambda p: p)
     assert "didn't fix it after several tries" in str(e.value) and "restart Edge" in str(e.value)
+
+
+# ---- 'clicking New post by mistake' — a target with 'post' must not hit the New-post button --------------------------
+
+def test_new_post_button_is_not_clicked_by_mistake():
+    from jarvis import blogger_map as bm
+    els = [[1, "button", "New post", ""], [2, "link", "Posts", "/blog/posts/1"],
+           [3, "link", "My holiday post", "/blog/post/edit/1/9"], [4, "button", "Published (35)", ""]]
+    # things that used to fuzzy-match 'New post' now resolve to a real target or to nothing (honest), never New post
+    assert bm.match_control(els, "post") == ("2", "Posts")
+    assert bm.match_control(els, "posts") == ("2", "Posts")
+    assert bm.match_control(els, "my post") == ("3", "My holiday post")
+    assert bm.match_control(els, "open my latest post") is None        # not found, rather than opening the editor
+    assert bm.match_control(els, "published") == ("4", "Published (35)")
+    # only an explicit create request may click it
+    assert bm.match_control(els, "New post") == ("1", "New post")
+    assert bm.is_create_control("New post") and bm.is_create_control("+ New") and not bm.is_create_control("Posts")
+
+
+def test_blogger_page_reports_instead_of_clicking_new_post(memory, monkeypatch):
+    import jarvis.skills.blogger_site as site
+    from jarvis.skills.blogger_site import BloggerPage
+    from jarvis.skills.base import SkillError
+    monkeypatch.setattr(site, "_sleep", lambda s: None)
+    BID = "1"
+    clicks = []
+
+    class B:
+        def open_in_tab(self, url, reuse="", front=True, wait_ms=0):
+            self.cur = {"url": f"https://www.blogger.com/blog/posts/{BID}", "title": "Posts",
+                        "text": "All (40)", "elements": [[1, "button", "New post", ""], [2, "button", "Drafts (5)", ""]]}
+            return self.cur
+        def read(self):
+            return self.cur
+        def click(self, n):
+            clicks.append(n)
+            return self.cur
+        def screenshot(self, path):
+            open(path, "wb").write(b"PNG")
+    ctx = SkillContext(config={"blog": {"blogger_blog_id": BID}, "browser": {"mode": "edge"},
+                              "python": {"workdir": "/tmp/tw"}}, memory=memory)
+    ctx._browser = B()
+    import jarvis.blogger_map as bm
+    bm.save(memory, {"blog_id": BID, "pages": {"posts": {"url": f"https://www.blogger.com/blog/posts/{BID}",
+                                                         "aka": "", "title": "Posts"}}})
+    with pytest.raises(SkillError) as e:
+        BloggerPage(ctx).run(page="posts", click=["the post"])         # 'the post' must NOT click 'New post'
+    assert "no button or link called 'the post'" in str(e.value) and clicks == []
