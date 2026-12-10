@@ -154,3 +154,76 @@ def test_speaker_uses_configured_name():
     s = Speaker({"assistant": {"name": "Tony"}, "voice": {"speak": True}}, run=lambda cmd, **kw: ran.append(cmd), system="Darwin")
     s.say_blocking("Try jarvis set voice.pitch 0.7")
     assert "Tony" in ran[0][-1] and "jarvis" not in ran[0][-1].lower()
+
+
+# ---- the Piper (natural / 'Jarvis') voice, with fallback to the OS voice ----------------------------------------
+
+def test_prefer_piper_only_for_explicit_piper():
+    from jarvis import speech_out as so
+    assert so._prefer_piper({"engine": "piper"}) is True
+    assert so._prefer_piper({"engine": "auto"}) is False
+    assert so._prefer_piper({}) is False
+    assert so._os_engine("piper") == "auto" and so._os_engine("auto") == "auto"
+    assert so._os_engine("windows") == "windows"
+
+
+def test_wav_player_per_os(monkeypatch):
+    from jarvis import speech_out as so
+    assert so._wav_player("/t/a.wav", "Darwin") == ["afplay", "/t/a.wav"]
+    win = so._wav_player("/t/a.wav", "Windows")
+    assert win[0] == "powershell" and "SoundPlayer" in win[-1]
+    monkeypatch.setattr(so.shutil, "which", lambda n: "/usr/bin/aplay" if n == "aplay" else None)
+    assert so._wav_player("/t/a.wav", "Linux") == ["/usr/bin/aplay", "/t/a.wav"]
+    monkeypatch.setattr(so.shutil, "which", lambda n: None)
+    assert so._wav_player("/t/a.wav", "Linux") is None
+
+
+def test_speaker_uses_piper_then_plays_the_wav(monkeypatch):
+    from jarvis import piper_voice, speech_out as so
+    monkeypatch.setattr(piper_voice, "synthesize_wav",
+                        lambda text, out, voice=None, run=None, **k: (open(out, "wb").write(b"RIFF") or True))
+    ran = []
+    sp = so.Speaker({"voice": {"speak": True, "engine": "piper"}}, run=lambda cmd, **k: ran.append(cmd),
+                    system="Darwin")
+    sp.speak("Hello sir")
+    for _ in range(100):
+        if ran:
+            break
+        time.sleep(0.01)
+    sp.stop()
+    assert ran and ran[0][0] == "afplay"                 # played the Piper WAV, not `say`
+
+
+def test_speaker_falls_back_to_os_voice_when_piper_fails(monkeypatch):
+    from jarvis import piper_voice, speech_out as so
+    monkeypatch.setattr(piper_voice, "synthesize_wav", lambda *a, **k: False)
+    ran = []
+    sp = so.Speaker({"voice": {"speak": True, "engine": "piper"}}, run=lambda cmd, **k: ran.append(cmd),
+                    system="Darwin")
+    sp.speak("Hello sir")
+    for _ in range(100):
+        if ran:
+            break
+        time.sleep(0.01)
+    sp.stop()
+    assert ran and ran[0][0] == "say"                    # fell back to the computer's own voice
+
+
+def test_to_voice_ogg_uses_piper_when_selected(monkeypatch, tmp_path):
+    from jarvis import piper_voice, speech_out as so
+    monkeypatch.setattr(so.shutil, "which", lambda n: "/usr/bin/ffmpeg" if n == "ffmpeg" else None)
+    used = {}
+
+    def fake_synth(text, out, voice=None, run=None, **k):
+        used["piper"] = True
+        open(out, "wb").write(b"RIFFfake")
+        return True
+
+    monkeypatch.setattr(piper_voice, "synthesize_wav", fake_synth)
+
+    def run(cmd, **k):
+        if cmd and cmd[0] == "ffmpeg":
+            open(cmd[-1], "wb").write(b"OggS")
+
+    ok = so.to_voice_ogg("Hello sir", str(tmp_path / "v.ogg"), system="Linux", engine="piper", run=run)
+    assert ok and used.get("piper")

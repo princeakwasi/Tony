@@ -1,8 +1,15 @@
-"""Text-to-speech so Tony can talk back, using each OS's built-in voice — free, offline, no downloads:
-macOS `say`, Windows SAPI via PowerShell, Linux espeak-ng/espeak. Speech is cleaned (code and links stripped,
-length capped) and spoken on a background queue so replies don't overlap and the prompt stays responsive.
+"""Text-to-speech so Tony can talk back.
 
-The web dashboard speaks in the browser instead (Web Speech API); this module is for the terminal machine.
+Two kinds of voice:
+  - Piper (voice.engine = piper): a natural, offline neural voice (en_US-ryan-medium — the Jarvis voice). Set up
+    automatically on first use (see jarvis/piper_voice.py). This is the default.
+  - the computer's own built-in voice (macOS `say`, Windows SAPI via PowerShell, Linux espeak-ng/espeak): free,
+    offline, no downloads. Used when voice.engine names an OS, and as the automatic fallback whenever Piper can't
+    be set up on this machine, so Tony never goes silent.
+
+Speech is cleaned (code and links stripped, length capped) and spoken on a background queue so replies don't
+overlap and the prompt stays responsive. The web dashboard speaks in the browser instead (Web Speech API); this
+module is for the terminal machine and Telegram voice notes.
 """
 from __future__ import annotations
 
@@ -132,10 +139,64 @@ def build_tts_file_command(text: str, out_path: str, system: str, engine: str = 
     return None
 
 
+def _prefer_piper(voice: dict | None) -> bool:
+    """True when the configured voice is the Piper (neural) voice rather than the computer's built-in one."""
+    return str((voice or {}).get("engine", "auto")).lower() == "piper"
+
+
+def _os_engine(engine: str) -> str:
+    """The built-in-voice engine to fall back to: 'piper' and 'auto' both mean 'this OS's own voice'."""
+    e = str(engine or "auto").lower()
+    return "auto" if e in ("auto", "piper") else e
+
+
+def _wav_player(path: str, system: str) -> list[str] | None:
+    """argv to play a WAV file on this OS (for the Piper voice), or None if no player is available."""
+    if system == "Darwin":
+        return ["afplay", path]
+    if system == "Windows":
+        return ["powershell", "-NoProfile", "-Command",
+                f"(New-Object Media.SoundPlayer {_ps_quote(path)}).PlaySync()"]
+    exe = shutil.which("paplay") or shutil.which("aplay") or shutil.which("ffplay")
+    if not exe:
+        return None
+    if exe.endswith("ffplay"):
+        return [exe, "-nodisp", "-autoexit", "-loglevel", "quiet", path]
+    return [exe, path]
+
+
+def _speak_with_piper(text: str, system: str, voice: dict, run) -> bool:
+    """Say `text` aloud with the Piper voice: synthesize to a temp WAV and play it. -> True if spoken, False to fall
+    back to the OS voice (Piper not set up here, or no WAV player)."""
+    import os
+    import tempfile
+    try:
+        from jarvis import piper_voice
+    except Exception:
+        return False
+    wav = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+    try:
+        if not piper_voice.synthesize_wav(text, wav, voice=(voice or {}).get("piper_voice"), run=run):
+            return False
+        player = _wav_player(wav, system)
+        if player is None:
+            return False
+        run(player, timeout=120, capture_output=True)
+        return True
+    except Exception as e:
+        log.warning("piper speech failed, using the computer's own voice instead: %s", e)
+        return False
+    finally:
+        try:
+            os.unlink(wav)
+        except OSError:
+            pass
+
+
 def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str = "auto",
                  max_chars: int = 600, run=subprocess.run, voice: dict | None = None, name: str | None = None) -> bool:
-    """Synthesize speech to an OGG/Opus file Telegram can play. Needs ffmpeg and an OS voice; returns False if either
-    is missing (the caller then just sends text)."""
+    """Synthesize speech to an OGG/Opus file Telegram can play. Uses the Piper voice when configured, else the OS
+    voice. Needs ffmpeg and a working voice; returns False if either is missing (the caller then just sends text)."""
     import os
     import tempfile
 
@@ -145,13 +206,23 @@ def to_voice_ogg(text: str, out_ogg: str, system: str | None = None, engine: str
     spoken = clean_for_speech(text, max_chars, name)
     if not spoken:
         return False
-    ext = ".aiff" if system == "Darwin" else ".wav"
+    voice = voice or {}
+    prefer = str(engine or "auto").lower() == "piper" or _prefer_piper(voice)
+    ext = ".wav" if prefer else (".aiff" if system == "Darwin" else ".wav")
     raw = tempfile.NamedTemporaryFile(suffix=ext, delete=False).name
     try:
-        cmd = build_tts_file_command(spoken, raw, system, engine, voice)
-        if cmd is None:
-            return False
-        run(cmd, timeout=120, capture_output=True)
+        made = False
+        if prefer:
+            try:
+                from jarvis import piper_voice
+                made = piper_voice.synthesize_wav(spoken, raw, voice=voice.get("piper_voice"), run=run)
+            except Exception:
+                made = False
+        if not made:                                    # no Piper (or it wasn't asked for): the OS voice
+            cmd = build_tts_file_command(spoken, raw, system, _os_engine(engine), voice)
+            if cmd is None:
+                return False
+            run(cmd, timeout=120, capture_output=True)
         if not os.path.exists(raw) or os.path.getsize(raw) == 0:
             return False
         run(["ffmpeg", "-y", "-i", raw, "-c:a", "libopus", "-b:a", "32k", out_ogg], timeout=120, capture_output=True)
@@ -209,7 +280,10 @@ class Speaker:
             if text is None:
                 break
             try:   # nothing here may stop the speaker thread, or Tony goes quiet until restarted
-                cmd = build_command(text, self._system, self._v().get("engine", "auto"), self._v())
+                v = self._v()
+                if _prefer_piper(v) and _speak_with_piper(text, self._system, v, self._run):
+                    continue
+                cmd = build_command(text, self._system, _os_engine(v.get("engine", "auto")), v)
                 if cmd is None:
                     log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
                     continue
@@ -223,7 +297,10 @@ class Speaker:
         spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)), self._name())
         if not spoken:
             return
-        cmd = build_command(spoken, self._system, self._v().get("engine", "auto"), self._v())
+        v = self._v()
+        if _prefer_piper(v) and _speak_with_piper(spoken, self._system, v, self._run):
+            return
+        cmd = build_command(spoken, self._system, _os_engine(v.get("engine", "auto")), v)
         if cmd is None:
             return
         try:

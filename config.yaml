@@ -368,7 +368,8 @@ self_extend:                     # Jarvis writing its own skills (always needs y
 
 voice:                           # Tony speaking replies aloud (text-to-speech)
   speak: false                   # true, or run with --speak / toggle with /speak
-  engine: auto                   # auto | macos | windows | linux | off
+  engine: piper                  # piper (natural neural voice, the default) | auto/macos/windows/linux (the computer's own voice) | off
+  piper_voice: en_US-ryan-medium # which Piper voice to use (a deep male voice); set up automatically on first use
   max_chars: 600                 # don't read out more than this per reply
   # How Tony sounds: a deep male voice.
   # Dashboard: uses your browser's voices; Microsoft Edge has natural Microsoft voices (Christopher, Guy, ...).
