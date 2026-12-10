@@ -318,6 +318,21 @@ def _empty_drafts(app, ctx) -> list[Problem]:
     if not blog_cfg(ctx).get("blogger_blog_id"):
         return []
 
+    import datetime as _dt
+    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=60)   # never touch a draft being written now
+
+    def _old_enough(it: dict) -> bool:
+        ts = (it.get("updated") or it.get("published") or "").strip()
+        if not ts:
+            return True
+        try:
+            when = _dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=_dt.timezone.utc)
+        return when <= cutoff
+
     def empties() -> list[dict]:
         items = blogger_request(ctx, "GET", "/posts", params={"status": "draft", "view": "ADMIN", "fetchBodies": "true",
                                                               "maxResults": 50}).get("items") or []
@@ -326,7 +341,8 @@ def _empty_drafts(app, ctx) -> list[Problem]:
         for it in items:
             title = re.sub(r"\s+", " ", it.get("title") or "").strip().lower()
             body = re.sub(r"<[^>]+>|&nbsp;|\s+", "", it.get("content") or "")
-            if title in ("", "(untitled)", "untitled") and not body and str(it.get("id")) not in mine:
+            if title in ("", "(untitled)", "untitled") and not body and str(it.get("id")) not in mine \
+                    and _old_enough(it):
                 out.append(it)
         return out
 
@@ -339,13 +355,15 @@ def _empty_drafts(app, ctx) -> list[Problem]:
         for it in found:
             blogger_request(ctx, "DELETE", f"/posts/{it['id']}")
             gone += 1
-        return f"deleted {gone} empty untitled draft(s) from Blogger (they had no title and no text)"
+        return f"deleted {gone} empty untitled draft(s) from Blogger (no title, no text, untouched for over an hour)"
 
+    # safe=True: these are stray drafts Tony created by mistake, empty for over an hour — cleaned up and reported,
+    # not asked about every time (nothing you're writing can match: it needs no title, no text, and an hour idle).
     return [Problem("blog.empty_drafts", "Blog",
-                    f"{len(found)} empty, untitled draft(s) are in your Blogger (made when a 'New post' page was "
-                    "opened by mistake)",
-                    fix=f"delete those {len(found)} empty drafts (only ones with no title and no text at all)",
-                    apply=apply, still=lambda: bool(empties()))]
+                    f"{len(found)} empty, untitled draft(s) are sitting in your Blogger (left by a mis-click; no title "
+                    "and no text, idle over an hour)",
+                    fix=f"delete those {len(found)} empty drafts", apply=apply, still=lambda: bool(empties()),
+                    safe=True, quiet_days=7)]
 
 
 MISSING = re.compile(r"No module named '([A-Za-z0-9_]+)|needs? (python-docx|playwright|pillow|mss|psutil)\b|"

@@ -1448,6 +1448,8 @@ def record_blogger_save(ctx, now=None) -> None:
 def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
     """Save a private draft in Blogger. Tries the Blogger API; if Google refuses (403), falls back to the blog's
     post-by-email address when configured. Returns {"id": post id or "", "via": "api" | "email"}."""
+    if not (title or "").strip() and not re.sub(r"<[^>]+>|&nbsp;|\s+", "", html or ""):
+        raise SkillError("won't save an empty draft (no title and no text) — nothing to save")
     method = str(blog_cfg(ctx).get("save_method", "auto")).lower()
     pace_blogger_saves(ctx)
     if method != "email":

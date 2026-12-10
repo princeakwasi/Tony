@@ -200,3 +200,42 @@ def test_blogger_page_reports_instead_of_clicking_new_post(memory, monkeypatch):
     with pytest.raises(SkillError) as e:
         BloggerPage(ctx).run(page="posts", click=["the post"])         # 'the post' must NOT click 'New post'
     assert "no button or link called 'the post'" in str(e.value) and clicks == []
+
+
+# ---- empty untitled drafts: cleaned automatically (no repeated approval), never one being written ------------------
+
+def _draft(id, title, content, mins_ago):
+    import datetime as dt
+    ts = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=mins_ago)).isoformat().replace("+00:00", "Z")
+    return {"id": id, "title": title, "content": content, "updated": ts}
+
+
+def test_empty_drafts_cleanup_is_safe_auto_and_respects_an_age_margin(memory, monkeypatch):
+    from jarvis import repair
+    from jarvis.skills import SkillContext
+    items = [_draft("1", "", "<p><br></p>", 120),          # empty, 2h old   -> clean
+             _draft("2", "(Untitled)", "", 90),            # empty, 90m old  -> clean
+             _draft("3", "", "", 5),                       # empty but 5m old -> being written, LEAVE
+             _draft("4", "Real story", "lots of text", 200)]  # real draft     -> leave
+    deleted = []
+    def api(ctx, method, path, **kw):
+        if method == "DELETE":
+            deleted.append(path)
+            items[:] = [i for i in items if f"/posts/{i['id']}" != path]
+            return {}
+        return {"items": list(items)}
+    monkeypatch.setattr("jarvis.skills.blog.blogger_request", api)
+    ctx = SkillContext(config={"blog": {"blogger_blog_id": "B"}}, memory=memory)
+    [p] = repair._empty_drafts(SimpleNamespace(cfg=ctx.config), ctx)
+    assert p.safe is True and "2 empty" in p.what          # only the two idle-over-an-hour ones
+    res = repair.fix([p])
+    assert res[0]["ok"] and deleted == ["/posts/1", "/posts/2"]   # #3 (fresh) and #4 (real) untouched
+
+
+def test_tony_never_saves_an_empty_draft(memory):
+    from jarvis.skills.blog import save_blogger_draft
+    from jarvis.skills.base import SkillError
+    ctx = SkillContext(config={"blog": {"blogger_blog_id": "B"}}, memory=memory)
+    for title, html in [("", ""), ("", "<p></p>"), ("  ", "&nbsp;")]:
+        with pytest.raises(SkillError, match="empty draft"):
+            save_blogger_draft(ctx, title, html, [])
