@@ -73,8 +73,10 @@ def test_learns_every_page_including_sidebar_extras(setup):
     ctx, _ = setup
     out = LearnBlogger(ctx).run()
     data = bm.load(ctx.memory)
-    assert {"posts", "stats", "comments", "earnings", "settings", "theme", "campaigns"} <= set(data["pages"])
+    assert {"posts", "stats", "comments", "settings", "theme", "campaigns"} <= set(data["pages"])
+    assert "earnings" not in data["pages"]                                    # earnings redirects to the editor: never browsed
     assert not any("readinglist" in v for v in ctx._browser.visits)          # not this blog's page
+    assert not any("/earnings" in v for v in ctx._browser.visits)            # and the earnings URL is never even opened
     assert "Last 30 days" in out and "stats" in out
     assert LearnBlogger(ctx).run(show=True).startswith("Your Blogger pages")
 
@@ -123,7 +125,7 @@ def test_risky_clicks_ask_first(setup):
 
 
 @pytest.mark.parametrize("what,name", [("stats", "stats"), ("my blogger comments", "comments"),
-                                       ("adsense money", "earnings"), ("the theme", "theme"), ("blogger", "stats")])
+                                       ("the theme", "theme"), ("blogger", "stats")])
 def test_find_page(what, name):
     assert bm.find_page({}, BID, what)[0] == name
 
@@ -142,12 +144,13 @@ def test_learning_never_opens_post_editors_or_new_post(setup):
     assert not any("story" in n or "new post" in n for n in bm.load(ctx.memory)["pages"])
 
 
-def test_an_old_map_with_editors_is_cleaned(setup):
+def test_an_old_map_with_editors_and_earnings_is_cleaned(setup):
     ctx, _ = setup
     bm.save(ctx.memory, {"blog_id": BID, "pages": {
-        "earnings": {"url": f"https://www.blogger.com/blog/earnings/{BID}"},
-        "my first story": {"url": f"https://www.blogger.com/blog/post/edit/{BID}/777"}}})
-    assert list(bm.load(ctx.memory)["pages"]) == ["earnings"]
+        "comments": {"url": f"https://www.blogger.com/blog/comments/published/{BID}"},
+        "earnings": {"url": f"https://www.blogger.com/blog/earnings/{BID}"},     # redirecting section, now dropped
+        "my first story": {"url": f"https://www.blogger.com/blog/post/edit/{BID}/777"}}})  # an editor, dropped
+    assert list(bm.load(ctx.memory)["pages"]) == ["comments"]
 
 
 def test_landing_somewhere_else_is_said_plainly(setup):
@@ -166,9 +169,9 @@ def test_clicking_the_page_own_name_is_skipped(setup):
 
 def test_learning_failure_to_land_is_not_learned_under_that_name(setup):
     ctx, _ = setup
-    ctx._browser.redirect = ("/earnings/", f"https://www.blogger.com/blog/posts/{BID}")
+    ctx._browser.redirect = ("/comments/", f"https://www.blogger.com/blog/post/edit/{BID}/777")
     data = bm.load(ctx.memory) or bm.learn(ctx, ctx._browser, sleep=lambda s: None)
-    assert "earnings" not in data["pages"] and any("earnings" in f for f in data["failed"])
+    assert "comments" not in data["pages"] and any("comments" in f for f in data["failed"])
 
 
 def test_section_urls():

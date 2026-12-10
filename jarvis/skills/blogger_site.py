@@ -3,6 +3,7 @@ that is really there (by its exact label), read what the page actually shows, an
 from __future__ import annotations
 
 import datetime as dt
+import re
 import time
 
 from jarvis import blogger_map as bm
@@ -11,6 +12,12 @@ from jarvis.config import expand
 from .base import Skill, SkillError, report
 
 _sleep = time.sleep
+# an AdSense/earnings request: Blogger has no reliable earnings tab (it redirects to the editor), so route to the API
+EARNINGS = re.compile(r"\b(earnings?|adsense|ad ?sense|monet[is]\w*|revenue|income|payout|payments?)\b", re.I)
+ADSENSE_MSG = ("Blogger doesn't have a working earnings tab in the dashboard — that link redirects into the post "
+               "editor (which is what kept leaving empty drafts). For AdSense status and earnings use the "
+               "adsense_earnings tool (it reads the data directly), or open adsense.google.com in your Edge window. "
+               "(Tell the user this; use adsense_earnings for the numbers — don't open the Blogger earnings page.)")
 
 
 def _browser(ctx):
@@ -82,17 +89,13 @@ class BloggerPage(Skill):
         bid = bm.blog_id(self.ctx)
         if not bid:
             raise SkillError("I don't know which blog is yours yet: set the Blogger blog first (blog id)")
+        if EARNINGS.search(page or ""):
+            return ADSENSE_MSG
         data = bm.load(self.ctx.memory)
         found = bm.find_page(data, bid, page)
         if found is None:
             raise SkillError(f"there's no Blogger page called '{page}'. " + bm.describe(data))
         name, url = found
-        if name == "earnings":          # Blogger has no reliable earnings dashboard tab (it redirects to the editor
-            return (                     # or layout); AdSense data comes from the API / adsense.google.com instead
-                "Blogger doesn't have a working earnings tab in the dashboard — that link redirects elsewhere. For "
-                "AdSense status and earnings use the adsense_earnings tool (it reads the data directly), or open "
-                "adsense.google.com in your Edge window for the full page. (Tell the user this; use adsense_earnings "
-                "for the numbers — don't keep trying to open the Blogger earnings page.)")
         b = _browser(self.ctx)
         try:
             r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
@@ -238,7 +241,7 @@ class BloggerReport(Skill):
             raise SkillError("I don't know which blog is yours yet: set the Blogger blog first (blog id)")
         data = bm.load(self.ctx.memory)
         names = [n for n in REPORT_PAGES]
-        names += [n for n in (data.get("pages") or {}) if n not in names][:4]      # extra sections learned from the menu
+        names += [n for n in (data.get("pages") or {}) if n not in names and not EARNINGS.search(n)][:4]  # extra learned sections
         if only:
             want = [bm.find_page(data, bid, str(o)) for o in only]
             names = [w[0] for w in want if w] or names

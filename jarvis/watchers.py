@@ -25,6 +25,12 @@ KEY = "watch:list"
 _LOCK = threading.Lock()
 _clock = time.time
 
+# AdSense approval / earnings status lives on the AdSense site now, NOT on Blogger. Blogger's own /blog/earnings/<id>
+# URL redirects into the post editor (opening it spawns an empty autosaved draft and an editor tab every single time),
+# so an earnings watch must point at AdSense directly and never touch that URL.
+ADSENSE = "https://adsense.google.com"
+EARNINGS = re.compile(r"\b(earnings?|adsense|ad ?sense|monet[is]\w*|revenue|income|payout|payments?)\b", re.I)
+
 JUDGE = """You check a web page for someone who is waiting for something to happen on it.
 They are waiting for: {until}
 
@@ -60,16 +66,19 @@ def on_page(quote: str, text: str) -> bool:
 
 
 def resolve(ctx, what: str) -> tuple[str, str]:
-    """'the earnings page' -> ('Blogger earnings', its address). Raises ValueError when it isn't a page Tony knows."""
+    """'the earnings page' -> ('AdSense', its address); 'blogger comments' -> ('the Blogger comments page', its
+    address). Raises ValueError when it isn't a page Tony knows."""
     from jarvis import blogger_map as bm
     from jarvis.skills.sharing import web_target
     w = (what or "").strip()
     url = web_target(ctx, w)
     if url and "blogger.com/blog/" not in url:
         return w, url
+    if EARNINGS.search(w):            # earnings/AdSense approval -> the AdSense site, never Blogger's redirecting URL
+        return "AdSense", ADSENSE
     bid = bm.blog_id(ctx)
-    if bid and (url or re.search(r"\b(blogger|blog|earnings?|stats|statistics|comments?|posts?|drafts?|layout|theme|"
-                                 r"settings|adsen[cs]e)\b", w, re.I)):
+    if bid and (url or re.search(r"\b(blogger|blog|stats|statistics|comments?|posts?|drafts?|layout|theme|"
+                                 r"settings)\b", w, re.I)):
         hit = bm.find_page(bm.load(ctx.memory), bid, w)
         if hit:
             return f"the Blogger {hit[0]} page", hit[1]

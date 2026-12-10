@@ -21,7 +21,6 @@ SECTIONS: list[tuple[str, str, str]] = [
     ("posts", "{base}/posts/{id}", "post list drafts published scheduled all posts"),
     ("stats", "{base}/stats/week/{id}", "statistics dashboard viewers views visitors traffic overview analytics"),
     ("comments", "{base}/comments/published/{id}", "comment replies spam awaiting moderation"),
-    ("earnings", "{base}/earnings/{id}", "adsense money income revenue monetise monetize"),
     ("pages", "{base}/pages/{id}", "static pages about contact page"),
     ("layout", "{base}/layout/{id}", "gadgets widgets sidebar header footer"),
     ("theme", "{base}/themes/{id}", "themes design look template customise customize"),
@@ -31,6 +30,7 @@ SECTIONS: list[tuple[str, str, str]] = [
 
 SECTION_URL = re.compile(r"^https://www\.blogger\.com/(?:u/\d+/)?blog/(?!post/|page/)((?:[a-z-]+/)+)(\d+)/?(?:[?#].*)?$", re.I)
 EDITOR = re.compile(r"/(post|page)/(edit|create|new)\b|/(edit|create)\b", re.I)
+REDIRECTS = re.compile(r"/earnings\b", re.I)   # Blogger's earnings link redirects to the editor — never browse it
 # a control that STARTS a new post/page (clicking it opens an empty editor and does nothing useful)
 CREATE_CTRL = re.compile(r"^\W*(\+\s*)?(new|create|compose|start|add)\b|\bnew (post|page|entry|story|article|item)\b", re.I)
 # the user actually asking to create something (only then may a create control be clicked)
@@ -83,8 +83,10 @@ def load(memory) -> dict:
     except (ValueError, AttributeError):
         return {}
     bid = str(data.get("blog_id") or "")
-    if bid and data.get("pages"):                      # an older map may hold post editors: they aren't pages
-        data["pages"] = {n: p for n, p in data["pages"].items() if is_section_url(p.get("url", ""), bid)}
+    if bid and data.get("pages"):                      # an older map may hold post editors / the earnings
+        data["pages"] = {n: p for n, p in data["pages"].items()   # redirect: neither is a page to browse
+                         if is_section_url(p.get("url", ""), bid) and not REDIRECTS.search(p.get("url", ""))
+                         and n != "earnings"}
     return data
 
 
@@ -155,7 +157,7 @@ def learn(ctx, browser, sleep=None) -> dict:
         p = todo[i]
         i += 1
         url = p["url"].split("#")[0]
-        if url in visited:
+        if url in visited or REDIRECTS.search(url):
             continue
         visited.add(url)
         try:                                           # ONE tab, reused for every page (no pile of new tabs)
@@ -261,7 +263,7 @@ def menu_link(elements: list, bid: str, name: str) -> str | None:
         url = href if href.startswith("http") else "https://www.blogger.com" + (href if href.startswith("/") else "/" + href)
         lw = _words(label)
         s_ = 2 if lw == want else 1 if want <= lw else 0
-        if s_ > score and is_section_url(url, bid):
+        if s_ > score and is_section_url(url, bid) and not REDIRECTS.search(url):
             best, score = url, s_
     return best
 

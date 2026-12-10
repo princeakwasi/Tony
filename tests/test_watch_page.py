@@ -15,7 +15,8 @@ from jarvis.skills import SkillContext, SkillRegistry
 from jarvis.skills.watch_skill import WatchPage
 
 BID = "123456"
-EARN = f"https://www.blogger.com/blog/earnings/{BID}"
+ADSENSE = "https://adsense.google.com"                                   # where approval status lives now
+COMMENTS = f"https://www.blogger.com/blog/comments/published/{BID}"       # a real Blogger section (not earnings)
 REVIEW = "Your site is being reviewed by AdSense. This can take a few days."
 APPROVED = "Your AdSense account is approved. Ads are now showing on your blog."
 
@@ -49,10 +50,10 @@ def test_start_reads_the_page_now_and_saves_the_watch(ctx):
     ctx._browser = FakeBrowser()
     ctx.router = router_saying({"met": "no", "evidence": "", "status": "Your site is being reviewed by AdSense."})
     out = WatchPage(ctx).run(page="the earnings page", until="AdSense approves the blog", every_hours=3)
-    assert ctx._browser.opened == [(EARN, False)]                 # the Blogger earnings page, in the background
+    assert ctx._browser.opened == [(ADSENSE, False)]              # the AdSense site, in the background (never Blogger's /earnings)
     assert "Right now it says: “Your site is being reviewed by AdSense.”" in out and "every 3 hours" in out
     rows = watchers.load(ctx.memory)
-    assert len(rows) == 1 and rows[0]["url"] == EARN and rows[0]["last_status"].startswith("Your site is being")
+    assert len(rows) == 1 and rows[0]["url"] == ADSENSE and rows[0]["last_status"].startswith("Your site is being")
 
 
 def test_tells_the_user_with_words_and_picture_when_approved(ctx, monkeypatch):
@@ -105,7 +106,7 @@ def test_sign_in_is_said_once_not_every_check(ctx, monkeypatch):
 
 def test_wrong_page_is_never_judged(ctx):
     ctx._browser = FakeBrowser(land=f"https://www.blogger.com/blog/post/edit/{BID}/99")
-    out = WatchPage(ctx).run(page="earnings", until="AdSense approves the blog")
+    out = WatchPage(ctx).run(page="the comments page", until="a new comment arrives")   # a Blogger section that redirects to the editor
     assert "first look failed" in out and "instead of the page" in out
 
 
@@ -183,8 +184,8 @@ def test_open_in_tab_reuses_tonys_tab_and_never_an_editor(tmp_path):
     b = br.Browser("/tmp/x", mode="edge", page=ctx.pages[0], run=lambda f: f())
     b._fake_ctx = ctx
     b.open_in_tab(f"https://www.blogger.com/blog/stats/week/{BID}", reuse="https://www.blogger.com/blog/")
-    b.open_in_tab(EARN, reuse="https://www.blogger.com/blog/")
-    assert len(ctx.pages) == 3 and ctx.pages[2].url == EARN                 # one new tab, reused
+    b.open_in_tab(COMMENTS, reuse="https://www.blogger.com/blog/")
+    assert len(ctx.pages) == 3 and ctx.pages[2].url == COMMENTS             # one new tab, reused
     assert ctx.pages[1].url.endswith("/post/edit/123456/5")                  # the editor tab was left alone
     before = b._page
     b.open_in_tab("https://example.com/status", reuse="https://example.com/status", front=False)
