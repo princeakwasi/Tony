@@ -753,6 +753,37 @@ def op_verify_shared(page, network: str, marks: list[str]) -> bool:
     return False
 
 
+FB_POST_JS = r"""() => {
+  const want = /^(post|share|share now|post to facebook|share to feed|teilen|jetzt teilen|posten|publier|partager|compartir|publicar)$/i;
+  const els = Array.from(document.querySelectorAll('[role=button],button,[data-testid],a[role=link],div[aria-label]'));
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    const name = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').trim();
+    const tid = el.getAttribute('data-testid') || '';
+    if (want.test(name) || /tweetButton/i.test(tid)) { el.click(); return name || tid || 'post'; }
+  }
+  return '';
+}"""
+
+
+def _press_post(page, button) -> tuple[bool, str]:
+    """Press the Post/Share button. -> (clicked?, detail). Tries the located button, then a live JS click by visible
+    text (catches a stale/re-rendered or unnamed div[role=button] that the role locator misses)."""
+    try:
+        button.first.click(timeout=8000)
+        return True, ""
+    except Exception as e:
+        err = str(e).splitlines()[0][:120]
+    try:
+        hit = page.evaluate(FB_POST_JS)
+        if hit:
+            return True, ""
+    except Exception:
+        pass
+    return False, err
+
+
 def op_share(page, network: str, url: str, text: str) -> dict:
     """Share `url` with `text` on the user's own Facebook or X through the site's share page (exactly what a blog
     post's share buttons open), signed in as the user. -> {"network", "status": posted|login|failed, "detail"}"""
@@ -781,10 +812,16 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         pressed = button.first.element_handle(timeout=5000)
     except Exception:
         pressed = None
-    try:
-        button.first.click(timeout=15000)
-    except Exception as e:
-        return {"network": network, "status": "failed", "detail": f"couldn't find or press the Post button ({e})"[:200]}
+    clicked, click_err = _press_post(page, button)
+    if not clicked:                            # something may be covering it (a cookie/consent overlay): clear and retry
+        try:
+            dismiss_popups(page)
+        except Exception:
+            pass
+        clicked, click_err = _press_post(page, button)
+    if not clicked:
+        return {"network": network, "status": "failed",
+                "detail": f"couldn't find or press the Post button ({click_err})"[:200]}
     share_page = page.url
     clicked_again = False
     for i in range(50):                       # up to ~25 s for the site to take it
@@ -858,7 +895,10 @@ def _wait_enabled(page, button, seconds: float = 15) -> None:
         except Exception:
             pass
         page.wait_for_timeout(500)
-    page.wait_for_timeout(1200)
+    try:
+        page.wait_for_timeout(1200)
+    except Exception:
+        pass
 
 
 def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2) -> bool:
