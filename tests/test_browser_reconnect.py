@@ -18,6 +18,7 @@ class FakeThreadBrowser(Browser):
 
     def __init__(self, tmp_path, plan):
         super().__init__(tmp_path / "prof", mode="edge")
+        self._sleep = lambda s: None          # don't actually wait during backoff in tests
         self.plan, self.gens, self.release = plan, [], threading.Event()
 
     def _loop(self, q, ready, gen):

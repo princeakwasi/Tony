@@ -50,8 +50,9 @@ def ctx(memory, tmp_path, monkeypatch):
 def test_every_section_is_opened_and_reported_from_the_page(ctx):
     out = BloggerReport(ctx).run()
     opened = [u.split("/blog/")[1].split("/")[0] for u in ctx._browser.opened]
-    assert opened == ["posts", "stats", "comments", "earnings", "pages", "layout", "themes", "settings"]
-    assert "• Posts: All (40) Drafts (5) Published (35)" in out and "• Earnings: Your site is being reviewed" in out
+    assert opened == ["posts", "stats", "comments", "pages", "layout", "themes", "settings"]   # earnings -> adsense_earnings
+    assert "• Posts: All (40) Drafts (5) Published (35)" in out and "• Comments:" in out
+    assert "• Earnings" not in out                                   # earnings isn't a report section any more
     assert "1,250" in out and "section by section" in out
 
 

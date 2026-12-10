@@ -152,15 +152,15 @@ def test_an_old_map_with_editors_is_cleaned(setup):
 
 def test_landing_somewhere_else_is_said_plainly(setup):
     ctx, sent = setup
-    ctx._browser.redirect = ("/earnings/", f"https://www.blogger.com/blog/post/edit/{BID}/777")
+    ctx._browser.redirect = ("/comments/", f"https://www.blogger.com/blog/post/edit/{BID}/777")
     with pytest.raises(SkillError) as e:
-        BloggerPage(ctx).run(page="earnings")
-    assert "showed “Edit post”" in str(e.value) and "NOT on the earnings page" in str(e.value) and not sent
+        BloggerPage(ctx).run(page="comments")
+    assert "showed “Edit post”" in str(e.value) and "NOT on the comments page" in str(e.value) and not sent
 
 
 def test_clicking_the_page_own_name_is_skipped(setup):
     ctx, sent = setup
-    out = BloggerPage(ctx).run(page="earnings", click=["Earnings"])
+    out = BloggerPage(ctx).run(page="posts", click=["Posts"])
     assert ctx._browser.clicks == [] and sent and "WHAT THE PAGE SHOWS" in out
 
 

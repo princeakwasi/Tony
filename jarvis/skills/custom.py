@@ -99,7 +99,9 @@ def _load_file(path: Path, ctx: SkillContext) -> list[Skill]:
     found = []
     for _, obj in inspect.getmembers(module, inspect.isclass):
         if issubclass(obj, Skill) and obj is not Skill and obj.__module__ == module.__name__ and hasattr(obj, "name"):
-            found.append(obj(ctx))
+            inst = obj(ctx)
+            inst._custom_file = str(path)        # so the agent can quarantine it if it crashes at runtime
+            found.append(inst)
     return found
 
 
@@ -116,3 +118,28 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
         except Exception as e:
             log.warning("failed to load custom skill %s: %s", path.name, e)
     return skills
+
+
+def quarantine(path, reason: str = "") -> str:
+    """Move a self-written skill that crashes out of the load path (prefix with `_`, into _disabled/), so it stops
+    failing on every call. The file is kept so it can be looked at. -> where it went, or '' if it couldn't be moved."""
+    import datetime
+    import shutil
+    try:
+        src = Path(path)
+        if not src.is_file():
+            return ""
+        dest_dir = src.parent / "_disabled"
+        dest_dir.mkdir(exist_ok=True)
+        dest = dest_dir / f"{src.stem}-{datetime.datetime.now():%Y%m%d-%H%M%S}.py"
+        if reason:
+            try:
+                src.write_text(f"# auto-disabled: {reason}\n" + src.read_text(encoding='utf-8', errors='replace'),
+                               encoding='utf-8')
+            except OSError:
+                pass
+        shutil.move(str(src), str(dest))
+        return str(dest)
+    except Exception:
+        log.warning("couldn't quarantine %s", path, exc_info=True)
+        return ""

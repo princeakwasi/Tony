@@ -27,12 +27,21 @@ class WebSearch(Skill):
             from ddgs import DDGS
         except ImportError as e:
             raise SkillError("ddgs package not installed") from e
-        try:
-            results = list(DDGS().text(query, max_results=max_results))
-        except Exception as e:
-            raise SkillError(f"search failed: {e}") from e
+        results = []
+        last = ""
+        for attempt in range(2):                       # the free backend rate-limits; one quiet retry before giving up
+            try:
+                results = list(DDGS().text(query, max_results=max_results))
+                break
+            except Exception as e:
+                last = str(e)
+                import time as _t
+                _t.sleep(1.5)
         if not results:
-            return "No results."
+            # a soft answer, NOT an ERROR: a rate-limited search isn't a crash, and ERROR makes the model loop
+            return (f"I couldn't get web results for “{query}” just now (the free search service is busy or returned "
+                    f"nothing{': ' + last[:120] if last else ''}). Try again in a minute, or give me a source URL to "
+                    "read with fetch_page.")
         return "\n\n".join(f"[{i+1}] {r.get('title','')}\n{r.get('href','')}\n{r.get('body','')}" for i, r in enumerate(results))
 
 

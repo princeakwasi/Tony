@@ -795,9 +795,9 @@ class BlogDraftBatch(Skill):
     parameters = {
         "type": "object",
         "properties": {
-            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 5,
+            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 12,
                        "description": "story titles to draft, one post each"},
-            "count": {"type": "integer", "minimum": 1, "maximum": 5, "default": 3,
+            "count": {"type": "integer", "minimum": 1, "maximum": 12, "default": 3,
                       "description": "when no topics are given: how many trending stories to draft"},
             "focus": {"type": "string", "enum": ["news", "entertainment"]},
         },

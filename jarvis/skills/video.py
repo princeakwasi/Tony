@@ -59,6 +59,15 @@ class MakeVideo(Skill):
                               extra=instructions)
         except VideoError as e:
             raise SkillError(str(e)) from e
+        except (ImportError, OSError) as e:
+            msg = str(e)
+            if "_imagingft" in msg or "DLL load failed" in msg or "Application Control" in msg:
+                raise SkillError("I can't make the video: Windows is blocking one of my imaging libraries (Pillow's "
+                                 "font module, _imagingft), usually an Application Control / SmartScreen policy. "
+                                 "Allow Python/Pillow in Windows Security, or reinstall Pillow (pip install --force-"
+                                 "reinstall pillow), then try again.") from e
+            raise SkillError(f"I couldn't make the video: a required library failed to load ({type(e).__name__}: "
+                             f"{msg[:160]}).") from e
         notes = []
         if "card" in info["pictures"]:
             notes.append("some scenes are plain title cards because picture generation failed (check the internet, "

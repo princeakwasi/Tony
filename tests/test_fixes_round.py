@@ -146,13 +146,15 @@ def test_a_missing_choice_closes_the_menu_and_says_so(ctx):
     assert ctx._browser.keys == ["Escape"] and "4" not in ctx._browser.clicks
 
 
-def test_a_wrong_address_is_recovered_through_bloggers_own_menu(ctx):
+def test_earnings_points_to_the_adsense_tool_without_browsing(ctx):
+    # Blogger's earnings tab redirects unreliably, so earnings now routes to adsense_earnings instead of looping
     out = BloggerPage(ctx).run(page="earnings")
-    assert "Your site is being reviewed" in out and ctx._browser.opened[-1].endswith(f"/blog/monetise/{BID}")
-    assert bm.load(ctx.memory)["pages"]["earnings"]["url"].endswith(f"/blog/monetise/{BID}")   # remembered
+    assert "adsense_earnings" in out and "redirect" in out and ctx._browser.opened == []
+
+    # a non-earnings section whose direct address lands wrong still recovers through Blogger's own menu
     ctx._browser.opened.clear()
-    BloggerPage(ctx).run(page="earnings")
-    assert ctx._browser.opened == [f"https://www.blogger.com/blog/monetise/{BID}"]              # straight there now
+    r = bm.via_menu(ctx._browser, BID, "posts")
+    assert r is not None and r[1].endswith(f"/blog/posts/{BID}")
 
 
 def test_a_closed_menu_is_never_mistaken_for_the_choice_inside_it():

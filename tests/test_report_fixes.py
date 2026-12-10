@@ -1,0 +1,154 @@
+"""Fixes for the 30 Nov problem report: broken self-written skills are caught at creation and quarantined at runtime;
+the Blogger earnings loop is replaced with a clear pointer to the AdSense tool; search/video fail gracefully."""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from conftest import ScriptedLLM, call
+from jarvis.agent import Agent
+from jarvis.llm.router import Router
+from jarvis.skills import SkillContext, SkillRegistry
+from jarvis.skills.base import SkillError
+from jarvis.skills.custom import quarantine, validate_skill_source
+from jarvis.skills.meta import _missing_imports
+
+
+# ---- root cause: create_skill no longer saves a skill that imports a nonexistent module -----------------------------
+
+def test_bad_submodule_import_is_caught_at_creation():
+    code = ("from jarvis.skills.base import Skill\nimport jarvis.tools\n"
+            "class X(Skill):\n    name='x'\n    description='d'\n    parameters={}\n    def run(self):\n        return 'hi'\n")
+    assert "jarvis.tools" in _missing_imports(code)                 # would have blocked auto_fix_issues_skill
+    assert _missing_imports("import os\nfrom jarvis.skills.base import Skill\n") == []   # real imports still pass
+
+
+def test_quarantine_moves_a_broken_skill_out_of_the_load_path(tmp_path):
+    d = tmp_path / "skills"
+    d.mkdir()
+    bad = d / "fix_blog_issues.py"
+    bad.write_text("x = 1\n")
+    where = quarantine(str(bad), "AttributeError: no run_tool")
+    assert where and not bad.exists()
+    assert (d / "_disabled").is_dir() and list((d / "_disabled").glob("fix_blog_issues-*.py"))
+
+
+# ---- a self-written skill that crashes at runtime is disabled, not failed forever ----------------------------------
+
+def test_a_crashing_custom_skill_is_quarantined_and_removed(memory, embedder, tmp_path):
+    cdir = tmp_path / "skills"
+    cdir.mkdir()
+    skill_file = cdir / "fixer.py"
+    skill_file.write_text("broken")
+    llm = ScriptedLLM([call("fixer", "{}"), "That tool was faulty, so I removed it, Sir."])
+    router = Router({"chat": [llm]})
+    reg = SkillRegistry.discover(SkillContext(config={}, memory=memory, router=router), embedder)
+
+    from jarvis.skills.base import Skill
+    class Fixer(Skill):
+        name = "fixer"
+        description = "a self-written fixer"
+        parameters = {"type": "object", "properties": {}}
+        def run(self, **k):
+            raise AttributeError("'Fixer' object has no attribute 'run_tool'")
+    inst = Fixer(SkillContext(config={}, memory=memory, router=router))
+    inst._custom_file = str(skill_file)
+    reg.add([inst])
+    agent = Agent.from_config({"agent": {"resume_hours": 0, "top_k_skills": 1}}, router, reg, memory,
+                              lambda d: True, learn=False)
+    agent.run("fix the blog")
+    tool_msg = next(m["content"] for m in llm.calls[1]["messages"] if m.get("role") == "tool")
+    assert "broken" in tool_msg and "disabled it" in tool_msg
+    assert "fixer" not in reg.skills and not skill_file.exists()     # removed this session and moved aside on disk
+
+
+# ---- the Blogger earnings loop -> a clear pointer to the AdSense tool, no browsing --------------------------------
+
+def test_earnings_page_points_to_adsense_tool_instead_of_looping(memory):
+    from jarvis.skills.blogger_site import BloggerPage
+    ctx = SkillContext(config={"blog": {"blogger_blog_id": "123"}, "browser": {"mode": "edge"}}, memory=memory)
+    opened = []
+    ctx._browser = SimpleNamespace(open_in_tab=lambda *a, **k: opened.append(a) or {})
+    out = BloggerPage(ctx).run(page="earnings")
+    assert "adsense_earnings" in out and "redirect" in out and opened == []   # never touched the browser
+
+
+def test_blogger_report_default_sections_skip_earnings():
+    from jarvis.skills import blogger_site
+    assert "earnings" not in blogger_site.REPORT_PAGES and "stats" in blogger_site.REPORT_PAGES
+
+
+# ---- search and video fail softly, not as a crash ------------------------------------------------------------------
+
+def test_web_search_rate_limited_returns_a_soft_message_not_error(memory, monkeypatch):
+    from jarvis.skills.web import WebSearch
+    import jarvis.skills.web as web
+    class DDGS:
+        def text(self, q, max_results=5):
+            raise RuntimeError("No results found. Try again later.")
+    monkeypatch.setitem(__import__("sys").modules, "ddgs", SimpleNamespace(DDGS=DDGS))
+    monkeypatch.setattr(web, "DDGS", DDGS, raising=False)
+    out = WebSearch(SkillContext(config={}, memory=memory)).run(query="trending news worldwide today")
+    assert not out.startswith("ERROR") and "couldn't get web results" in out and "fetch_page" in out
+
+
+def test_make_video_blocked_library_is_a_clear_message(memory, monkeypatch):
+    from jarvis.skills.video import MakeVideo
+    def boom(*a, **k):
+        raise ImportError("DLL load failed while importing _imagingft: An Application Control policy has blocked this file.")
+    monkeypatch.setattr("jarvis.video_maker.make_video", boom)
+    with pytest.raises(SkillError) as e:
+        MakeVideo(SkillContext(config={}, memory=memory, router=SimpleNamespace(chains={}))).run(topic="x")
+    assert "Windows is blocking" in str(e.value) and "Pillow" in str(e.value)
+
+
+def test_blog_draft_batch_accepts_more_topics():
+    from jarvis.skills.blog import BlogDraftBatch
+    props = BlogDraftBatch.parameters["properties"]
+    assert props["topics"]["maxItems"] >= 8 and props["count"]["maximum"] >= 8
+
+
+# ---- browser reconnect now retries with backoff (the biggest error cluster in the report) --------------------------
+
+def test_reconnect_retries_several_times_before_giving_up(tmp_path, monkeypatch):
+    from jarvis.integrations.browser import Browser, BrowserError
+    import jarvis.integrations.browser as br
+    attempts = {"n": 0}
+
+    class B(Browser):
+        def __init__(self):
+            super().__init__(tmp_path / "p", mode="edge")
+            self._sleep = lambda s: None
+            self.resets = 0
+
+        def reset(self):
+            self.resets += 1
+
+        def _call_once(self, fn, timeout):
+            attempts["n"] += 1
+            if attempts["n"] <= 3:                 # first call + 2 reconnect tries fail as lost-connection
+                raise BrowserError("Connection closed while reading from the driver")
+            return "page read"                     # the 3rd reconnect attempt succeeds
+
+    b = B()
+    assert b._call(lambda p: p) == "page read" and attempts["n"] == 4 and b.reconnected
+
+
+def test_reconnect_gives_up_with_a_clear_message(tmp_path):
+    from jarvis.integrations.browser import Browser, BrowserError
+    import pytest as _pytest
+
+    class B(Browser):
+        def __init__(self):
+            super().__init__(tmp_path / "p", mode="edge")
+            self._sleep = lambda s: None
+
+        def reset(self):
+            pass
+
+        def _call_once(self, fn, timeout):
+            raise BrowserError("BrowserType.connect_over_cdp: Timeout 30000ms exceeded")
+
+    with _pytest.raises(BrowserError) as e:
+        B()._call(lambda p: p)
+    assert "didn't fix it after several tries" in str(e.value) and "restart Edge" in str(e.value)

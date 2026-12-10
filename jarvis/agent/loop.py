@@ -1226,6 +1226,20 @@ class Agent:
         except Exception as e:
             log.exception("skill %s crashed", name)
             result, ok = f"ERROR: {name} failed unexpectedly: {type(e).__name__}: {e}", False
+            # a SELF-WRITTEN skill that crashes with a structural error (hallucinated API, bad import) would fail on
+            # every call: move it aside so it stops, and say so, instead of returning the same error forever.
+            cfile = getattr(skill, "_custom_file", "")
+            if cfile and isinstance(e, (AttributeError, ImportError, ModuleNotFoundError, NameError)):
+                try:
+                    from jarvis.skills.custom import quarantine
+                    where = quarantine(cfile, f"{type(e).__name__}: {e}")
+                    self.registry.remove(name)
+                    result = (f"ERROR: the self-written skill '{name}' is broken ({type(e).__name__}: {e}) and would "
+                              "fail every time, so I've disabled it" + (f" (moved to {where})" if where else "")
+                              + ". Tell the user plainly that this tool of mine was faulty and I've removed it; do the "
+                              "task with my built-in tools instead, or offer to write a correct replacement.")
+                except Exception:
+                    log.debug("couldn't quarantine %s", name, exc_info=True)
         if len(result) > MAX_TOOL_RESULT:
             result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
         seen[key] = result

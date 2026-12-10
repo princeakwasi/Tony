@@ -87,6 +87,12 @@ class BloggerPage(Skill):
         if found is None:
             raise SkillError(f"there's no Blogger page called '{page}'. " + bm.describe(data))
         name, url = found
+        if name == "earnings":          # Blogger has no reliable earnings dashboard tab (it redirects to the editor
+            return (                     # or layout); AdSense data comes from the API / adsense.google.com instead
+                "Blogger doesn't have a working earnings tab in the dashboard — that link redirects elsewhere. For "
+                "AdSense status and earnings use the adsense_earnings tool (it reads the data directly), or open "
+                "adsense.google.com in your Edge window for the full page. (Tell the user this; use adsense_earnings "
+                "for the numbers — don't keep trying to open the Blogger earnings page.)")
         b = _browser(self.ctx)
         try:
             r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
@@ -193,7 +199,7 @@ Answer with JSON only: {{"page name": "summary", ...}} using exactly these page 
 
 {pages}"""
 
-REPORT_PAGES = ("posts", "stats", "comments", "earnings", "pages", "layout", "theme", "settings")
+REPORT_PAGES = ("posts", "stats", "comments", "pages", "layout", "theme", "settings")   # earnings: use adsense_earnings
 
 
 def _numbers(text: str) -> set[str]:

@@ -960,7 +960,8 @@ def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
 
 LOST = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|refused|"
                   r"reset|lost)|econnrefused|websocket|browser unavailable|took too long to answer|pipe (closed|broken)|"
-                  r"not connected|browser closed|couldn't start the browser|crashed", re.I)
+                  r"not connected|browser closed|couldn't start the browser|crashed|timeout \d+ ?ms exceeded|"
+                  r"connect_over_cdp|reading from the driver|driver\.? ?$", re.I)
 
 
 def lost_connection(e: Exception) -> bool:
@@ -1027,6 +1028,8 @@ class Browser:
         if lane != "main":
             self._pages.pop(lane, None)
 
+    _sleep = staticmethod(__import__('time').sleep)
+
     # submit a page-op to whichever execution model is in use, block for its result
     def _call(self, fn: Callable[[Any], Any], timeout: float = 180, retry: bool = True) -> Any:
         """Run fn(page) on the browser thread. If the connection to the browser broke (Edge closed, crashed or
@@ -1047,14 +1050,21 @@ class Browser:
             raise BrowserError(f"the browser connection broke ({str(first)[:160]}). I've reconnected now, but that step "
                                "may not have happened: read the page (browser_read / browser_tabs) and do it again if "
                                "needed") from first
-        try:
-            result = self._call_once(fn, timeout)
-        except BrowserError as e:
-            raise BrowserError(f"the browser connection broke and reconnecting didn't fix it: {e}. Fix: close every "
-                               "Edge window that Tony opened, then ask me again (I reopen it myself); if it keeps "
-                               "happening, restart me") from e
-        self.reconnected = True
-        return result
+        last = first
+        for pause in (1.0, 3.0, 6.0):          # Edge can take several seconds to come back up and re-expose CDP
+            try:
+                result = self._call_once(fn, timeout)
+                self.reconnected = True
+                return result
+            except BrowserError as e:
+                last = e
+                if not lost_connection(e):
+                    raise
+                self._sleep(pause)
+                self.reset()
+        raise BrowserError(f"the browser connection broke and reconnecting didn't fix it after several tries: "
+                           f"{str(last)[:160]}. Fix: close every Edge window Tony opened (or restart Edge), then ask "
+                           "me again — I reopen it myself; if it keeps happening, restart me") from last
 
     def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()

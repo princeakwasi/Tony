@@ -47,15 +47,19 @@ def _missing_imports(code: str) -> list[str]:
     mods: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            mods.update(a.name.split(".")[0] for a in node.names)
+            mods.update(a.name for a in node.names)                 # full dotted name
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            mods.add(node.module.split(".")[0])
+            mods.add(node.module)
     missing = []
     for m in sorted(mods - {"__future__"}):
+        if m.split(".")[0] == "__future__":
+            continue
         try:
-            if importlib.util.find_spec(m) is None:
+            if importlib.util.find_spec(m) is None:                 # checks the FULL path, so a bad submodule is caught
                 missing.append(m)
-        except (ImportError, ValueError):
+        except ModuleNotFoundError:
+            missing.append(m)                                       # e.g. `jarvis.tools` — parent exists, submodule doesn't
+        except (ImportError, ValueError, AttributeError):
             missing.append(m)
     return missing
 
