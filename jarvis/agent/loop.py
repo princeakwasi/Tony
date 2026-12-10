@@ -965,7 +965,7 @@ class Agent:
             answer = answer.rstrip() + "\n\n" + "\n".join(notes)
             if stream:
                 stream("\n\n" + "\n".join(notes))
-        if track and (understood["steps"] or relation != "new" or (used and not tasks.is_question(user_text))):
+        if track and tasks.should_track(new_rule, understood["steps"], relation, used, user_text):
             tasks.save(self.memory, tasks.record(active, relation, user_text, understood["steps"], understood["dont"],
                                                  verdict, used, reply=answer or ""))
         try:

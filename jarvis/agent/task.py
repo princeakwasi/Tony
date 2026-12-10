@@ -77,6 +77,17 @@ def relation(user_text: str, active: dict | None, inferred: str = "new", last_sa
     return "new"
 
 
+def should_track(new_rule: str, steps: list, relation: str, used: list, user_text: str) -> bool:
+    """Whether this turn becomes (or updates) the active task. A turn that only sets a standing rule — 'from now on,
+    never close any window' — is NOT something to 'try again' or correct later, so it must never become the active
+    task (otherwise a following 'try again'/'that's wrong' reaches back to the rule instead of the real task). Any
+    turn with actual steps, or that continues/corrects the existing task, or that used a tool on a non-question, is
+    tracked as before."""
+    if new_rule and not steps and relation == "new":
+        return False
+    return bool(steps) or relation != "new" or (bool(used) and not is_question(user_text))
+
+
 def full_text(active: dict, user_text: str) -> str:
     """The whole instruction so far: what they first asked, what they added, and what they say now."""
     said = [s for s in active.get("said", []) if s]
