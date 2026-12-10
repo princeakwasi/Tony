@@ -1456,6 +1456,12 @@ def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
         try:
             rid = _api_save_draft(ctx, title, html, labels)
             record_blogger_save(ctx)
+            try:                                           # let 'undo' delete this draft if it was a mistake
+                from jarvis import undo
+                undo.record(ctx.memory, "blogger_draft", {"draft_id": str(rid)},
+                            f"save Blogger draft “{(title or 'untitled').strip()[:40]}”")
+            except Exception:
+                pass
             return {"id": rid, "via": "api"}
         except SkillError as e:
             if method == "api" or not _api_refused(e) or not blog_cfg(ctx).get("post_by_email"):

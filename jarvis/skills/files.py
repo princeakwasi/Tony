@@ -171,8 +171,13 @@ class WriteFile(_FileSkill):
         return f"{mode} {args.get('path')} ({len(args.get('content', ''))} chars)"
 
     def run(self, path: str, content: str, append: bool = False) -> str:
+        from jarvis import undo
         p = self.resolve(path)
+        existed = p.is_file()
+        backup = undo.backup_file(self.ctx, p) if existed else ""   # so 'undo' can put the old contents back
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "a" if append else "w", encoding="utf-8") as f:
             f.write(content)
+        undo.record(self.ctx.memory, "file_write", {"path": str(p), "existed": existed, "backup": backup},
+                    f"{'append to' if append else 'write'} {p.name}")
         return f"{'Appended' if append else 'Wrote'} {len(content)} chars to {p}"

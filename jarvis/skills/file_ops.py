@@ -89,6 +89,8 @@ class MoveFile(_FileSkill):
             raise SkillError(f"{dst} already exists (set overwrite to replace)")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
+        from jarvis import undo
+        undo.record(self.ctx.memory, "file_move", {"src": str(src), "dst": str(dst)}, f"move {src.name} -> {dst}")
         return f"Moved to {dst}"
 
 
@@ -126,10 +128,14 @@ class CreateFolder(_FileSkill):
         p = self.resolve(path)
         if p.exists() and not p.is_dir():
             raise SkillError(f"there's already a FILE called {p.name} there; pick another folder name")
+        existed = p.is_dir()
         try:
             p.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise SkillError(f"couldn't create {p}: {e.strerror or e}") from e
+        if not existed:                                    # only offer to undo a folder we actually made
+            from jarvis import undo
+            undo.record(self.ctx.memory, "folder_create", {"path": str(p)}, f"create folder {p.name}")
         return f"Folder ready: {p}"
 
 
