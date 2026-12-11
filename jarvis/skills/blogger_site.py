@@ -156,13 +156,15 @@ class BloggerPage(Skill):
                                  "something else instead.")
             n, label = hit
             try:
-                r = b.click(n)
-                _sleep(1.5 + (2.0 if "/stats/" in (r.get("url") or url) else 0.0))
-                r = b.read()
+                clicked = b.click(n)
+                oops = clicked.get("left_editor") or "" if isinstance(clicked, dict) else ""
+                if not oops:
+                    _sleep(1.5 + (2.0 if "/stats/" in (clicked.get("url") or url) else 0.0))
+                    r = b.read()
             except Exception as e:
                 raise SkillError(f"couldn't click '{label}' on the Blogger {name} page: {e}") from e
             if not allow_create:                            # it opened an empty new post anyway: undo that at once
-                oops = bm.back_out_of_new_post(self.ctx, b, r.get("url") or "", clicked=label)
+                oops = oops or bm.back_out_of_new_post(self.ctx, b, r.get("url") or "", clicked=label)
                 if oops:
                     raise SkillError(f"clicking '{label}' on the Blogger {name} page: {oops}. Tell the user exactly "
                                      "this; don't click anything else instead.")

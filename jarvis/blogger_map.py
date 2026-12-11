@@ -67,32 +67,41 @@ def opens_new_editor(url: str) -> bool:
     return bool(NEW_EDITOR.search(url or ""))
 
 
-def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "") -> str:
-    """After a click: if it opened Blogger's editor on a brand-new, empty post, go back and delete the empty draft
-    Blogger made. An existing post's editor (its title was clicked) is left alone. -> what was done, or ''."""
+def _get_post(ctx, pid: str) -> tuple[dict, bool]:
+    """-> (the post, missing): ({}, True) when Blogger says there's no such post, ({}, False) when it can't be asked."""
+    if not pid:
+        return {}, False
+    try:
+        from jarvis.skills.blog import blogger_request
+        return blogger_request(ctx, "GET", f"/posts/{pid}", params={"view": "ADMIN"}) or {}, False
+    except Exception as e:
+        return {}, "404" in str(e) or "not found" in str(e).lower()
+
+
+def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "", back=None, click: bool = True) -> str:
+    """After a click (or any page Tony's browser landed on): if it's Blogger's editor on a brand-new, empty post, go
+    back and delete the empty draft Blogger made. An existing post's editor (its title was clicked) is left alone.
+    `back` takes the tab off the editor (default browser.back) and may return the editor address it last saw, which by
+    then can carry the new post's number. -> what was done, or ''."""
     m = EDITOR_ITEM.search(landed or "")
     if not m and not opens_new_editor(landed):
         return ""
     pid = m.group(1) if m else ""
-    fresh = is_create_control(clicked) or not pid             # an editor address with no post number is a new one
-    post: dict = {}
-    if pid:
-        try:
-            from jarvis.skills.blog import blogger_request
-            post = blogger_request(ctx, "GET", f"/posts/{pid}", params={"view": "ADMIN"}) or {}
-        except Exception as e:                                # no API: judge by what was clicked
-            if "404" in str(e) or "not found" in str(e).lower():
-                fresh = True                                  # not saved yet: only a brand-new post can be missing
-        if post:
-            if not _brand_new_and_empty(ctx, post, any_age=True):
-                return ""                                     # it has a title or text: a real post, not a mis-click
-            fresh = fresh or _brand_new_and_empty(ctx, post)
+    post, missing = _get_post(ctx, pid)
+    if post and not _brand_new_and_empty(ctx, post, any_age=True):
+        return ""                                             # it has a title or text: a real post, not a mis-click
+    fresh = is_create_control(clicked) or not pid or missing or bool(post and _brand_new_and_empty(ctx, post))
     if not fresh:
         return ""
     try:
-        browser.back()
+        seen = (back or browser.back)()
     except Exception:
-        pass
+        seen = None
+    if not pid and isinstance(seen, str) and EDITOR_ITEM.search(seen):   # the address got its post number meanwhile
+        pid = EDITOR_ITEM.search(seen).group(1)
+        post, _ = _get_post(ctx, pid)
+        if post and not _brand_new_and_empty(ctx, post):   # not empty, or not made just now: not this landing's
+            post = {}
     deleted = ""
     if post:
         try:
@@ -101,7 +110,17 @@ def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "") -> str:
             deleted = " and deleted the empty draft Blogger had made"
         except Exception:
             deleted = " (Blogger may have left an empty draft; the repair check deletes those)"
-    return f"that click opened Blogger's New post editor, which nobody asked for: I went straight back{deleted}"
+    how = "that click" if click or clicked else "that address"
+    return f"{how} opened Blogger's New post editor, which nobody asked for: I went straight back{deleted}"
+
+
+def leave_new_editor(ctx, browser, landed: str, clicked: str = "", back=None, click: bool = False) -> str:
+    """Tony's browser calls this for EVERY page it lands on (an address opened, a look in the background, a click),
+    whoever asked: chat, a page watch, a scheduled job or a redirect. Landing on Blogger's New post editor when the
+    user's own message didn't say to open one -> leave it and delete the empty draft Blogger made. -> what was done."""
+    if "blogger.com" not in (landed or "") or may_create(getattr(ctx, "user_text", "") or ""):
+        return ""
+    return back_out_of_new_post(ctx, browser, landed, clicked, back=back, click=click)
 
 
 def _brand_new_and_empty(ctx, post: dict, any_age: bool = False) -> bool:

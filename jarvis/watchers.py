@@ -46,9 +46,31 @@ PAGE: {title}
 
 def load(memory) -> list[dict]:
     try:
-        return json.loads(memory.kv_get(KEY, "[]") or "[]")
+        rows = json.loads(memory.kv_get(KEY, "[]") or "[]")
     except (ValueError, AttributeError):
         return []
+    return [_mend(r) for r in rows if isinstance(r, dict)]
+
+
+def _mend(w: dict) -> dict:
+    """A watch saved before earnings moved to AdSense still points at Blogger's /earnings/ address, which redirects
+    into the New post editor: every check made an empty draft. It watches the AdSense site instead (saved with the
+    next check)."""
+    from jarvis import blogger_map as bm
+    url = w.get("url") or ""
+    if "blogger.com" in url and bm.REDIRECTS.search(url):
+        w = {**w, "url": ADSENSE, "label": "AdSense"}
+    return w
+
+
+def never_open(url: str) -> str:
+    """An address a watch must not open (it starts a new Blogger post) -> why; '' when it's fine."""
+    from jarvis import blogger_map as bm
+    if "blogger.com" in (url or "") and (bm.REDIRECTS.search(url) or bm.opens_new_editor(url)
+                                         or bm.EDITOR.search(url)):
+        return ("that address opens Blogger's post editor, and opening it makes an empty draft every time: "
+                "watch a Blogger dashboard page or the AdSense site instead")
+    return ""
 
 
 def save(memory, rows: list[dict]) -> None:
@@ -83,6 +105,8 @@ def resolve(ctx, what: str) -> tuple[str, str]:
         if hit:
             return f"the Blogger {hit[0]} page", hit[1]
     if url:
+        if never_open(url):
+            raise ValueError(never_open(url))
         return w, url
     raise ValueError(f"I don't know which page '{what}' is: give me its address, or name a Blogger page")
 
@@ -120,6 +144,9 @@ def judge(router, until: str, title: str, text: str) -> dict:
 def check(ctx, w: dict, browser=None) -> dict:
     """Read the page now. -> {"state": ok|login|error, ...judge result, "title", "url", "fp"}"""
     from jarvis import blogger_map as bm
+    why = never_open(w.get("url") or "")
+    if why:
+        return {"state": "error", "error": why}
     if browser is None:
         from jarvis import school
         from jarvis.integrations.browser import get_browser

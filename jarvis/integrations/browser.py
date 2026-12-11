@@ -1051,6 +1051,10 @@ class Browser:
         self.reconnected = False
         self.started = False
         self._mine: list = []             # tabs Tony opened himself (reused, so repeated looks don't pile up tabs)
+        # get_browser sets this: guard(browser, landed_url, clicked, back=...) -> note. It's asked about EVERY page an
+        # address, a background look or a click lands on, so no caller (chat, page watch, scheduled job, redirect) can
+        # leave Blogger's New post editor open and its empty draft behind (blogger_map.leave_new_editor).
+        self.guard: Callable | None = None
 
     @property
     def _page(self):
@@ -1290,7 +1294,7 @@ class Browser:
         if new_tab is None:
             new_tab = self.mode == "edge"
         if not new_tab:
-            return self._call(lambda p: op_goto(p, url))
+            return self._guarded(self._call(lambda p: op_goto(p, url)))
 
         force_new = new_tab == "new"
 
@@ -1306,7 +1310,7 @@ class Browser:
                     pass
             self._page = page
             return op_goto(page, url)
-        return self._ctx_call(go)
+        return self._guarded(self._ctx_call(go))
 
     def close_tabs(self, match: Callable[[str, str], bool]) -> list[str]:
         """Close the tabs whose (address, title) match. Always leaves at least one tab open. -> what was closed."""
@@ -1357,7 +1361,7 @@ class Browser:
                 r = _page(page, popups=r.get("popups"))
             self._page = page if front else prev
             return r
-        return self._ctx_call(go)
+        return self._guarded(self._ctx_call(go), front=front)
 
     def screenshot_tab(self, url_prefix: str, path: str) -> str:
         """Bring the tab that's on `url_prefix` to the front and photograph it."""
@@ -1393,7 +1397,55 @@ class Browser:
         return self._call(op_read)
 
     def click(self, target: str) -> dict:
-        return self._call(lambda p: op_click(p, target), retry=False)
+        r = self._call(lambda p: op_click(p, target), retry=False)
+        return self._guarded(r, clicked=str(target) if not str(target).strip().isdigit() else "", click=True)
+
+    def _guarded(self, r: Any, clicked: str = "", click: bool = False, front: bool = True) -> Any:
+        """Ask the guard about the page `r` landed on; when it took the tab off that page, the result says so
+        ("left_editor") and, for the tab in front, shows where the tab is now."""
+        landed = r.get("url") if isinstance(r, dict) else ""
+        if self.guard is None or not landed:
+            return r
+        try:
+            note = self.guard(self, landed, clicked, back=lambda: self.leave(landed, go_back=click), click=click)
+        except Exception:
+            log.warning("browser: the landing guard failed on %s", landed, exc_info=True)
+            return r
+        if not note:
+            return r
+        now: dict = {}
+        if front:
+            try:
+                now = self.read()
+            except Exception:
+                now = {}
+        return {**r, **now, "url": now.get("url") or "about:blank", "left_editor": note} if front \
+            else {**r, "left_editor": note}
+
+    def leave(self, url: str, go_back: bool = False) -> str:
+        """Take the tab that's on `url` off it (a page nobody wanted, like a New post editor): back to the page the
+        click came from, else a blank page; never back to an address that would redirect there again. The tab stays
+        open. -> the address the tab was on just before (it may have gained the new post's number by then)."""
+        base = url.split("#")[0].split("?")[0].rstrip("/")
+
+        def go(ctx):
+            pages = list(getattr(ctx, "pages", None) or [])
+            page = (next((p for p in pages if (p.url or "") == url), None)
+                    or next((p for p in self._mine + pages if (p.url or "").startswith(base)), None)
+                    or self._page)
+            if page is None:
+                return ""
+            seen = page.url or url
+            if go_back:
+                try:
+                    page.go_back(wait_until="domcontentloaded", timeout=20000)
+                except Exception:
+                    pass
+            now = page.url or ""
+            if not go_back or now == seen or EDITOR_URL.search(now) or re.search(r"blogger\.com/.*/earnings\b", now):
+                page.goto("about:blank")
+            return seen
+        return self._ctx_call(go, retry=False)
 
     def press(self, key: str) -> dict:
         """Press a key on the page ('Escape' closes an open menu)."""
@@ -1499,4 +1551,14 @@ def get_browser(ctx) -> Browser:
         b = Browser(expand(prof), bool(bc.get("headless", True)), mode=mode, port=int(bc.get("debug_port", 9222)),
                     exe=str(bc.get("edge_path") or ""))
         ctx._browser = b
+    if getattr(b, "guard", "") is None:
+        b.guard = landing_guard(ctx)
     return b
+
+
+def landing_guard(ctx) -> Callable:
+    """The check every page Tony's browser lands on goes through (Browser.guard), bound to this session."""
+    def guard(browser, landed: str, clicked: str = "", back=None, click: bool = False) -> str:
+        from jarvis import blogger_map as bm
+        return bm.leave_new_editor(ctx, browser, landed, clicked, back=back, click=click)
+    return guard

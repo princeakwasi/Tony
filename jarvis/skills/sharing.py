@@ -127,6 +127,8 @@ class SendScreenshot(_FileSkill):
             try:
                 b = get_browser(self.ctx)
                 r = b.goto(url)
+                if r.get("left_editor"):                 # it redirected into Blogger's New post editor: undone
+                    raise SkillError(f"{r['left_editor']}. Tell the user exactly this; don't open it again.")
                 extra = 4.0 if "/stats/" in url else 0.0     # Blogger's stat cards and charts fill in after the page
                 _sleep(max(0.0, min(float(wait_seconds or 0), 30.0)) + extra)
                 b.screenshot(str(path))

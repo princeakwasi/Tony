@@ -124,6 +124,8 @@ class BrowseWeb(Skill):
             r = _browser(self.ctx).goto(url)
         except BrowserError as e:
             raise SkillError(f"couldn't load the page: {e}") from e
+        if r.get("left_editor"):                         # it redirected into Blogger's New post editor: undone
+            raise SkillError(f"{r['left_editor']}. Tell the user exactly this; don't open it again.")
         return show(r, mode=_mode(self.ctx))
 
 
@@ -224,11 +226,13 @@ class BrowserClick(Skill):
             r = b.click(target)
         except BrowserError as e:
             raise SkillError(f"couldn't click '{target}': {e}") from e
-        if "blogger.com" in (r.get("url") or "") and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
+        oops = r.get("left_editor") or ""               # the browser's own guard already undid it
+        if not oops and "blogger.com" in (r.get("url") or "") \
+                and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
             oops = bm.back_out_of_new_post(self.ctx, b, r.get("url") or "",
                                            clicked=target if not str(target).isdigit() else "")
-            if oops:
-                raise SkillError(f"{oops}. Tell the user exactly this; don't click anything else instead.")
+        if oops:
+            raise SkillError(f"{oops}. Tell the user exactly this; don't click anything else instead.")
         return f"Clicked '{target}'. Now on:\n" + show(r, 3000, _mode(self.ctx))
 
 
