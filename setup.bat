@@ -6,6 +6,9 @@ REM Safe to double-click any time (if Tony is already running it just opens his 
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 if not defined TONY_BRANCH set "TONY_BRANCH=ccr-bc29123b-wqsgy6"
+REM Started by Windows when you sign in (the 'Tony' entry in Startup apps): minimised, no browser tab, no questions.
+if /i "%~1"=="/autostart" set "TONY_AUTOSTART=1"
+if defined TONY_AUTOSTART set "TONY_NO_BROWSER=1"
 
 echo ======================================
 echo             Starting Tony
@@ -25,6 +28,15 @@ if not defined PY (
   pause
   exit /b 1
 )
+
+REM    Just signed in: the Wi-Fi may still be connecting, so give it up to a minute or so before checking for updates.
+if defined TONY_AUTOSTART if not defined TONY_UPDATED (
+  for /l %%I in (1,1,20) do (
+    curl -s -o nul --max-time 3 https://github.com >nul 2>&1 && goto :online
+    timeout /t 2 /nobreak >nul
+  )
+)
+:online
 
 REM 2. get the latest updates, then restart with the updated launcher. This whole block is read by Windows
 REM    before it runs, so an update that changes this file can't confuse the running copy.
@@ -90,7 +102,7 @@ if not exist "%ENVFILE%" (
 
 REM 6. no AI key yet: offer to save a free Groq key (Tony reads %USERPROFILE%\.jarvis\env himself)
 "%VPY%" -c "import os,sys; from jarvis.config import load_env_file; load_env_file(); sys.exit(0 if any(os.environ.get(k) for k in ('GROQ_API_KEY','GEMINI_API_KEY','OPENROUTER_API_KEY','CEREBRAS_API_KEY','MISTRAL_API_KEY','NVIDIA_API_KEY')) else 1)" >nul 2>&1
-if errorlevel 1 (
+if errorlevel 1 if not defined TONY_AUTOSTART (
   echo Tony has no AI model key yet.
   echo The quickest is a free Groq key: https://console.groq.com/keys
   set "KEY="
@@ -104,7 +116,8 @@ if errorlevel 1 (
 
 REM 7. start Tony in the browser dashboard (this window must stay open: it IS Tony).
 REM    Plain text console instead:  .venv\Scripts\python.exe -m jarvis
-echo Opening Tony in your browser...
+if defined TONY_AUTOSTART echo Tony is starting by himself - this window is Tony: leave it open or minimised.
+if not defined TONY_AUTOSTART echo Opening Tony in your browser...
 "%VPY%" -m jarvis dashboard
 if %errorlevel%==3 exit /b 0
 echo.

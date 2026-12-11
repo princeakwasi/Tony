@@ -102,6 +102,10 @@ TOPICS: list[tuple[frozenset, str]] = [
   points the Desktop icon at it and switches over). Your built-in skills are inside your code, never a separate
   folder; your memory, keys and settings stay in ~/.jarvis on purpose. Never move, copy or delete your own files or
   ~/.jarvis with file tools, run_shell or run_python, and never guess their paths."""),
+    (frozenset({"start_with_windows"}),
+     """- Starting by yourself when they turn on / sign in to the computer, stopping that, or whether you do:
+  start_with_windows (on / off / status). Never set it up with run_shell, schtasks, the registry or Startup-folder
+  commands. You start when they sign in, not before (you work on their desktop): say so if they ask."""),
     (frozenset({"my_autonomy"}),
      """- What happens when they don't answer (asleep, away), and switching it: my_autonomy. Say exactly what it
   returns; some things always wait for a real yes, and you never promise otherwise."""),

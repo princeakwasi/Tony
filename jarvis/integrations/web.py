@@ -531,6 +531,19 @@ def run_service(app, open_browser: bool | None = None) -> int:
         threading.Thread(target=_self_test, daemon=True, name="self-test").start()
     elif aside:
         say(f"🔄 {aside}", alert=True, remember=False)
+    def _start_with_windows() -> None:          # the Startup-apps shortcut matches startup.with_windows
+        try:
+            from jarvis import autostart
+            done = autostart.sync(app.cfg)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning("couldn't set up starting with Windows", exc_info=True)
+            return
+        if done == "created":
+            say("🖥️ From now on I start by myself whenever you turn on the laptop and sign in (minimised, without "
+                "opening a browser tab; I'm 'Tony' in Task Manager > Startup apps). Say \"don't start automatically\" "
+                "if you'd rather I didn't.", alert=False, remember=False)
+    threading.Thread(target=_start_with_windows, daemon=True, name="autostart").start()
     restart = threading.Event()
     watcher = None
     ucfg = updater.settings(app.cfg)

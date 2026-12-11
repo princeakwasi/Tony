@@ -289,6 +289,11 @@ appbuilder:                      # build_android_app: Tony builds Android apps h
   tools_dir: ""                  # where Flutter/Java/Android SDK go; blank = C:/TonyTools on Windows (NO spaces allowed)
   apps_dir: ""                   # where app projects go; blank = C:/TonyApps on Windows (no spaces)
 
+startup:
+  with_windows: true             # start Tony by himself when you turn on the laptop and sign in to Windows (the
+                                 #   "Tony" entry in Task Manager > Startup apps: minimised, no browser tab).
+                                 #   Or just tell Tony "don't start automatically".
+
 updates:                         # Tony keeps himself up to date while he runs
   auto: true                     # check GitHub, update and restart by himself when idle (and after your own git pull)
   check_minutes: 5               # how often to check
