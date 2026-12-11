@@ -12,6 +12,7 @@ from jarvis.agent.loop import WATCH_ASK, hands_back
 from jarvis.integrations import browser as br
 from jarvis.llm.router import Router
 from jarvis.skills import SkillContext, SkillRegistry
+from jarvis.skills.base import SkillError
 from jarvis.skills.watch_skill import WatchPage
 
 BID = "123456"
@@ -192,3 +193,53 @@ def test_open_in_tab_reuses_tonys_tab_and_never_an_editor(tmp_path):
     assert b._page is before                                                 # a background look
     b.screenshot_tab("https://example.com/status", str(tmp_path / "s.png"))
     assert (tmp_path / "s.png").exists()
+
+
+# ---- changing a running watch: 'check AdSense every 6 hours instead' changes it, never starts a second one ----
+def _running(ctx, every_hours=0.5):
+    ctx._browser = FakeBrowser()
+    WatchPage(ctx).run(page="AdSense", until="AdSense approves the blog", every_hours=every_hours)
+    (w,) = watchers.load(ctx.memory)
+    return w
+
+
+def test_change_how_often_keeps_the_same_watch(ctx, monkeypatch):
+    w = _running(ctx)
+    monkeypatch.setattr(watchers, "_clock", lambda: 1000.0)
+    out = WatchPage(ctx).run(action="change", which="adsense", every_hours=6)
+    (now,) = watchers.load(ctx.memory)
+    assert now["id"] == w["id"] and now["every_hours"] == 6 and now["next_at"] == 1000.0 + 6 * 3600
+    assert "now checked every 6 hours" in out and "same watch" in out
+    assert "every 6 hours" in watchers.describe(ctx.memory)
+
+
+def test_starting_the_same_watch_again_changes_it_instead_of_doubling_it(ctx):
+    w = _running(ctx)
+    out = WatchPage(ctx).run(page="the earnings page", until="AdSense approves the blog", every_hours=6)
+    rows = watchers.load(ctx.memory)
+    assert len(rows) == 1 and rows[0]["id"] == w["id"] and rows[0]["every_hours"] == 6
+    assert "already watching" in out and "every 6 hours" in out
+
+
+def test_change_needs_something_to_change_and_never_guesses_which(ctx):
+    _running(ctx)
+    with pytest.raises(SkillError, match="every_hours"):
+        WatchPage(ctx).run(action="change", which="adsense")
+    WatchPage(ctx).run(page=COMMENTS, until="a new comment", every_hours=3)
+    with pytest.raises(SkillError, match="more than one watch"):
+        WatchPage(ctx).run(action="change", every_hours=6)
+    assert sorted(r["every_hours"] for r in watchers.load(ctx.memory)) == [0.5, 3]
+    assert "wasn't watching anything" in WatchPage(ctx).run(action="change", which="school", every_hours=6)
+
+
+def test_minutes_and_hours_are_said_plainly(ctx):
+    _running(ctx)
+    assert "every 30 minutes" in watchers.describe(ctx.memory)
+    assert watchers.every(1) == "every 1 hour" and watchers.every(6) == "every 6 hours"
+
+
+def test_change_requests_reach_the_watch_tool():
+    import re
+    for said in ("check AdSense every 6 hours instead", "change it to check every 6 hours",
+                 "how often are you checking the adsense page"):
+        assert re.search(WatchPage.triggers, said, re.I), said

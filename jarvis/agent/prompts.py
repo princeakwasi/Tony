@@ -127,7 +127,9 @@ TOPICS: list[tuple[frozenset, str]] = [
     (frozenset({"watch_page"}),
      """- "Keep an eye on X / let me know when Y / monitor": watch_page (page=X, until=Y in their words, call_me if they
   want a call). It checks by itself every few hours and messages them when it happens. Looking once is not watching,
-  and never say you'll keep an eye on something without calling it."""),
+  and never say you'll keep an eye on something without calling it. "Check it every 6 hours instead" / "ring me for
+  that one" about a running watch: watch_page action='change' (which=words from it, every_hours / call_me), never a
+  second start."""),
     (frozenset({"run_shell", "install_app", "uninstall_app", "list_installed_apps", "computer_power",
                 "sound_and_screen"}),
      """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator).

@@ -168,10 +168,10 @@ def check(ctx, w: dict, browser=None) -> dict:
 
 def new_watch(label: str, url: str, until: str, every_hours: float, call: bool) -> dict:
     now = _clock()
-    hours = max(0.25, min(float(every_hours or 3), 48.0))
+    h = hours(every_hours)
     return {"id": hashlib.sha1(f"{url}{until}{now}".encode()).hexdigest()[:6], "label": label, "url": url,
-            "until": until.strip(), "every_hours": hours, "call": bool(call), "status": "active",
-            "created": dt.datetime.now().strftime("%d %b %H:%M"), "next_at": now + hours * 3600, "checks": 0,
+            "until": until.strip(), "every_hours": h, "call": bool(call), "status": "active",
+            "created": dt.datetime.now().strftime("%d %b %H:%M"), "next_at": now + h * 3600, "checks": 0,
             "errors": 0, "last_status": "", "fp": "", "login_told": False}
 
 
@@ -186,13 +186,47 @@ def stop(memory, which: str = "") -> list[dict]:
     want = (which or "").strip().lower()
     with _LOCK:
         rows = load(memory)
-        hit = [r for r in rows if r.get("status") == "active" and (
-            not want or want == "all" or want == r["id"] or all(t in (r["label"] + " " + r["until"]).lower()
-                                                                 for t in re.findall(r"\w+", want)))]
+        hit = [r for r in rows if r.get("status") == "active" and _matches(r, want)]
         for r in hit:
             r["status"] = "stopped"
         save(memory, [r for r in rows if r.get("status") == "active"])
     return hit
+
+
+def hours(every_hours) -> float:
+    return max(0.25, min(float(every_hours or 3), 48.0))
+
+
+def _matches(r: dict, want: str) -> bool:
+    return (not want or want == "all" or want == r["id"]
+            or all(t in (r["label"] + " " + r["until"]).lower() for t in re.findall(r"\w+", want)))
+
+
+def same(memory, url: str, until: str) -> dict | None:
+    """The active watch already on this page waiting for the same thing (so asking again changes it, not doubles it)."""
+    return next((r for r in load(memory) if r.get("status") == "active" and r.get("url") == url
+                 and _norm(r.get("until", "")) == _norm(until)), None)
+
+
+def change(memory, which: str, every_hours: float | None = None, call: bool | None = None) -> list[dict]:
+    """Change how often the matching watches are checked (and/or whether Tony rings). The next check moves to the new
+    interval from now. -> the changed watches."""
+    want = (which or "").strip().lower()
+    with _LOCK:
+        rows = load(memory)
+        hit = [r for r in rows if r.get("status") == "active" and _matches(r, want)]
+        for r in hit:
+            if every_hours is not None:
+                r["every_hours"] = hours(every_hours)
+                r["next_at"] = _clock() + r["every_hours"] * 3600
+            if call is not None:
+                r["call"] = bool(call)
+        save(memory, [r for r in rows if r.get("status") == "active"])
+    return hit
+
+
+def every(h: float) -> str:
+    return f"every {h * 60:g} minutes" if h < 1 else f"every {h:g} hour" + ("" if h == 1 else "s")
 
 
 def describe(memory) -> str:
@@ -202,7 +236,7 @@ def describe(memory) -> str:
     lines = []
     for r in rows:
         nxt = dt.datetime.fromtimestamp(r["next_at"]).strftime("%d %b %H:%M")
-        lines.append(f"- [{r['id']}] {r['label']}: waiting for “{r['until']}”, every {r['every_hours']:g} h "
+        lines.append(f"- [{r['id']}] {r['label']}: waiting for “{r['until']}”, {every(r['every_hours'])} "
                      f"(next check {nxt}, {r['checks']} so far)" + (f"; last seen: “{r['last_status']}”"
                                                                     if r.get("last_status") else "")
                      + (" — I'll call you" if r.get("call") else ""))
