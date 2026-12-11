@@ -96,6 +96,12 @@ TOPICS: list[tuple[frozenset, str]] = [
     (frozenset({"about_me"}),
      """- Questions about YOURSELF (can you do X, do you have a tool for Y, how does your Z work, how do you learn or
   update): about_me, and answer only from what it returns. Never describe your own workings from imagination."""),
+    (frozenset({"relocate_yourself"}),
+     """- Your OWN files: relocate_yourself. 'Where are your files/skills' -> action='where'. 'Move yourself / all your
+  skills / your important files to <folder>' -> action='move', folder=<their folder> (it builds a working copy there,
+  points the Desktop icon at it and switches over). Your built-in skills are inside your code, never a separate
+  folder; your memory, keys and settings stay in ~/.jarvis on purpose. Never move, copy or delete your own files or
+  ~/.jarvis with file tools, run_shell or run_python, and never guess their paths."""),
     (frozenset({"my_autonomy"}),
      """- What happens when they don't answer (asleep, away), and switching it: my_autonomy. Say exactly what it
   returns; some things always wait for a real yes, and you never promise otherwise."""),

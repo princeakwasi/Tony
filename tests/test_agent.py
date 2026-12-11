@@ -57,11 +57,11 @@ def test_text_encoded_tool_call_is_recovered_and_not_streamed(memory, embedder):
 
 
 def test_risky_tool_denied(memory, embedder):
-    llm = ScriptedLLM([call("run_shell", '{"command": "rm -rf ~"}'), "Okay, I won't."])
+    llm = ScriptedLLM([call("run_shell", '{"command": "rm -rf ~/Downloads/old"}'), "Okay, I won't."])
     asked = []
     agent = make_agent(memory, embedder, llm, confirm=lambda d: asked.append(d) or False)
-    agent.run("delete everything")
-    assert asked == ["run in Command Prompt:  rm -rf ~"]
+    agent.run("delete my old downloads")
+    assert asked == ["run in Command Prompt:  rm -rf ~/Downloads/old"]
     assert "declined" in tool_msgs(llm)[0]["content"]
 
 

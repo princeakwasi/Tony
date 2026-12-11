@@ -41,7 +41,8 @@ class Shell(Skill):
         if re.match(r"\s*(jarvis|tony)\s+google-auth\b", args.get("command") or "", re.I):
             return ("don't run google-auth in a shell (it waits for a browser on this computer). Use connect_google: "
                     "it sends the user a sign-in link that works from their phone.")
-        return None
+        from jarvis import selfguard                       # commands run from the home folder (control.run_command)
+        return selfguard.command_reason(args.get("command") or "")
 
     def run(self, command: str, shell: str = "cmd", as_admin: bool = False, visible: bool = False,
             timeout: int = 120) -> str:

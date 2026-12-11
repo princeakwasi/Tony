@@ -86,13 +86,13 @@ def test_empty_message_rejected(server):
 
 def test_approval_dialog_flow_decline(memory, embedder):
     # a risky tool must surface as a pending confirm; declining stops it
-    app = make_app(memory, embedder, [call("run_shell", '{"command": "rm -rf /"}'), "Okay, I won't."])
+    app = make_app(memory, embedder, [call("run_shell", '{"command": "rm -rf /tmp/old-stuff"}'), "Okay, I won't."])
     srv = DashboardServer(app, "127.0.0.1", 0)
     srv.start()
     try:
-        tid = post(srv, "/api/chat", {"message": "delete everything"})["turn_id"]
+        tid = post(srv, "/api/chat", {"message": "delete my old stuff"})["turn_id"]
         pending = wait_for(lambda: (lambda t: t["pending"] if t.get("pending") else None)(get(srv, "/api/turn?id=" + tid)))
-        assert pending["kind"] == "confirm" and "rm -rf /" in pending["text"]
+        assert pending["kind"] == "confirm" and "rm -rf /tmp/old-stuff" in pending["text"]
         assert post(srv, "/api/respond", {"turn_id": tid, "value": False})["ok"] is True
         done = wait_for(lambda: (lambda t: t if t["status"] == "done" else None)(get(srv, "/api/turn?id=" + tid)))
         assert done["answer"] == "Okay, I won't."

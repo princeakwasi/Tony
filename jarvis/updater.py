@@ -443,12 +443,39 @@ def take_marker() -> dict | None:
     return d
 
 
+RELOCATE = Path("~/.jarvis/relocate.json").expanduser()
+
+
+def request_relocation(python: str | Path, root: str | Path) -> None:
+    """relocate_yourself: at the next restart, the supervisor starts Tony from this copy (its own Python)."""
+    RELOCATE.parent.mkdir(parents=True, exist_ok=True)
+    RELOCATE.write_text(json.dumps({"python": str(python), "root": str(root)}), encoding="utf-8")
+
+
+def take_relocation() -> dict | None:
+    """In the supervisor: where to start Tony from now (and forget it). None unless that copy is really there."""
+    try:
+        d = json.loads(RELOCATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    try:
+        RELOCATE.unlink()
+    except OSError:
+        pass
+    if not isinstance(d, dict) or not Path(str(d.get("python", ""))).is_file() \
+            or not (Path(str(d.get("root", ""))) / "jarvis" / "__init__.py").is_file():
+        return None
+    return d
+
+
 def supervise(child_args: list[str]) -> int:
-    """`jarvis dashboard`: keep the real Tony running, restarting him after a self-update."""
+    """`jarvis dashboard`: keep the real Tony running, restarting him after a self-update (or from his new folder after
+    relocate_yourself)."""
     env = dict(os.environ, TONY_CHILD="1")
     root = repo_root()
+    python, cwd = sys.executable, None
     while True:
-        child = subprocess.Popen([sys.executable, "-m", "jarvis", *child_args], env=env)
+        child = subprocess.Popen([python, "-m", "jarvis", *child_args], env=env, cwd=cwd)
         while True:
             try:
                 code = child.wait()
@@ -457,13 +484,17 @@ def supervise(child_args: list[str]) -> int:
                 continue
         if code != RESTART:
             return code
+        moved = take_relocation()
+        if moved:
+            python, cwd, root = moved["python"], moved["root"], Path(moved["root"])
+            print(f"Tony now runs from {cwd}. Starting him from there...")
         try:
             pending = json.loads(MARKER.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pending = {}
         if pending.get("install") and root:
             print("Installing Tony's updated dependencies...")
-            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(root)])
+            subprocess.run([python, "-m", "pip", "install", "--quiet", "-e", str(root)])
         if pending:
             print(f"Tony updated himself ({pending.get('subject') or 'latest version'}). Restarting...")
         else:

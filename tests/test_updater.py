@@ -112,7 +112,7 @@ def test_supervisor_restarts_after_update_and_installs_when_needed(tmp_path, mon
     runs, codes = [], iter([updater.RESTART, 3])
 
     class Child:
-        def __init__(self, cmd, env=None):
+        def __init__(self, cmd, env=None, cwd=None):
             runs.append((cmd, dict(env or {})))
             if len([r for r in runs if "jarvis" in r[0]]) == 1:
                 updater.MARKER.write_text(json.dumps({"install": True, "subject": "v2"}))

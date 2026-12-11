@@ -111,8 +111,8 @@ def test_voice_channel_confirm_unclear_then_no(memory, embedder):
 
 
 def test_spoken_approval_gates_a_risky_action(memory, embedder, tmp_path):
-    loop, _, speaker, llm = build(memory, embedder, 1, [call("run_shell", '{"command":"rm -rf /"}'), "I won't."],
-                                  ["delete everything", "no"])   # command, then the spoken 'no' to the confirm
+    loop, _, speaker, llm = build(memory, embedder, 1, [call("run_shell", '{"command":"rm -rf /tmp/old-stuff"}'), "I won't."],
+                                  ["delete my old stuff", "no"])   # command, then the spoken 'no' to the confirm
     loop.app.cfg["files"] = {"allowed_dirs": [str(tmp_path)]}
     loop.handle_once()
     tool_msg = [m for m in llm.calls[-1]["messages"] if m["role"] == "tool"][0]["content"]

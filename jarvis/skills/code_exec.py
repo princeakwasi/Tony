@@ -33,6 +33,10 @@ class RunPython(Skill):
         code = args.get("code", "")
         return "run this Python:\n" + "\n".join("    " + ln for ln in code.splitlines()[:40]) + ("\n    ..." if code.count("\n") > 40 else "")
 
+    def precheck(self, args: dict) -> str | None:
+        from jarvis import selfguard
+        return selfguard.code_reason(args.get("code") or "")
+
     def workdir(self) -> Path:
         w = self.ctx.config.get("python", {}).get("workdir")
         d = expand(w) if w else Path(tempfile.gettempdir()) / "jarvis-python"

@@ -79,12 +79,25 @@ class MoveFile(_FileSkill):
     def describe_call(self, args: dict) -> str:
         return f"move {args.get('source')} -> {args.get('destination')}"
 
+    def precheck(self, args: dict) -> str | None:
+        why = self.own_files(args.get("source"))
+        if why or not args.get("destination"):
+            return why
+        try:
+            src, dst = self.resolve(args["source"]), self.resolve(args["destination"])
+        except SkillError:
+            return None
+        from jarvis import selfguard
+        return selfguard.reason(dst / src.name if dst.is_dir() else dst, contains=False)
+
     def run(self, source: str, destination: str, overwrite: bool = False) -> str:
         src, dst = self.resolve(source), self.resolve(destination)
         if not src.exists():
             raise SkillError(f"not found: {src}")
         if dst.is_dir():
             dst = dst / src.name
+        self.guard(src)
+        self.guard(dst, contains=False)
         if dst.exists() and not overwrite:
             raise SkillError(f"{dst} already exists (set overwrite to replace)")
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -104,10 +117,14 @@ class DeleteFile(_FileSkill):
     def describe_call(self, args: dict) -> str:
         return f"move {args.get('path')} to the trash"
 
+    def precheck(self, args: dict) -> str | None:
+        return self.own_files(args.get("path"))
+
     def run(self, path: str) -> str:
         p = self.resolve(path)
         if not p.exists():
             raise SkillError(f"not found: {p}")
+        self.guard(p)
         if p in self.roots():
             raise SkillError("refusing to delete an allowed root folder")
         try:
@@ -129,6 +146,8 @@ class CreateFolder(_FileSkill):
         if p.exists() and not p.is_dir():
             raise SkillError(f"there's already a FILE called {p.name} there; pick another folder name")
         existed = p.is_dir()
+        if not existed:
+            self.guard(p, contains=False)                  # a new folder inside Tony's own files
         try:
             p.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -157,9 +176,10 @@ class OrganizeFolder(_FileSkill):
         base = self.resolve(path)
         if not base.is_dir():
             raise SkillError(f"not a folder: {base}")
+        from jarvis import selfguard
         plan: dict[str, list[Path]] = defaultdict(list)
-        for f in base.iterdir():
-            if f.is_file() and not f.name.startswith("."):
+        for f in base.iterdir():                           # Tony's own files (setup.bat, config.yaml...) stay put
+            if f.is_file() and not f.name.startswith(".") and not selfguard.reason(f, contains=False):
                 plan[category(f)].append(f)
         if not plan:
             return "Nothing to organise (no loose files)."
@@ -187,6 +207,7 @@ class ZipFiles(_FileSkill):
 
     def run(self, paths: list[str], output: str) -> str:
         out = self.resolve(output if output.endswith(".zip") else output + ".zip")
+        self.guard(out, contains=False)
         out = unique(out)
         srcs = [self.resolve(p) for p in paths]
         missing = [str(s) for s in srcs if not s.exists()]
@@ -214,6 +235,7 @@ class ExtractArchive(_FileSkill):
             raise SkillError(f"not a file: {src}")
         stem = src.name.split(".")[0]
         dest = self.resolve(destination) if destination else unique(src.parent / stem)
+        self.guard(dest, contains=False)
         dest.mkdir(parents=True, exist_ok=True)
         root = dest.resolve()
 

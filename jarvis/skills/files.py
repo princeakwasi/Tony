@@ -60,6 +60,24 @@ class _FileSkill(Skill):
             raise SkillError(f"{p} is off-limits: it may hold passwords, keys or sign-in data")
         return p
 
+    def own_files(self, path, contains: bool = True) -> str | None:
+        """Why this tool must not change `path` (it's Tony's own install or his personal data), else None.
+        Paths this tool can't reach at all are left for run() to report."""
+        from jarvis import selfguard
+        if not path or not str(path).strip():
+            return None
+        try:
+            p = self.resolve(path)
+        except SkillError:
+            return None
+        return selfguard.reason(p, contains=contains)
+
+    def guard(self, p: Path, contains: bool = True) -> None:
+        from jarvis import selfguard
+        why = selfguard.reason(p, contains=contains)
+        if why:
+            raise SkillError(why)
+
 
 class ReadFile(_FileSkill):
     name = "read_file"
@@ -170,9 +188,13 @@ class WriteFile(_FileSkill):
         mode = "append to" if args.get("append") else "write"
         return f"{mode} {args.get('path')} ({len(args.get('content', ''))} chars)"
 
+    def precheck(self, args: dict) -> str | None:
+        return self.own_files(args.get("path"), contains=False)
+
     def run(self, path: str, content: str, append: bool = False) -> str:
         from jarvis import undo
         p = self.resolve(path)
+        self.guard(p, contains=False)
         existed = p.is_file()
         backup = undo.backup_file(self.ctx, p) if existed else ""   # so 'undo' can put the old contents back
         p.parent.mkdir(parents=True, exist_ok=True)
