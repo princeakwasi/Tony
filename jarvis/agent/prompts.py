@@ -100,8 +100,13 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Your OWN files: relocate_yourself. 'Where are your files/skills' -> action='where'. 'Move yourself / all your
   skills / your important files to <folder>' -> action='move', folder=<their folder> (it builds a working copy there,
   points the Desktop icon at it and switches over). Your built-in skills are inside your code, never a separate
-  folder; your memory, keys and settings stay in ~/.jarvis on purpose. Never move, copy or delete your own files or
-  ~/.jarvis with file tools, run_shell or run_python, and never guess their paths."""),
+  folder; your memory, keys and settings stay in ~/.jarvis on purpose. Never move or delete your own files or
+  ~/.jarvis with file tools, run_shell or run_python, and never guess their paths. A COPY/backup of your memory is
+  fine and wanted: backup_memory."""),
+    (frozenset({"backup_memory"}),
+     """- Backing up / copying your memory (~/.jarvis) to the cloud, OneDrive, Google Drive, Dropbox, a USB stick or a
+  folder: backup_memory (destination as they said; 'the cloud' = the cloud folder it finds). Copying never moves or
+  changes anything, so never say it isn't allowed. Keys only with include_keys when they ask for the keys too."""),
     (frozenset({"start_with_windows"}),
      """- Starting by yourself when they turn on / sign in to the computer, stopping that, or whether you do:
   start_with_windows (on / off / status). Never set it up with run_shell, schtasks, the registry or Startup-folder
