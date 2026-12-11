@@ -137,24 +137,35 @@ def _google(app, ctx) -> list[Problem]:
     if not token.is_file():
         return []
 
+    why = {"text": ""}
+
     def broken() -> bool:
         try:
             from jarvis.integrations.google_auth import from_config
             from_config(cfg).headers()
             return False
-        except Exception:
+        except Exception as e:
+            why["text"] = str(e)
             return True
 
     if not broken():
         return []
+    weekly = "Publish app" in why["text"]            # Google's 7-day limit for 'Testing' apps: say the lasting fix
+    you = "open that link and sign in once; I finish it myself"
+    if weekly:
+        m = re.search(r"open (https://console\.cloud\.google\.com/\S+), click 'Publish app'", why["text"])
+        you += (". So it stops expiring every week: in Google Cloud " + (f"({m.group(1)}) " if m else "")
+                + "click 'Publish app' once (your Google Cloud app is still in 'Testing', where Google ends sign-ins "
+                  "after 7 days)")
 
     def apply() -> str:
         from jarvis.skills.google_connect import ConnectGoogle
         ConnectGoogle(ctx).run()
         return "sent you a fresh Google sign-in link"
 
-    return [Problem("google.signin", "Google", "my Google sign-in stopped working (Blogger, Calendar)",
-                    fix="send you a fresh sign-in link", you="open that link and sign in once; I finish it myself",
+    return [Problem("google.signin", "Google", "my Google sign-in stopped working (Blogger, Calendar)"
+                    + (" (Google ends it every 7 days while your Google Cloud app is in 'Testing')" if weekly else ""),
+                    fix="send you a fresh sign-in link", you=you,
                     apply=apply, still=broken)]
 
 
@@ -333,10 +344,22 @@ def _empty_drafts(app, ctx) -> list[Problem]:
             when = when.replace(tzinfo=_dt.timezone.utc)
         return when <= cutoff
 
+    def drafts() -> list[dict]:
+        """Every draft in Blogger, not just the first page (a busy blog has hundreds)."""
+        items: list[dict] = []
+        params = {"status": "draft", "view": "ADMIN", "fetchBodies": "true", "maxResults": 50}
+        for _ in range(20):
+            res = blogger_request(ctx, "GET", "/posts", params=params)
+            items += res.get("items") or []
+            if not res.get("nextPageToken"):
+                break
+            params = {**params, "pageToken": res["nextPageToken"]}
+        return items
+
     def empties() -> list[dict]:
-        items = blogger_request(ctx, "GET", "/posts", params={"status": "draft", "view": "ADMIN", "fetchBodies": "true",
-                                                              "maxResults": 50}).get("items") or []
-        mine = {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000) if p.get("remote_id")}
+        items = drafts()
+        mine = {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000)   # Tony's own drafts
+                if p.get("remote_id") and p.get("status") not in ("discarded", "replaced")}         # (still wanted)
         out = []
         for it in items:
             title = re.sub(r"\s+", " ", it.get("title") or "").strip().lower()
@@ -372,33 +395,71 @@ LOST_BROWSER = re.compile(r"browser connection broke|browser has been disconnect
                           r"(has been )?closed|couldn't start the browser|reconnecting didn't fix", re.I)
 
 
+PARTS_FAILED = "repair:parts_failed"
+PARTS_QUIET_DAYS = 3
+
+
 def _missing_parts(app) -> list[Problem]:
-    """A tool recently failed because one of Tony's own parts isn't installed: reinstall his requirements."""
-    from jarvis import updater
+    """A package Tony's setup file lists isn't installed (a copy set up by hand, or an update whose install failed on
+    one package), or a tool recently failed for want of one: install those, one by one, into his own Python."""
+    from jarvis import parts
     from jarvis.diagnostics import ERRORS, _rows
     rows = _rows(getattr(app, "memory", None), ERRORS)[-25:]
     recent = [r for r in rows if time.time() - float(r.get("ts", 0)) < 48 * 3600]
-    hits = sorted({(m.group(1) or m.group(2) or m.group(3)) for r in recent for m in [MISSING.search(r.get("error", ""))]
-                   if m})
-    root = updater.repo_root()
-    if not hits or root is None:
+    named = {(m.group(1) or m.group(2) or m.group(3)) for r in recent for m in [MISSING.search(r.get("error", ""))] if m}
+
+    mem = getattr(app, "memory", None)
+    needed = {parts.package_for(m) for m in named} - {None}         # a tool really failed for want of these
+
+    def failed_lately() -> dict:
+        import json
+        try:
+            d = json.loads(mem.kv_get(PARTS_FAILED, "{}") or "{}") if mem is not None else {}
+        except Exception:
+            d = {}
+        return {k: v for k, v in d.items() if time.time() - float(v.get("at", 0)) < PARTS_QUIET_DAYS * 86400}
+
+    def remember_failed(failed: dict) -> None:
+        import json
+        if mem is None:
+            return
+        d = failed_lately()
+        d.update({k: {"at": time.time(), "why": v[:200]} for k, v in failed.items()})
+        try:
+            mem.kv_set(PARTS_FAILED, json.dumps(d))
+        except Exception:
+            pass
+
+    def todo() -> list[str]:
+        import importlib.util
+        quiet = set(failed_lately()) - needed     # couldn't be installed here lately and nothing needs it: let it be
+        specs = [x for x in parts.missing() if x not in quiet]
+        for mod in named:                       # optional parts a tool asked for (voice...), if they're Tony's own
+            spec = parts.package_for(mod)
+            if spec and spec not in specs and importlib.util.find_spec(mod.split(".")[0]) is None \
+                    and not parts.installed(parts.name_of(spec)):
+                specs.append(spec)
+        return specs
+
+    specs = todo()
+    if not specs:
         return []
 
-    def gone() -> bool:
-        import importlib.util
-        mods = [h for h in hits if re.fullmatch(r"[A-Za-z0-9_]+", h)]
-        return all(importlib.util.find_spec(m) is not None for m in mods) if mods else True
-
     def apply() -> str:
-        p = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-e", str(root)], capture_output=True,
-                           text=True, timeout=900)
-        if p.returncode != 0:
-            raise RuntimeError("installing failed: " + (p.stderr or p.stdout or "").strip()[-200:])
-        return "reinstalled my required parts"
+        done, failed = parts.install(todo())
+        remember_failed(failed)
+        if failed and not done:
+            raise RuntimeError("pip couldn't install " + "; ".join(f"{parts.name_of(k)}: {v[:160]}"
+                                                                    for k, v in failed.items()))
+        return ("installed my missing part(s): " + ", ".join(parts.name_of(x) for x in done)
+                + (" (still missing: " + "; ".join(f"{parts.name_of(k)}: {v[:120]}" for k, v in failed.items()) + ")"
+                   if failed else ""))
 
-    return [Problem("parts.missing", "My parts", f"a tool failed because a part of me isn't installed ({', '.join(hits)})",
-                    fix="reinstall my required parts (only the ones listed in my own setup file)",
-                    you="then restart me, if I ask", apply=apply, still=lambda: not gone(), safe=True)]
+    names = ", ".join(parts.name_of(x) for x in specs)
+    return [Problem("parts.missing", "My parts", f"part(s) of me aren't installed on this computer ({names})",
+                    fix=f"install {names} into my own Python (only packages my own setup file lists)",
+                    you="if it still fails: check the internet, then say 'fix yourself' again", apply=apply,
+                    still=lambda: bool(todo()), safe=True)]
 
 
 def _telegram() -> list[Problem]:

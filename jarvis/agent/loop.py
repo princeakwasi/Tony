@@ -243,6 +243,22 @@ def hands_back(text: str) -> bool:
     return bool(_HAND_BACK.search(text or ""))
 
 
+_WHICH_FIRST = re.compile(
+    r"\b(which|what)( one| ones)?( of (these|them|those|the \w+))?( issues?| problems?| items?| tasks?| fix(es)?)? "
+    r"(should|shall|do you want|would you like|you'?d like)( me| i)?( to)?\b[^.?!\n]{0,30}"
+    r"\b(first|tackle|prioriti[sz]e|start (with|on))\b"
+    r"|\b(let me know|tell me) (which|what)\b[^.?!\n]{0,40}\b(you'?d like|you would like|you want) me to "
+    r"(tackle|fix|handle|address|start|work on|prioriti[sz]e)\b"
+    r"|\bwhere (would you like|do you want) me to (start|begin)\b|\b(should|shall) i (start|begin) with\b",
+    re.I)
+
+
+def asks_which_first(text: str) -> bool:
+    """'Let me know which one you'd like me to tackle first': a list of problems handed back for the user to pick
+    an order, when Tony's tools can simply do them all."""
+    return bool(_WHICH_FIRST.search(text or ""))
+
+
 _OFFER = re.compile(r"\b(if you'?d like|would you like me to|shall i|do you want me to|want me to|just (let me know|say "
                     r"the word|tell me)|let me know (if|and|when)|i can (do|set|run|save) (that|it|this) (now|for you))\b",
                     re.I)
@@ -792,6 +808,30 @@ class Agent:
                         stream("\n\n…let me try the page again myself.\n\n")
                     answer = None
                     step += 1
+                    continue
+                if not nudged and asks_which_first(answer):
+                    # the problems are listed and the user is asked to pick: they want them DONE, every one
+                    nudged = True
+                    extra = [sk for sk in self.registry.select(f"{user_text}\n{answer}", 12 if lean else 18)
+                             if sk.name not in known]
+                    fixer = self.registry.get("fix_problems")
+                    if fixer is not None and "fix_problems" not in known:
+                        extra.insert(0, fixer)
+                    for sk in extra:
+                        tools.append(sk.schema())
+                        known.add(sk.name)
+                    activity.info("turn: reply asked the user which problem to do first; making it do them all")
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: don't make the user choose which one to do first. Do EVERY "
+                        "item you listed that a tool can do, now, one after the other (fix_problems action='fix' "
+                        "repairs your own problems; the other tools are offered; risky ones ask for approval "
+                        "themselves). Then report each item in one line: done, failed (the exact error), or needs "
+                        "the user (exactly what, and why no tool can). Never ask which first.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…I'll do them all now instead.\n\n")
+                    answer = None
+                    step += 1
+                    limit = max(limit, step + 6)              # several items: room to do each
                     continue
                 if used and not hunted and lacks_tool(answer):
                     # part of the request done, the rest refused for want of a tool: it just wasn't offered. Offer many

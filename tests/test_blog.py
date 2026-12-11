@@ -423,7 +423,8 @@ def test_low_originality_points_to_blogger_editor(ctx, signed_in, monkeypatch):
     pid = personal(ctx.memory).add_blog_draft(topic="t", title="T", html="<p>x</p>", social="", warnings="", originality=50.0)
     personal(ctx.memory).update_blog_post(pid, remote_id="r1")
     _fake_blogger(monkeypatch)
-    with pytest.raises(SkillError, match="publish it yourself in Blogger after editing: https://www.blogger.com/blog/post/edit/123/r1"):
+    with pytest.raises(SkillError, match="(?s)only 50.0% original.*tried to redraft it myself.*edited and published in "
+                                         "Blogger: https://www.blogger.com/blog/post/edit/123/r1"):
         blog.BlogPublish(ctx).run(draft_id=pid)
 
 

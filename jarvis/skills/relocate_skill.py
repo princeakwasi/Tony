@@ -117,6 +117,11 @@ def build(root: Path, target: Path, branch: str, run=subprocess.run, python: str
         if not works(target, run):
             raise SkillError(f"I built a copy in {target}, but it doesn't start; I'm staying where I am")
         done.append("set up its own Python environment")
+    else:   # its environment loads my code, but may lack parts (set up by hand, or before a part was added): fill in
+        code, out = _run([venv_python(target), "-m", "pip", "install", "--quiet", "-e", target], run, 2400)
+        done.append("checked its Python environment has all my parts" if code == 0 else
+                    "couldn't install every part into it yet (" + " ".join(out.split())[-160:] + "); it installs "
+                    "what's missing by itself once it runs")
     try:
         (target / ".venv" / ".tony_ready").write_text("done\n", encoding="utf-8")   # setup.bat: already installed
     except OSError:

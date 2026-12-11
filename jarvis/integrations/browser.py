@@ -13,6 +13,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1143,16 +1144,24 @@ class Browser:
             if self._err:
                 raise BrowserError(f"browser unavailable: {self._err}")
             return
+        part = have_playwright()                 # a missing part is installed here, before anything waits on it
+        if part:
+            self.started = False
+            raise BrowserError("couldn't start the browser: my browser part (Playwright) is missing and " + part
+                               + ". Edge and its sign-ins are fine: only my connection to it is missing")
         self.started = True
         self._thread = threading.Thread(target=self._loop, args=(self._q, self._ready, self._gen), daemon=True,
                                         name="browser")
         self._thread.start()
         self._ready.wait(60)
+        if self._err and self.mode != "edge" and re.search(r"Executable doesn't exist|playwright install", str(self._err)):
+            fixed = install_chromium()            # private mode's own browser was never downloaded: get it, once
+            if fixed is True:
+                self.reset()
+                return self._ensure()
+            self._err = f"{self._err}. I tried to download it and that failed: {fixed}"
         if self._err:
-            hint = ("Install it with: pip install playwright" if self.mode == "edge"
-                    else "Install it with: pip install playwright && playwright install chromium")
-            raise BrowserError("couldn't start the browser: " + str(self._err).rstrip(".") + ". "
-                               + (hint if "playwright" in str(self._err).lower() else ""))
+            raise BrowserError("couldn't start the browser: " + str(self._err).rstrip("."))
 
     def _loop(self, q: "queue.Queue", ready: threading.Event, gen: int) -> None:
         """The browser thread. Everything it owns is local, so an abandoned thread can't touch a newer one's state."""
@@ -1537,6 +1546,46 @@ class Browser:
             self._q.put(None)
             self._thread.join(10)
         self.started = False
+
+
+def have_playwright(progress=None) -> str:
+    """Playwright (how Tony drives Edge) must be importable: install it from his own parts list if it isn't.
+    -> "" when it's there, else why it couldn't be installed."""
+    import importlib.util
+    if importlib.util.find_spec("playwright") is not None:
+        return ""
+    from jarvis import parts
+    if progress is None:
+        try:
+            from jarvis import channels
+            progress = channels.progress
+        except Exception:
+            progress = None
+    ok, what = parts.ensure_module("playwright", progress=progress)
+    if ok:
+        log.warning("browser: %s", what)
+        return ""
+    return what or "it couldn't be installed"
+
+
+_CHROMIUM: dict = {"tried": 0.0, "why": ""}
+
+
+def install_chromium(runner=None) -> "bool | str":
+    """Private mode drives Playwright's own Chromium: download it (once per half hour at most). -> True or why not."""
+    import subprocess
+    import sys
+    if time.time() - _CHROMIUM["tried"] < 1800:
+        return _CHROMIUM["why"] or "it was tried a few minutes ago"
+    _CHROMIUM["tried"] = time.time()
+    try:
+        p = (runner or subprocess.run)([sys.executable, "-m", "playwright", "install", "chromium"], capture_output=True,
+                                       text=True, timeout=900)
+        ok, out = p.returncode == 0, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        ok, out = False, str(e)
+    _CHROMIUM["why"] = "" if ok else " ".join(out.split())[-300:]
+    return True if ok else (_CHROMIUM["why"] or "no reason given")
 
 
 def get_browser(ctx) -> Browser:

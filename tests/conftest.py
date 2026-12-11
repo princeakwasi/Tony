@@ -85,3 +85,18 @@ def _no_real_browser_window(monkeypatch):
         raise br.BrowserError("no real browser in tests")
     monkeypatch.setattr(br, "launch_edge", blocked)
     monkeypatch.setattr(br, "debug_port_up", lambda port: False)
+    monkeypatch.setattr(br, "install_chromium", lambda runner=None: "no downloads in tests")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_installs(monkeypatch):
+    """Tests must never pip-install anything for real (a test that wants an install passes its own runner)."""
+    import jarvis.parts as parts
+    real = parts.install
+
+    def guarded(specs, runner=None, python=None, timeout=900):
+        if runner is None:
+            return [], {s: "no installs in tests" for s in specs}
+        return real(specs, runner=runner, python=python, timeout=timeout)
+    monkeypatch.setattr(parts, "install", guarded)
+    monkeypatch.setattr(parts, "_failed", {})

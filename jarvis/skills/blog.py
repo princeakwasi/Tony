@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import os
 import re
 import smtplib
@@ -31,6 +32,8 @@ from jarvis import publish_plan as pp
 from .base import Skill, SkillError, report
 from .research import _need_router, writer_role
 from .web import FetchPage
+
+log = logging.getLogger(__name__)
 
 DEFAULT_FEEDS = {
     "ghana": [
@@ -935,50 +938,60 @@ class BlogFixDrafts(Skill):
             return (f"couldn't delete the old Blogger draft ({str(e)[:80]}); delete it there: "
                     f"{blogger_edit_url(self.ctx, p['remote_id'])}")
 
+    def fix_one(self, p: dict, router=None, save_remote: bool = False) -> dict:
+        """Split a mixed draft into one-story drafts, or rewrite a single-story one; the old draft is then removed
+        (also from Blogger). -> {"made": [(id, title)], "failed": [...], "gone": note, "mixed": bool, "why": str}"""
+        router = router or _need_router(self.ctx)
+        drafter = BlogDraftPost(self.ctx)
+        drafter.save_remote = save_remote      # normally: the background sync puts them into Blogger at the safe pace
+        mixed = multi_story(p["title"]) or multi_story(p.get("topic") or "")
+        out = {"made": [], "failed": [], "gone": "", "mixed": mixed, "why": ""}
+        if mixed:
+            try:
+                stories = split_stories(router, p)
+            except Exception as e:
+                stories, out["why"] = [], str(e)[:120]
+            else:
+                out["why"] = "couldn't tell its stories apart"
+            if not stories:
+                return out
+            todo = [(st["headline"], st["links"]) for st in stories]
+        else:
+            try:
+                links = json.loads(p.get("sources") or "[]")
+            except ValueError:
+                links = []
+            todo = [(p.get("topic") or p["title"], links[:3])]
+        for head, links in todo:
+            try:
+                res = drafter.run(topic=head, source_urls=links)
+                out["made"].append(re.search(r"Draft #(\d+) ready: \"(.*?)\"", res).groups())
+            except Exception as e:
+                out["failed"].append(f"“{head[:60]}”: {str(e)[:100]}")
+        if not out["made"]:
+            out["why"] = "no new draft could be written"
+            return out
+        out["made"] = [(int(i), t) for i, t in out["made"]]
+        out["gone"] = self._remove(p)
+        return out
+
     def run(self, draft_ids: list[int] | None = None, max_drafts: int = 3) -> str:
         from jarvis import channels
         router = _need_router(self.ctx)
         posts, left = self._targets(draft_ids, max_drafts)
         if not posts:
             return report("✅ None of your waiting drafts mixes several stories: nothing to fix.\n\n" + NEXT)
-        drafter = BlogDraftPost(self.ctx)
-        drafter.save_remote = False            # the background sync puts them into Blogger at the safe pace
         rows, notes = [], []
         for n, p in enumerate(posts, 1):
-            mixed = multi_story(p["title"]) or multi_story(p.get("topic") or "")
             channels.progress(f"fixing draft {n} of {len(posts)}: {p['title'][:50]}")
-            if mixed:
-                try:
-                    stories = split_stories(router, p)
-                except Exception as e:
-                    stories, why = [], str(e)[:120]
-                else:
-                    why = "couldn't tell its stories apart"
-                if not stories:
-                    rows.append(f"#{p['id']} “{p['title'][:60]}”: ❌ not fixed ({why}); kept as it was")
-                    continue
-                todo = [(st["headline"], st["links"]) for st in stories]
-            else:
-                try:
-                    links = json.loads(p.get("sources") or "[]")
-                except ValueError:
-                    links = []
-                todo = [(p.get("topic") or p["title"], links[:3])]
-            made, failed = [], []
-            for head, links in todo:
-                try:
-                    out = drafter.run(topic=head, source_urls=links)
-                    made.append(re.search(r"Draft #(\d+) ready: \"(.*?)\"", out).groups())
-                except Exception as e:
-                    failed.append(f"“{head[:60]}”: {str(e)[:100]}")
-            if not made:
-                rows.append(f"#{p['id']} “{p['title'][:60]}”: ❌ not fixed (no new draft could be written); kept as it was")
-                notes += failed
+            res = self.fix_one(p, router)
+            if not res["made"]:
+                rows.append(f"#{p['id']} “{p['title'][:60]}”: ❌ not fixed ({res['why']}); kept as it was")
+                notes += res["failed"]
                 continue
-            gone = self._remove(p)
-            what = "split into" if mixed else "rewritten as"
-            rows.append(f"#{p['id']} “{p['title'][:60]}” {what}: " + "; ".join(f"#{i} “{t[:60]}”" for i, t in made))
-            notes += failed + ([gone] if gone else [])
+            what = "split into" if res["mixed"] else "rewritten as"
+            rows.append(f"#{p['id']} “{p['title'][:60]}” {what}: " + "; ".join(f"#{i} “{t[:60]}”" for i, t in res["made"]))
+            notes += res["failed"] + ([res["gone"]] if res["gone"] else [])
         fixed = sum("❌" not in r for r in rows)
         head = (f"✅ Done: fixed {fixed} draft(s); every new draft covers one story." if fixed == len(rows)
                 else f"⚠️ Fixed {fixed} of {len(rows)} draft(s):")
@@ -1183,7 +1196,27 @@ def next_save_in(ctx, now=None) -> float:
     return max(0.0, wait)
 
 
+def empty_post(p: dict) -> bool:
+    """No text at all (a draft that lost its text, or never had any): nothing to save, sync or publish."""
+    return not re.sub(r"<[^>]+>|&nbsp;|\s+", "", (p or {}).get("html") or "")
+
+
+def discard_empty_drafts(memory) -> list[dict]:
+    """Empty drafts leave the drafts list (status 'discarded', kept on record): Blogger won't take them, and the
+    newest one sat at the head of the queue so no draft behind it ever went in. -> the ones discarded."""
+    if memory is None:
+        return []
+    pd = personal(memory)
+    gone = [p for p in pd.blog_posts("draft", limit=2000) if empty_post(p)]
+    for p in gone:
+        pd.update_blog_post(p["id"], status="discarded",
+                            warnings=((p.get("warnings") or "") + "; discarded: it had no text").lstrip("; "))
+        log.warning("blog: draft #%s (%r) had no text; taken off the drafts list", p["id"], p.get("title"))
+    return gone
+
+
 def local_only_drafts(ctx, oldest_first: bool = False) -> list[dict]:
+    discard_empty_drafts(getattr(ctx, "memory", None))
     drafts = [p for p in personal(ctx.memory).blog_posts("draft", limit=200) if not p.get("remote_id")]   # newest first
     return drafts[::-1] if oldest_first else drafts
 
@@ -1484,6 +1517,15 @@ def save_blogger_draft(ctx, title: str, html: str, labels: list[str]) -> dict:
     return {"id": find_blogger_draft(ctx, title), "via": "email"}
 
 
+class NeedsRedraft(SkillError):
+    """A draft that can't be published as it is (it mixes stories, or stays under the originality minimum after
+    rewording): publishing redrafts it first."""
+
+    def __init__(self, msg: str, post: dict, mixed: bool):
+        super().__init__(msg)
+        self.post, self.mixed = post, mixed
+
+
 class BlogPublish(Skill):
     name = "blog_publish"
     description = ("Publish blog drafts to Blogger AND share each one on the user's own Facebook and X (their standing "
@@ -1519,6 +1561,7 @@ class BlogPublish(Skill):
                 posts.append(p)
             return posts
         if count:
+            discard_empty_drafts(self.ctx.memory)
             waiting = sorted(pd.blog_posts("draft", limit=500), key=lambda p: p["id"])
             self.skipped_mixed = [p for p in waiting if multi_story(p["title"])]     # one story per post: not these
             return [p for p in waiting if not multi_story(p["title"])][: min(int(count), self.MAX_BATCH)]
@@ -1561,9 +1604,13 @@ class BlogPublish(Skill):
             n = re.search(r"(\d+) passage", p["warnings"] or "")
             what = (f"{n.group(1)} passage{'' if n.group(1) == '1' else 's'}" if n else "passages")
             warn = (f"\n  Originality: {p['originality']}% (minimum {minimum:g}%): I'll reword the {what} that "
-                    "match a source first, then publish")
+                    "match a source first, then publish (if it's still too close, I redraft it from its sources and "
+                    "publish the new draft instead)")
         elif p.get("originality") is not None:
             warn = f"\n  Originality: {p['originality']}%" + warn
+        if multi_story(p["title"]):
+            warn += ("\n  It mixes several stories (one story per post): I'll split it into one-story drafts first "
+                     "and publish each of them")
         if p.get("remote_id"):
             warn += f"\n  Publishes the Blogger draft as it is now (with your edits): {blogger_edit_url(self.ctx, p['remote_id'])}"
         return (f"publish to {', '.join(where)}:\n  Title: {p['title']}\n  Teaser: {p['social']}\n"
@@ -1571,13 +1618,18 @@ class BlogPublish(Skill):
 
     notes_: list = []
 
-    def _publish_on_blogger(self, p: dict) -> tuple[str, bool]:
-        """-> (url, was it already live). Raises SkillError (with the fix) if it can't."""
+    def _publish_on_blogger(self, p: dict, redrafted: bool = False) -> tuple[str, bool]:
+        """-> (url, was it already live). Raises NeedsRedraft when only a redraft can fix it (unless this IS the
+        redraft), SkillError (with the fix) otherwise."""
         pd = personal(self.ctx.memory)
         draft_id = p["id"]
         if p["status"] == "published" and p.get("url"):
             return p["url"], True
         remote = p.get("remote_id") or ""
+        if not remote and empty_post(p):
+            discard_empty_drafts(self.ctx.memory)
+            raise SkillError(f"draft #{draft_id} has no text, so there's nothing to publish; I took it off the drafts "
+                             "list")
         if not remote and blog_cfg(self.ctx).get("post_by_email"):  # emailed draft whose id we didn't know yet
             remote = find_blogger_draft(self.ctx, p["title"], wait=0)
             if remote:
@@ -1592,14 +1644,19 @@ class BlogPublish(Skill):
             if p.get("_note"):
                 self.notes_.append((p["id"], p["_note"]))
         if not already_live and multi_story(p["title"]):
-            raise SkillError(f"draft #{draft_id} (“{p['title'][:70]}”) mixes several unrelated stories ({MIXED}). "
-                             "Redraft each story as its own post (blog_draft_batch with one topic each), then publish those.")
+            msg = f"draft #{draft_id} (“{p['title'][:70]}”) mixes several unrelated stories ({MIXED})"
+            if not redrafted:
+                raise NeedsRedraft(msg, p, mixed=True)
+            raise SkillError(msg + " even after I redrafted it; it stays a draft (nothing was published)")
         if not already_live and p.get("originality") is not None and p["originality"] < minimum:
-            where = (" (or publish it yourself in Blogger after editing: " + blogger_edit_url(self.ctx, remote) + ")"
+            msg = (f"draft #{draft_id} is only {p['originality']}% original (minimum {minimum:g}%) after I reworded "
+                   f"the matching passages{p.get('_why', '')}")
+            if not redrafted:
+                raise NeedsRedraft(msg, p, mixed=False)
+            where = (" The user can still edit and publish it in Blogger: " + blogger_edit_url(self.ctx, remote)
                      if remote else "")
-            raise SkillError(f"draft #{draft_id} is still only {p['originality']}% original (minimum {minimum:g}%) after "
-                             f"I reworded the matching passages{p.get('_why', '')}. Next: redraft it with blog_fix_drafts "
-                             f"(draft_ids=[{draft_id}]) and publish the new draft; don't ask the user to edit it{where}.")
+            raise SkillError(msg + ", and this is already a fresh redraft, so I stopped: it stays a draft (nothing "
+                             f"was published).{where}")
         if already_live:
             res = live
         elif remote:
@@ -1712,23 +1769,51 @@ class BlogPublish(Skill):
         posts = self._targets(draft_id, draft_ids, count)
         if not posts:
             raise SkillError("there are no drafts waiting to be published")
+        redone: list[str] = []
         if len(posts) == 1:
             p = posts[0]
-            url, already = self._publish_on_blogger(p)
-            lines = self._share(p, url, share_facebook, share_x, set())
-            lines += [f"Originality: {note}" for _, note in self.notes_]
-            return done_report(p["title"], url, lines, published=(f"was already live: {url}" if already
-                                                                  else f"live at {url}"), closing=NEXT)
+            try:
+                url, already = self._publish_on_blogger(p)
+            except NeedsRedraft as e:
+                new = self._redraft(e)                       # raises SkillError when no new draft could be written
+                redone.append(self._redraft_note(e, new))
+                if len(new) > 1:                             # split into several stories: publish each
+                    posts = new
+                else:
+                    p = new[0]
+                    url, already = self._publish_on_blogger(p, redrafted=True)
+            if len(posts) == 1:
+                lines = [f"Redraft: {r}" for r in redone] + self._share(p, url, share_facebook, share_x, set())
+                lines += [f"Originality: {note}" for _, note in self.notes_]
+                return done_report(p["title"], url, lines, published=(f"was already live: {url}" if already
+                                                                      else f"live at {url}"), closing=NEXT)
         gap = float(blog_cfg(self.ctx).get("publish_spacing_seconds", 20))
         skip: set = set()
         rows, notes, stopped = [], [], ""
-        for i, p in enumerate(posts, 1):
+        fresh = {p["id"] for p in posts} if redone else set()   # these ARE redrafts: never redrafted again
+        posts = list(posts)
+        i = 0
+        while i < len(posts):
+            p = posts[i]
+            i += 1
             if stopped:
                 rows.append(f"{i}. “{p['title'][:70]}”: not published (stopped: see below)")
                 continue
             channels.progress(f"publishing and sharing {i} of {len(posts)}: {p['title'][:50]}")
             try:
-                url, already = self._publish_on_blogger(p)
+                url, already = self._publish_on_blogger(p, redrafted=p["id"] in fresh)
+            except NeedsRedraft as e:                    # redraft it, then publish the new draft(s) in its place
+                try:
+                    new = self._redraft(e)
+                except SkillError as e2:
+                    rows.append(f"{i}. “{p['title'][:70]}”: ❌ not published")
+                    notes.append(f"#{p['id']}: {e2}")
+                    continue
+                redone.append(self._redraft_note(e, new))
+                fresh |= {n["id"] for n in new}
+                posts[i - 1:i] = new
+                i -= 1
+                continue
             except SkillError as e:
                 rows.append(f"{i}. “{p['title'][:70]}”: ❌ not published")
                 notes.append(f"#{p['id']}: {e}")
@@ -1752,7 +1837,8 @@ class BlogPublish(Skill):
         head = (f"✅ Done: published all {len(posts)} drafts" + (f" and shared each on {nets}" if nets else "") + "."
                 if all_ok else f"⚠️ Published {published} of {len(posts)} drafts; some steps didn't work:")
         uniq = list(dict.fromkeys(notes))
-        body = "\n".join(rows) + ("\n\nWhat needs you:\n" + "\n".join(f"• {n}" for n in uniq) if uniq else "")
+        body = ("".join(f"🔁 {r}\n" for r in redone) + "\n".join(rows)
+                + ("\n\nWhat needs you:\n" + "\n".join(f"• {n}" for n in uniq) if uniq else ""))
         if stopped:
             body += f"\n• {stopped}."
         mixed = getattr(self, "skipped_mixed", [])
@@ -1761,6 +1847,33 @@ class BlogPublish(Skill):
                      + ", ".join(f"#{p['id']}" for p in mixed[:10]) + ". Say 'fix my drafts' and I'll split them into "
                      "separate posts.")
         return report(f"{head}\n{body}\n\n{NEXT}")
+
+    def _redraft(self, e: NeedsRedraft) -> list[dict]:
+        """Redraft a draft that can't be published as it is (blog_fix_drafts' own fix). -> the new drafts."""
+        from jarvis import channels
+        p = e.post
+        channels.progress(f"draft #{p['id']} {'mixes several stories' if e.mixed else 'is too close to its sources'}"
+                          ": redrafting it before publishing")
+        try:
+            res = BlogFixDrafts(self.ctx).fix_one(p)
+        except SkillError as x:                        # no model to write with, and the like
+            res = {"made": [], "failed": [], "why": str(x)}
+        if not res["made"]:
+            edit = (f" It can still be edited and published in Blogger: {blogger_edit_url(self.ctx, p['remote_id'])}"
+                    if p.get("remote_id") else "")
+            raise SkillError(f"{e}. I tried to redraft it myself and couldn't ({res['why']}"
+                             + (f": {'; '.join(res['failed'][:2])}" if res["failed"] else "")
+                             + f"); it stays a draft, nothing was published.{edit}")
+        pd = personal(self.ctx.memory)
+        return [q for q in (pd.get_blog_post(i) for i, _ in res["made"]) if q]
+
+    @staticmethod
+    def _redraft_note(e: NeedsRedraft, new: list[dict]) -> str:
+        why = "it mixed several stories" if e.mixed else "it stayed too close to its sources"
+        made = ", ".join(f"#{q['id']} “{q['title'][:60]}”" for q in new)
+        return (f"draft #{e.post['id']} wasn't publishable as it was ({why}), so I "
+                + ("split it into one-story drafts: " if len(new) > 1 else "redrafted it: ") + made
+                + "; the old draft is removed")
 
     @staticmethod
     def _sleep(seconds: float) -> None:
@@ -1778,7 +1891,7 @@ def done_report(title: str, url: str, lines: list[str], published: str = "", clo
     """The message the user gets when publishing/sharing is finished: what happened on each site, in one place."""
     title = (title or "the post")[:90]
     shared = [ln for ln in lines if re.search(r"^(Facebook|X|Facebook Page): (posted|https?://)", ln)]
-    info = [ln for ln in lines if ln.startswith("Originality:")]
+    info = [ln for ln in lines if ln.startswith(("Originality:", "Redraft:"))]
     problems = [ln for ln in lines if ln not in shared and ln not in info
                 and not ln.startswith(("Published", "Already published"))]
     skipped = [ln for ln in problems if "already shared" in ln]

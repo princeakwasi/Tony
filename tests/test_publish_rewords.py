@@ -84,13 +84,76 @@ def test_blogger_draft_is_updated_before_it_is_published(ctx, monkeypatch):
     assert "second year running" in calls[1][2]["content"]
 
 
-def test_still_too_close_means_redraft_not_ask_the_user(ctx, monkeypatch):
+def _drafter(monkeypatch, ctx, html=OWN * 2, made=None):
+    """BlogDraftPost.run stand-in: writes a fresh draft (no web) with the given text."""
+    made = [] if made is None else made
+
+    def fake_run(self, topic, source_urls=None, focus=""):
+        pid = personal(ctx.memory).add_blog_draft(topic=topic, title=f"{topic} (fresh)", html=html, labels="[]",
+                                                  social="fresh teaser", warnings="", originality=100.0,
+                                                  sources=json.dumps(source_urls or []))
+        made.append((topic, source_urls))
+        return f'Draft #{pid} ready: "{topic} (fresh)" (700 words)\nCopy-check: passed'
+    monkeypatch.setattr(blog.BlogDraftPost, "run", fake_run)
+    return made
+
+
+def test_still_too_close_means_redraft_then_publish_not_ask_the_user(ctx, monkeypatch):
     pid, _ = draft(ctx)
     calls = blogger(monkeypatch)
-    ctx.router = Router({"chat": [ScriptedLLM([COPIED + OWN, COPIED + OWN])]})       # the model doesn't manage it
-    with pytest.raises(SkillError, match="still only .* after I reworded the matching passages.*blog_fix_drafts.*don't ask the user"):
+    ctx.router = Router({"chat": [ScriptedLLM([COPIED + OWN, COPIED + OWN])]})       # rewording doesn't manage it
+    made = _drafter(monkeypatch, ctx)
+    p = blog.BlogPublish(ctx)
+    assert "redraft it from its sources and publish the new draft" in p.describe_call({"draft_id": pid})
+    text = take_reports(p.run(draft_id=pid))[1][0]
+    assert made == [("Messi Golden Boot", ["https://espn/x"])]                 # same story, same sources
+    pd = personal(ctx.memory)
+    assert pd.get_blog_post(pid)["status"] == "replaced"
+    new = pd.get_blog_post(pid + 1)
+    assert new["status"] == "published" and new["title"] == "Messi Golden Boot (fresh)"
+    assert [c[2]["title"] for c in calls if c[0] == "POST"] == ["Messi Golden Boot (fresh)"]
+    assert text.startswith("✅ Done: “Messi Golden Boot (fresh)” is published on Blogger and shared on Facebook and X.")
+    assert f"Redraft: draft #{pid} wasn't publishable as it was (it stayed too close to its sources)" in text
+    assert ctx.shared == [("facebook", "x")]
+
+
+def test_a_redraft_that_is_still_too_close_stops_there(ctx, monkeypatch):
+    pid, _ = draft(ctx)
+    calls = blogger(monkeypatch)
+    ctx.router = Router({"chat": [ScriptedLLM([COPIED + OWN] * 6)]})
+    _drafter(monkeypatch, ctx, html=COPIED + OWN)
+    monkeypatch.setattr(blog.BlogDraftPost, "run", _wrap_low(blog.BlogDraftPost.run, ctx))
+    with pytest.raises(SkillError, match="already a fresh redraft, so I stopped: it stays a draft"):
         blog.BlogPublish(ctx).run(draft_id=pid)
-    assert not [c for c in calls if c[0] == "POST"] and personal(ctx.memory).get_blog_post(pid)["status"] == "draft"
+    assert not [c for c in calls if c[0] == "POST"]                           # nothing published, no endless redrafts
+
+
+def _wrap_low(run, ctx):
+    def low(self, topic, source_urls=None, focus=""):
+        out = run(self, topic, source_urls, focus)
+        new = int(out.split("#", 1)[1].split(" ", 1)[0])
+        personal(ctx.memory).update_blog_post(new, originality=60.0)
+        return out
+    return low
+
+
+def test_a_mixed_draft_is_split_and_each_story_published(ctx, monkeypatch):
+    pd = personal(ctx.memory)
+    pid = pd.add_blog_draft(topic="Roundup", title="Messi wins Golden Boot; Ghana beats Nigeria; Oil prices fall",
+                            html=OWN, labels="[]", social="s", warnings="", originality=100.0)
+    calls = blogger(monkeypatch)
+    monkeypatch.setattr(blog, "split_stories", lambda router, p: [{"headline": "Messi Golden Boot", "links": ["a"]},
+                                                                  {"headline": "Ghana beats Nigeria", "links": ["b"]}])
+    monkeypatch.setattr(blog.BlogPublish, "_sleep", staticmethod(lambda s: None))
+    ctx.router = Router({"chat": [ScriptedLLM([])]})
+    _drafter(monkeypatch, ctx)
+    p = blog.BlogPublish(ctx)
+    assert "split it into one-story drafts first and publish each" in p.describe_call({"draft_id": pid})
+    text = take_reports(p.run(draft_id=pid))[1][0]
+    assert [c[2]["title"] for c in calls if c[0] == "POST"] == ["Messi Golden Boot (fresh)", "Ghana beats Nigeria (fresh)"]
+    assert pd.get_blog_post(pid)["status"] == "replaced"
+    assert "🔁 draft #" in text and "split it into one-story drafts" in text
+    assert text.startswith("✅ Done: published all 2 drafts")
 
 
 def test_sources_that_cant_be_reread_are_explained(ctx, monkeypatch):

@@ -69,12 +69,29 @@ class GoogleAuth:
         r = httpx.post(TOKEN_URL, data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"],
                                         "client_id": cid, "client_secret": csec}, timeout=20)
         if r.status_code != 200:
-            raise GoogleAuthError(f"Google sign-in has expired or was removed ({r.status_code}): {r.text[:150]}. To fix it, "
-                                  f"{RECONNECT}")
+            raise GoogleAuthError(self.expired_words(r.status_code, r.text, tok))
         new = r.json()
         tok.update(access_token=new["access_token"], expires_at=time.time() + new.get("expires_in", 3600))
         self._save(tok)
         return tok["access_token"]
+
+    def expired_words(self, status: int, body: str, tok: dict, now: float | None = None) -> str:
+        """Why the sign-in stopped, and the fix. Google ends sign-ins after 7 days while the user's Google Cloud app
+        is still 'Testing': reconnecting then only lasts another week, so that case gets its one-time fix."""
+        age = ((now or time.time()) - float(tok.get("created") or 0)) / 86400 if tok.get("created") else None
+        words = (f"my Google sign-in (the one I use for Blogger, Calendar and AdSense; separate from the sign-ins in "
+                 f"my Edge window, which are fine) has expired or was removed ({status}: {' '.join(body.split())[:120]})")
+        if "invalid_grant" in body and (age is None or 6 <= age <= 8.5):
+            pid = self.project_id()
+            where = ("https://console.cloud.google.com/apis/credentials/consent" + (f"?project={pid}" if pid else ""))
+            seven = ("it ended exactly a week after you signed in, which is what Google does while your Google Cloud "
+                     "app is in 'Testing'" if age is not None else "if this keeps happening about once a week, it's "
+                     "because your Google Cloud app is still in 'Testing', where Google ends every sign-in after 7 "
+                     "days")
+            return (f"{words}. {seven[0].upper() + seven[1:]}. One-time fix so it stops: open {where}, click 'Publish "
+                    "app' and confirm (status 'In production'; for your own use Google doesn't need to review it), "
+                    f"then {RECONNECT}. After that the sign-in keeps working")
+        return f"{words}. To fix it, {RECONNECT}"
 
     def headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.access_token()}"}
@@ -100,7 +117,8 @@ class GoogleAuth:
             raise GoogleAuthError("Google returned no refresh token; remove the app at https://myaccount.google.com/"
                                   f"permissions, then {RECONNECT} again")
         tok = {"refresh_token": t["refresh_token"], "access_token": t["access_token"],
-               "expires_at": time.time() + t.get("expires_in", 3600), "scope": t.get("scope", "")}
+               "expires_at": time.time() + t.get("expires_in", 3600), "scope": t.get("scope", ""),
+               "created": time.time()}           # when they signed in: a sign-in ending a week later = 'Testing' app
         self._save(tok)
         return tok
 

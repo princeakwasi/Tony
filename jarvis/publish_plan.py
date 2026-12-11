@@ -289,8 +289,9 @@ def status_text(ctx) -> str:
 
 def next_draft(memory, plan: dict) -> dict | None:
     from jarvis.memory.personal import personal
-    from jarvis.skills.blog import multi_story
+    from jarvis.skills.blog import discard_empty_drafts, multi_story
     skipped = set(plan.get("skipped") or [])
+    discard_empty_drafts(memory)                     # an empty draft is never 'next'
     waiting = sorted(personal(memory).blog_posts("draft", limit=500), key=lambda p: p["id"])
     for p in waiting:
         if p["id"] not in skipped and not multi_story(p["title"]):
