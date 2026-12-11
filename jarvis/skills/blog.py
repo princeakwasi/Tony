@@ -1071,7 +1071,10 @@ def sync_published(ctx, live: list[dict]) -> int:
 
 
 def blogger_edit_url(ctx, remote_id: str) -> str:
-    return f"https://www.blogger.com/blog/post/edit/{blog_cfg(ctx).get('blogger_blog_id')}/{remote_id}"
+    bid = blog_cfg(ctx).get("blogger_blog_id")
+    if not str(remote_id or "").strip():        # '.../post/edit/<blog>/' is the NEW post editor: never link to it
+        return f"https://www.blogger.com/blog/posts/{bid}"
+    return f"https://www.blogger.com/blog/post/edit/{bid}/{remote_id}"
 
 
 def _api_save_draft(ctx, title: str, html: str, labels: list[str]) -> str:

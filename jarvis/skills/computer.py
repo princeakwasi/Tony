@@ -242,6 +242,15 @@ class ClickOnScreen(Skill):
         "required": []}
     risky = True
 
+    def precheck(self, args: dict) -> str | None:
+        import re
+        from jarvis import blogger_map as bm
+        what = f"{args.get('target') or ''} {args.get('window') or ''}"
+        if re.search(r"\bnew (blog )?(post|page)\b|\bcreate (a )?(new )?(blog )?post\b", what, re.I) \
+                and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
+            return bm.NO_CREATE
+        return None
+
     def describe_call(self, args: dict) -> str:
         if args.get("scroll"):
             return f"scroll {'down' if int(args['scroll']) < 0 else 'up'} in {args.get('window') or 'the screen'}"

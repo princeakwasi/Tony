@@ -166,8 +166,9 @@ def test_new_post_button_is_not_clicked_by_mistake():
     assert bm.match_control(els, "my post") == ("3", "My holiday post")
     assert bm.match_control(els, "open my latest post") is None        # not found, rather than opening the editor
     assert bm.match_control(els, "published") == ("4", "Published (35)")
-    # only an explicit create request may click it
-    assert bm.match_control(els, "New post") == ("1", "New post")
+    # only the USER's explicit request may click it (may_create on their message), never the model naming it
+    assert bm.match_control(els, "New post") is None
+    assert bm.match_control(els, "New post", allow_create=True) == ("1", "New post")
     assert bm.is_create_control("New post") and bm.is_create_control("+ New") and not bm.is_create_control("Posts")
 
 

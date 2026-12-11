@@ -82,6 +82,13 @@ class SendScreenshot(_FileSkill):
     def is_risky(self, args: dict) -> bool:          # running a command is an action: ask first
         return bool((args.get("command") or "").strip())
 
+    def precheck(self, args: dict) -> str | None:   # a picture of Blogger's New post page = an empty draft made
+        from jarvis import blogger_map as bm
+        target = str(args.get("open") or "")
+        if bm.opens_new_editor(target) and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
+            return bm.NO_CREATE
+        return None
+
     def describe_call(self, args: dict) -> str:
         if args.get("command"):
             return f"open the command line, run  {args['command']}  in it, and send you a screenshot of that window"

@@ -122,10 +122,13 @@ class BloggerPage(Skill):
         done = []
         if isinstance(click, str):
             click = [click]
+        allow_create = bm.may_create(getattr(self.ctx, "user_text", "") or "")
         for target in click or []:
             if bm._words(target) - {"the", "page", "tab", "section", "blogger"} <= bm._words(name):
                 continue                                    # 'click Earnings' while already on the Earnings page
-            hit = bm.match_control(r.get("elements") or [], target)
+            if bm.is_create_control(target) and not allow_create:
+                raise SkillError(bm.NO_CREATE)
+            hit = bm.match_control(r.get("elements") or [], target, allow_create=allow_create)
             opened = ""
             if hit is None:                                 # maybe it's inside a drop-down: open each and look
                 for mn, mlabel in bm.menus(r.get("elements") or []):
@@ -135,7 +138,7 @@ class BloggerPage(Skill):
                         inside = b.read()
                     except Exception:
                         continue
-                    hit = bm.match_control(inside.get("elements") or [], target)
+                    hit = bm.match_control(inside.get("elements") or [], target, allow_create=allow_create)
                     if hit is not None:
                         r, opened = inside, mlabel
                         break
@@ -158,6 +161,11 @@ class BloggerPage(Skill):
                 r = b.read()
             except Exception as e:
                 raise SkillError(f"couldn't click '{label}' on the Blogger {name} page: {e}") from e
+            if not allow_create:                            # it opened an empty new post anyway: undo that at once
+                oops = bm.back_out_of_new_post(self.ctx, b, r.get("url") or "", clicked=label)
+                if oops:
+                    raise SkillError(f"clicking '{label}' on the Blogger {name} page: {oops}. Tell the user exactly "
+                                     "this; don't click anything else instead.")
             done.append(f"'{label}'" + (f" (in the “{opened[:40]}” menu)" if opened else ""))
         if not done:
             self._remember(name, r)

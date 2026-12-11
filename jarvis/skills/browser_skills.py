@@ -71,6 +71,37 @@ def _browser(ctx):
         raise SkillError(str(e)) from e
 
 
+def blogger_new_post(ctx, url: str) -> str | None:
+    """Opening an address that starts a new Blogger post (an empty draft) the user didn't ask for -> why not."""
+    from jarvis import blogger_map as bm
+    if bm.opens_new_editor(url) and not bm.may_create(getattr(ctx, "user_text", "") or ""):
+        return bm.NO_CREATE
+    return None
+
+
+def blogger_create_click(ctx, target: str) -> str | None:
+    """browser_click on Blogger's New post / Create button (by its text, or by its NUMBER on the page Tony has open),
+    when the user's message didn't say to click it -> why not. Never starts the browser just to check."""
+    from jarvis import blogger_map as bm
+    if bm.may_create(getattr(ctx, "user_text", "") or ""):
+        return None
+    t = str(target or "").strip()
+    label = t
+    b = getattr(ctx, "_browser", None)
+    if t.isdigit() or bm.is_create_control(t):
+        if b is None:
+            return bm.NO_CREATE if bm.is_create_control(t) else None
+        try:
+            r = b.read()
+        except Exception:
+            return bm.NO_CREATE if bm.is_create_control(t) else None
+        if "blogger.com" not in (r.get("url") or ""):
+            return None
+        if t.isdigit():
+            label = next((str(e[2] or "") for e in r.get("elements") or [] if str(e[0]) == t), "")
+    return bm.NO_CREATE if bm.is_create_control(label) else None
+
+
 class BrowseWeb(Skill):
     name = "browse_web"
     triggers = TRIGGERS_WEB
@@ -80,9 +111,15 @@ class BrowseWeb(Skill):
     keywords = "browse automate private browser rendered javascript dynamic page navigate scrape read click fill headless controlled"
     parameters = {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}
 
+    def precheck(self, args: dict) -> str | None:
+        return blogger_new_post(self.ctx, str(args.get("url") or ""))
+
     def run(self, url: str) -> str:
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+        why = blogger_new_post(self.ctx, url)
+        if why:
+            raise SkillError(why)
         try:
             r = _browser(self.ctx).goto(url)
         except BrowserError as e:
@@ -177,11 +214,21 @@ class BrowserClick(Skill):
     def describe_call(self, args: dict) -> str:
         return f"click '{args.get('target')}' in the browser"
 
+    def precheck(self, args: dict) -> str | None:
+        return blogger_create_click(self.ctx, str(args.get("target") or ""))
+
     def run(self, target: str) -> str:
+        from jarvis import blogger_map as bm
+        b = _browser(self.ctx)
         try:
-            r = _browser(self.ctx).click(target)
+            r = b.click(target)
         except BrowserError as e:
             raise SkillError(f"couldn't click '{target}': {e}") from e
+        if "blogger.com" in (r.get("url") or "") and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
+            oops = bm.back_out_of_new_post(self.ctx, b, r.get("url") or "",
+                                           clicked=target if not str(target).isdigit() else "")
+            if oops:
+                raise SkillError(f"{oops}. Tell the user exactly this; don't click anything else instead.")
         return f"Clicked '{target}'. Now on:\n" + show(r, 3000, _mode(self.ctx))
 
 
@@ -336,6 +383,9 @@ class OpenEdgeWindow(Skill):
     keywords = "edge window open browser sign in login logged in work site dashboard account use edge"
     triggers = TRIGGERS
     parameters = {"type": "object", "properties": {"url": {"type": "string", "description": "optional page to open in it"}}}
+
+    def precheck(self, args: dict) -> str | None:
+        return blogger_new_post(self.ctx, str(args.get("url") or ""))
 
     def run(self, url: str = "") -> str:
         from jarvis.config import set_user_setting

@@ -33,12 +33,98 @@ EDITOR = re.compile(r"/(post|page)/(edit|create|new)\b|/(edit|create)\b", re.I)
 REDIRECTS = re.compile(r"/earnings\b", re.I)   # Blogger's earnings link redirects to the editor — never browse it
 # a control that STARTS a new post/page (clicking it opens an empty editor and does nothing useful)
 CREATE_CTRL = re.compile(r"^\W*(\+\s*)?(new|create|compose|start|add)\b|\bnew (post|page|entry|story|article|item)\b", re.I)
-# the user actually asking to create something (only then may a create control be clicked)
-WANTS_CREATE = re.compile(r"\b(new|create|compose|start a|add a|write a|draft a|make a) \b|\bnew (post|page|entry)\b", re.I)
+# Blogger's New post / Create button may only be clicked when the user's OWN message says to click it. Writing a post
+# never needs it (blog_draft_post saves drafts straight into Blogger), so nothing else counts: not 'open my new post',
+# not 'what's new', not 'write a post about X' — and never the model's own idea of a label to click. (It used to decide
+# from the label the model asked for, so click=['New post'] for 'open my new post' opened an empty editor, and Blogger
+# saved an empty draft every time.)
+EXPLICIT_CREATE = re.compile(r"\b(click|press|tap|hit)\b[^.?!\n]{0,15}\b(\+ ?)?(new (post|page)|create)\b"
+                             r"|\bnew (post|page) button\b"
+                             r"|\b(open|start)\b[^.?!\n]{0,10}\b(an? )?(empty|blank) (post|page|editor)\b", re.I)
+NOT_CREATE = re.compile(r"\b(don'?t|do not|never|stop|no|without)\b[^.?!\n]{0,20}\b(click|press|tap|hit|open|start)", re.I)
+# addresses that START a new post/page (an existing post's editor has its post number at the end)
+NEW_EDITOR = re.compile(r"blogger\.com/(?:u/\d+/)?blog/(?:post|page)/(?:create|new)\b"
+                        r"|blogger\.com/(?:u/\d+/)?blog/(?:post|page)/edit/\d+/?(?:[?#].*)?$"
+                        r"|blogger\.com/post-create\.g|blogger\.com/blogger\.g\?[^#]*#(?:editor|newpost)", re.I)
+EDITOR_ITEM = re.compile(r"blogger\.com/(?:u/\d+/)?blog/(?:post|page)/edit/\d+/(\d+)", re.I)
+NO_CREATE = ("that is Blogger's New post/Create button: it opens an empty editor, and Blogger saves an EMPTY DRAFT the "
+             "moment it opens. The user didn't ask you to click it, so don't. To open or read a post: blogger_page "
+             "page='posts' and click the post's TITLE. To write a post: blog_draft_post (it saves the draft straight "
+             "into Blogger). Click New post only if the user's own message says to click it")
 
 
 def is_create_control(label: str) -> bool:
     return bool(CREATE_CTRL.search(label or ""))
+
+
+def may_create(text: str) -> bool:
+    """The user's current message explicitly asks to click Blogger's New post / Create button (or open an empty editor)."""
+    t = text or ""
+    return bool(EXPLICIT_CREATE.search(t)) and not NOT_CREATE.search(t)
+
+
+def opens_new_editor(url: str) -> bool:
+    return bool(NEW_EDITOR.search(url or ""))
+
+
+def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "") -> str:
+    """After a click: if it opened Blogger's editor on a brand-new, empty post, go back and delete the empty draft
+    Blogger made. An existing post's editor (its title was clicked) is left alone. -> what was done, or ''."""
+    m = EDITOR_ITEM.search(landed or "")
+    if not m and not opens_new_editor(landed):
+        return ""
+    pid = m.group(1) if m else ""
+    fresh = is_create_control(clicked) or not pid             # an editor address with no post number is a new one
+    post: dict = {}
+    if pid:
+        try:
+            from jarvis.skills.blog import blogger_request
+            post = blogger_request(ctx, "GET", f"/posts/{pid}", params={"view": "ADMIN"}) or {}
+        except Exception as e:                                # no API: judge by what was clicked
+            if "404" in str(e) or "not found" in str(e).lower():
+                fresh = True                                  # not saved yet: only a brand-new post can be missing
+        if post:
+            if not _brand_new_and_empty(ctx, post, any_age=True):
+                return ""                                     # it has a title or text: a real post, not a mis-click
+            fresh = fresh or _brand_new_and_empty(ctx, post)
+    if not fresh:
+        return ""
+    try:
+        browser.back()
+    except Exception:
+        pass
+    deleted = ""
+    if post:
+        try:
+            from jarvis.skills.blog import blogger_request
+            blogger_request(ctx, "DELETE", f"/posts/{pid}")
+            deleted = " and deleted the empty draft Blogger had made"
+        except Exception:
+            deleted = " (Blogger may have left an empty draft; the repair check deletes those)"
+    return f"that click opened Blogger's New post editor, which nobody asked for: I went straight back{deleted}"
+
+
+def _brand_new_and_empty(ctx, post: dict, any_age: bool = False) -> bool:
+    title = re.sub(r"\s+", " ", post.get("title") or "").strip().lower()
+    body = re.sub(r"<[^>]+>|&nbsp;|\s+", "", post.get("content") or "")
+    if title not in ("", "(untitled)", "untitled") or body or post.get("status", "DRAFT").upper() != "DRAFT":
+        return False
+    try:
+        from jarvis.memory.personal import personal
+        if str(post.get("id")) in {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000)}:
+            return False                                      # one of Tony's own drafts
+    except Exception:
+        pass
+    if any_age:
+        return True
+    ts = (post.get("updated") or post.get("published") or "").strip()
+    try:
+        when = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.timezone.utc)
+    return (dt.datetime.now(dt.timezone.utc) - when).total_seconds() < 300   # made by this very click
 
 
 def is_section_url(url: str, bid: str) -> bool:
@@ -208,9 +294,10 @@ def find_page(data: dict, bid: str, what: str) -> tuple[str, str] | None:
     return best
 
 
-def match_control(elements: list, target: str) -> tuple[str, str] | None:
+def match_control(elements: list, target: str, allow_create: bool = False) -> tuple[str, str] | None:
     """The numbered element whose label is `target` (exact, then starts with, then contains, then all its words).
-    -> (number, label) or None. Never picks something merely similar."""
+    -> (number, label) or None. Never picks something merely similar, and never a New post/Create button unless
+    allow_create (the user's own message said to click it: may_create)."""
     t = " ".join((target or "").lower().split())
     if not t:
         return None
@@ -221,16 +308,13 @@ def match_control(elements: list, target: str) -> tuple[str, str] | None:
         except (IndexError, TypeError):
             continue
     tw = _words(t)
-    wants_create = bool(WANTS_CREATE.search(t)) or "new" in tw or "create" in tw
     for i, test in enumerate((lambda l: l == t, lambda l: l.startswith(t), lambda l: t in l,
                               lambda l: bool(tw) and tw <= _words(l))):
         for n, label, kind in rows:
             if kind == "menu" and i:      # a closed list of choices only 'contains' the words: it must be opened first
                 continue
             norm = " ".join(label.lower().split())
-            # never fuzzy-match the 'New post'/'Create' button (opening an empty editor does nothing the user wanted),
-            # unless they explicitly asked to create — or named it exactly
-            if not wants_create and is_create_control(label) and not (i == 0 and norm == t):
+            if not allow_create and is_create_control(label):   # opens an empty editor = an empty draft
                 continue
             if label and test(norm):
                 return n, label
@@ -238,11 +322,12 @@ def match_control(elements: list, target: str) -> tuple[str, str] | None:
 
 
 def menus(elements: list, limit: int = 4) -> list[tuple[str, str]]:
-    """Things on the page that open a list of choices (a drop-down, a date-range picker). -> [(number, label)]"""
+    """Things on the page that open a list of choices (a drop-down, a date-range picker). -> [(number, label)]
+    Never the New post/Create button, even when it says it has a menu: 'looking inside' it opens an empty editor."""
     out = []
     for el in elements or []:
         try:
-            if str(el[1]) in ("menu", "dropdown"):
+            if str(el[1]) in ("menu", "dropdown") and not is_create_control(el[2] or ""):
                 out.append((str(el[0]), (el[2] or "").strip() or "a menu"))
         except (IndexError, TypeError):
             continue
