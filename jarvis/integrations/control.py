@@ -23,61 +23,171 @@ def is_admin() -> bool:
         return False
 
 
-def shell_cmd(command: str, shell: str) -> list[str]:
+def _ps(text: str) -> str:
+    """A PowerShell single-quoted string (nothing inside is interpreted)."""
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def _encoded(script: str) -> str:
+    import base64
+    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+
+def shell_cmd(command: str, shell: str) -> list[str] | str:
+    """How the command is started. On Windows, Command Prompt gets the command EXACTLY as typed: a string with
+    cmd's own /s quoting, never a Python argument list (Python escapes quotes as \\", which cmd.exe doesn't
+    understand, so every command with "quoted paths" broke). PowerShell gets it base64-encoded (-EncodedCommand), so
+    no quoting can go wrong either, with UTF-8 output so names with accents survive."""
     if shell == "powershell":
         exe = "powershell" if WIN else ("pwsh" if __import__("shutil").which("pwsh") else "sh")
         if exe == "sh":
             return ["sh", "-c", command]
-        return [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command]
+        script = "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}\n" + command
+        return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                _encoded(script)]
     if WIN:
-        return ["cmd.exe", "/d", "/c", command]
+        return f'cmd.exe /d /s /c "{command}"'
     return ["sh", "-c", command]
 
 
-def run_command(command: str, shell: str = "cmd", timeout: float = 120, cwd: str | None = None,
-                runner=subprocess.run) -> tuple[int, str]:
-    """Run and capture the output. 124 = still running at the timeout."""
-    kw = {"creationflags": 0x08000000} if WIN else {}
+def _lines_as_script(command: str, shell: str, folder: Path) -> str:
+    """Several lines for Command Prompt (cmd /c runs only the first) -> a batch file in `folder` that runs them all,
+    and the command that calls it. One line, or PowerShell: unchanged."""
+    lines = [l for l in (command or "").replace("\r\n", "\n").split("\n") if l.strip()]
+    if not (WIN and shell != "powershell" and len(lines) > 1):
+        return command
+    bat = folder / "tony-commands.cmd"
     try:
-        p = runner(shell_cmd(command, shell), capture_output=True, text=True, timeout=timeout, cwd=cwd or str(Path.home()),
-                   errors="replace", **kw)
+        enc = "oem" if WIN else "utf-8"
+        "".encode(enc)
+    except LookupError:
+        enc = "utf-8"
+    bat.write_text("@echo off\r\n" + "\r\n".join(lines) + "\r\n", encoding=enc, errors="replace", newline="")
+    return f'call "{bat}"'
+
+
+def _decode(data: bytes, shell: str) -> str:
+    if not data:
+        return ""
+    if data.startswith(b"\xff\xfe"):
+        return data.decode("utf-16", "replace")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", "replace")
+    if WIN and shell != "powershell":
+        try:
+            return data.decode("oem", "replace")              # what Command Prompt writes (code page 437/850)
+        except LookupError:
+            pass
+    return data.decode("utf-8", "replace")
+
+
+def _kill_tree(p) -> None:
+    """Stop the command AND everything it started (killing cmd.exe alone leaves its programs running)."""
+    try:
+        if WIN:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=15,
+                           creationflags=0x08000000)
+        else:
+            import signal
+            os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        p.kill()
+    except Exception:
+        pass
+
+
+def run_command(command: str, shell: str = "cmd", timeout: float = 120, cwd: str | None = None,
+                runner=None) -> tuple[int, str]:
+    """Run and capture the output. 124 = still running at the timeout (then it and what it started are stopped).
+    Output goes to temporary files, not pipes: a program the command starts (start notepad, a server) keeps a pipe
+    open and made Tony wait until it closed, sometimes forever; a file never blocks. Nothing waits for typing: a
+    Yes/No prompt gets 'no input' at once instead of hanging until the timeout."""
+    import shutil
+    scratch = Path(tempfile.mkdtemp(prefix="tony-cmd-"))
+    try:
+        return _run(_lines_as_script(command, shell, scratch), shell, timeout, cwd, runner)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _run(command: str, shell: str, timeout: float, cwd: str | None, runner) -> tuple[int, str]:
+    args = shell_cmd(command, shell)
+    where = cwd or str(Path.home())
+    if runner is not None:                               # tests bring a subprocess.run of their own
+        p = runner(args, capture_output=True, text=True, timeout=timeout, cwd=where, errors="replace")
         return p.returncode, ((p.stdout or "") + (f"\n[errors]\n{p.stderr}" if p.stderr else "")).strip()
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return 124, (out + f"\n(still running after {timeout:.0f} seconds, so I stopped waiting)").strip()
-    except OSError as e:
-        return 127, f"couldn't start {shell}: {e}"
+    kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=where, **kw)
+        except OSError as e:
+            return 127, f"couldn't start {shell}: {e}"
+        late = False
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            late = True
+            _kill_tree(p)
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+        out.seek(0)
+        err.seek(0)
+        text, errors = _decode(out.read(), shell).strip(), _decode(err.read(), shell).strip()
+    if late:
+        return 124, (text + (f"\n{errors}" if errors else "") + f"\n(still running after {timeout:.0f} seconds, so I "
+                     "stopped it. For a long job, run it again with a longer timeout (up to 30 minutes), or visible "
+                     "in a window.)").strip()
+    return p.returncode, (text + (f"\n[errors]\n{errors}" if errors else "")).strip()
 
 
-def run_as_admin(command: str, shell: str = "powershell", timeout: float = 300, runner=subprocess.run) -> tuple[int, str]:
+def run_as_admin(command: str, shell: str = "powershell", timeout: float = 300, runner=None) -> tuple[int, str]:
     """Run elevated. Windows shows 'allow this app to make changes?' ON THE LAPTOP; it runs only after someone clicks
-    Yes. The output is collected through a file."""
+    Yes. It runs in the home folder (like every other command) and its output is collected through a file. Every
+    path is quoted: a user name with a space in it (C:\\Users\\Akwasi Boateng) broke every elevated command."""
     if not WIN:
         return 1, "running as administrator from here only works on Windows"
     if is_admin():
         return run_command(command, shell, timeout, runner=runner)
+    import shutil
     tmp = Path(tempfile.mkdtemp(prefix="tony-admin-"))
-    out_f, script = tmp / "out.txt", tmp / "run.ps1"
-    inner = command if shell == "powershell" else f"cmd.exe /d /c {command}"
-    script.write_text(f"& {{ {inner} }} *> '{out_f}'\nexit $LASTEXITCODE\n", encoding="utf-8-sig")
-    launcher = (f"$p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList "
-                f"'-NoProfile','-ExecutionPolicy','Bypass','-File','{script}'; exit $p.ExitCode")
-    code, msg = run_command(launcher, "powershell", timeout, runner=runner)
+    out_f, home = tmp / "out.txt", str(Path.home())
     try:
-        out = out_f.read_text(encoding="utf-8", errors="replace") if out_f.is_file() else ""
-    except OSError:
-        out = ""
-    if not out_f.is_file() and (code != 0 or "canceled" in msg.lower() or "cancelled" in msg.lower()):
+        command = _lines_as_script(command, shell, tmp)
+        if shell == "powershell":
+            script = tmp / "run.ps1"
+            script.write_text(f"Set-Location -LiteralPath {_ps(home)}\n& {{ {command} }} *> {_ps(out_f)}\n"
+                              "exit $LASTEXITCODE\n", encoding="utf-8-sig")
+            exe, args = "powershell", f'-NoProfile -ExecutionPolicy Bypass -File "{script}"'
+        else:
+            exe, args = "cmd.exe", f'/d /s /c "cd /d "{home}" && ({command}) > "{out_f}" 2>&1"'
+        launcher = (f"$p = Start-Process {exe} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList "
+                    f"{_ps(args)}; exit $p.ExitCode")
+        code, msg = run_command(launcher, "powershell", timeout, runner=runner)
+        try:
+            out = _decode(out_f.read_bytes(), shell) if out_f.is_file() else None
+        except OSError:
+            out = None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if "canceled" in msg.lower() or "cancelled" in msg.lower():
         return 1223, ("Windows asked 'allow this app to make changes?' on the laptop and it wasn't allowed (or nobody "
                       "was there to click Yes). No program can click it: someone at the laptop has to.")
+    if out is None:
+        return code or 1, f"it didn't run as administrator: {msg or 'Windows gave no reason'}"
     return code, (out or msg).strip()
 
 
 def open_visible(command: str, shell: str = "cmd") -> None:
     """Run it in a window the user can see, which stays open."""
     if WIN:
-        args = (["powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-Command", command] if shell == "powershell"
-                else ["cmd.exe", "/k", command])
+        if shell != "powershell":                        # several lines: a batch file (kept: the window still uses it)
+            command = _lines_as_script(command, shell, Path(tempfile.mkdtemp(prefix="tony-cmd-")))
+        args = (["powershell", "-NoExit", "-ExecutionPolicy", "Bypass", "-EncodedCommand", _encoded(command)]
+                if shell == "powershell" else f'cmd.exe /s /k "{command}"')
         subprocess.Popen(args, cwd=str(Path.home()), creationflags=subprocess.CREATE_NEW_CONSOLE)
     else:
         from jarvis.integrations.opener import open_terminal

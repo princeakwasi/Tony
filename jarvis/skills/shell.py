@@ -13,7 +13,11 @@ class Shell(Skill):
     description = ("Run a command on the user's computer in PowerShell or Command Prompt (shell='powershell' or 'cmd') "
                    "and return its output. as_admin=true runs it as administrator (Windows then asks 'allow changes?' "
                    "on the laptop). visible=true opens it in a window they can see instead. Always asks the user first. "
-                   "Run exactly the command they gave; to install/uninstall apps prefer install_app / uninstall_app.")
+                   "Run exactly the command they gave, as they typed it (quotes, paths with spaces, &&, pipes and "
+                   "several lines all work); report its real output and exit code. Nobody can type into it while it "
+                   "runs: for a Yes/No prompt use the command's own yes switch (/q, /y, -Force) or visible=true. Long "
+                   "jobs: a bigger timeout (up to 1800 s). To install/uninstall apps prefer install_app / "
+                   "uninstall_app.")
     triggers = (r"\b(powershell|command prompt|cmd|terminal|command line|run (this|the|a) command|in my (shell|console))\b"
                 r"|\b(ipconfig|netstat|ping|dir|winget|choco|sfc|chkdsk|tasklist|systeminfo|git|pip)\b")
     parameters = {

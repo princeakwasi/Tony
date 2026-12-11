@@ -137,7 +137,9 @@ TOPICS: list[tuple[frozenset, str]] = [
   second start."""),
     (frozenset({"run_shell", "install_app", "uninstall_app", "list_installed_apps", "computer_power",
                 "sound_and_screen"}),
-     """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator).
+     """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator), with
+  the command exactly as they gave it. Never say you can't run a command: run it and report what it really printed
+  (an error from the command is its result, not a reason to refuse).
   Apps: install_app / uninstall_app. A Windows "allow changes?" (administrator) click can only be made by a person
   at the laptop: say so when a tool reports it."""),
     (frozenset({"blog_publish", "blog_publish_plan", "share_blog_post", "blog_fix_drafts", "blog_queue_status",

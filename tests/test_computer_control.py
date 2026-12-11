@@ -105,8 +105,9 @@ def test_no_winget_says_how_to_get_it(monkeypatch):
 
 def test_powershell_and_cmd_are_run_the_right_way(monkeypatch):
     monkeypatch.setattr(control, "WIN", True)
-    assert control.shell_cmd("Get-Process", "powershell")[:3] == ["powershell", "-NoProfile", "-ExecutionPolicy"]
-    assert control.shell_cmd("dir", "cmd") == ["cmd.exe", "/d", "/c", "dir"]
+    assert control.shell_cmd("Get-Process", "powershell")[:5] == ["powershell", "-NoProfile", "-NonInteractive",
+                                                                  "-ExecutionPolicy", "Bypass"]
+    assert control.shell_cmd("dir", "cmd") == 'cmd.exe /d /s /c "dir"'
 
 
 def test_run_shell_asks_says_where_and_runs(monkeypatch):

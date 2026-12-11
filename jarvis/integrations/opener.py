@@ -58,7 +58,7 @@ def open_terminal(command: str = "", folder: Path | None = None) -> str:
     cwd = str(folder) if folder else str(Path.home())
     if system == "Windows":
         inner = f"title {WINDOW_TITLE}" + (f" && {command}" if command else "")
-        subprocess.Popen(["cmd.exe", "/k", inner], cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        subprocess.Popen(f'cmd.exe /s /k "{inner}"', cwd=cwd, creationflags=subprocess.CREATE_NEW_CONSOLE)
     elif system == "Darwin":
         script = f"cd {shlex.quote(cwd)}" + (f"; {command}" if command else "")
         subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script {json_str(script)}',
