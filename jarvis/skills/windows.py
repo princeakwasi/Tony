@@ -105,7 +105,7 @@ class ControlWindow(Skill):
 class CloseApp(Skill):
     name = "close_app"
     description = ("CLOSE (quit) an app completely: all its windows are closed like clicking X (unsaved work still gets "
-                   "its 'save?' question). Apps that keep running in the system tray (WhatsApp, Spotify, Telegram...) "
+                   "its 'save?' question; on a Mac the app is asked to Quit, like Cmd+Q). Apps that keep running in the system tray (WhatsApp, Spotify, Telegram...) "
                    "are only stopped completely with force=true. Use for 'close WhatsApp', 'quit Spotify', 'close "
                    "Chrome'. For one window only, use control_window.")
     keywords = "close quit exit app application program completely shut down stop whatsapp spotify chrome word"
@@ -135,12 +135,14 @@ class CloseApp(Skill):
         if not res["found"]:
             return f"{app} isn't open."
         parts = []
-        if res["windows"]:
+        if res["windows"] and res.get("how") == "quit":
+            parts.append(f"quit {app} (like Cmd+Q)")
+        elif res["windows"]:
             parts.append(f"closed {res['windows']} window(s) of {app}")
         if res["stopped"]:
             parts.append(f"stopped {app} completely")
         out = ("Done: " + " and ".join(parts) + ".") if parts else f"Asked {app} to close."
         if res["still_running"]:
-            out += (f" It's still running in the background ({', '.join(res['still_running'])}), e.g. in the system tray "
-                    "or waiting on a 'save?' question. Say 'force close " + app + "' to stop it completely.")
+            out += (f" It's still running in the background ({', '.join(res['still_running'])}), e.g. in the system tray / "
+                    "menu bar or waiting on a 'save?' question. Say 'force close " + app + "' to stop it completely.")
         return out

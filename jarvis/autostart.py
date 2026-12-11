@@ -1,4 +1,4 @@
-"""Tony starts by himself when you turn on the computer and sign in to Windows.
+"""Tony starts by himself when you turn on the computer and sign in (Windows, and macOS).
 
 A 'Tony' shortcut in the user's Startup folder runs `setup.bat /autostart`: minimised, no browser tab (the Tony icon
 opens his page), no questions, and a short wait for the internet. It's Windows' own "Startup apps" mechanism: no
@@ -9,10 +9,16 @@ in, so a Windows service would be the wrong tool.
 
 The setting startup.with_windows (on by default) decides: every dashboard start makes the shortcut match it (creating
 it, re-pointing it after Tony moves folders, removing it when switched off). A switch-off made in Task Manager is
-Windows' own record and is left alone, except when the user asks Tony to start automatically."""
+Windows' own record and is left alone, except when the user asks Tony to start automatically.
+
+macOS: the same job is a LaunchAgent (~/Library/LaunchAgents/com.tony.assistant.plist) that runs `setup.command
+--autostart` at login, the Mac's own per-user mechanism (no password; shows in System Settings > General > Login
+Items). A switch-off recorded by `launchctl disable` is read and undone the same way as Task Manager's."""
 from __future__ import annotations
 
 import os
+import platform
+import plistlib
 import subprocess
 from pathlib import Path
 
@@ -20,6 +26,8 @@ NAME = "Tony.lnk"
 ARGS = "/autostart"
 APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder"
 SWITCHED_ON = bytes([2] + [0] * 11)        # Task Manager's record for an enabled startup item (03... = disabled)
+LABEL = "com.tony.assistant"               # the Mac's LaunchAgent
+MAC_ARGS = "--autostart"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PS_READ = ("$l=$env:TONY_LNK; if(Test-Path -LiteralPath $l){$s=(New-Object -ComObject WScript.Shell)"
            ".CreateShortcut($l); $s.TargetPath; $s.Arguments}")
@@ -28,11 +36,17 @@ PS_WRITE = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TONY_L
             "$s.Description='Start Tony when you sign in'; $s.Save()")
 
 
+def mac() -> bool:
+    return platform.system() == "Darwin"
+
+
 def supported() -> bool:
-    return os.name == "nt"
+    return os.name == "nt" or mac()
 
 
 def startup_dir() -> Path:
+    if mac():
+        return Path.home() / "Library" / "LaunchAgents"
     if os.name == "nt":
         try:
             import ctypes
@@ -46,12 +60,32 @@ def startup_dir() -> Path:
 
 
 def shortcut() -> Path:
-    return startup_dir() / NAME
+    return startup_dir() / (f"{LABEL}.plist" if mac() else NAME)
 
 
 def launcher(root: Path | None = None) -> Path:
     from jarvis import selfguard
-    return (root or selfguard.install_root()) / "setup.bat"
+    return (root or selfguard.install_root()) / ("setup.command" if mac() else "setup.bat")
+
+
+def agent(root: Path | None = None) -> dict:
+    """The Mac's LaunchAgent: run the launcher at login, with Homebrew's programs on the PATH, logging to ~/.jarvis."""
+    bat = launcher(root)
+    logs = Path.home() / ".jarvis" / "logs"
+    path = os.environ.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin"
+    extra = [d for d in ("/opt/homebrew/bin", "/usr/local/bin") if d not in path.split(":")]
+    return {"Label": LABEL, "ProgramArguments": ["/bin/bash", str(bat), MAC_ARGS], "RunAtLoad": True,
+            "WorkingDirectory": str(bat.parent), "ProcessType": "Interactive",
+            "EnvironmentVariables": {"PATH": ":".join([path] + extra), "TONY_AUTOSTART": "1"},
+            "StandardOutPath": str(logs / "autostart.log"), "StandardErrorPath": str(logs / "autostart.log")}
+
+
+def _launchctl(args: list[str], run=None) -> tuple[int, str]:
+    try:
+        p = (run or subprocess.run)(["launchctl", *args], capture_output=True, text=True, timeout=30)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
 
 
 def _ps(script: str, env: dict, run=subprocess.run) -> tuple[int, str]:
@@ -68,13 +102,24 @@ def target(run=subprocess.run) -> str:
     """What the Startup shortcut runs ('' when there's none)."""
     if not shortcut().exists():
         return ""
+    if mac():
+        try:
+            args = plistlib.loads(shortcut().read_bytes()).get("ProgramArguments") or []
+        except Exception:
+            return ""
+        return next((a for a in args if a.endswith((".command", ".sh"))), args[-1] if args else "")
     _, out = _ps(PS_READ, {"TONY_LNK": str(shortcut())}, run)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     return lines[0] if lines else ""
 
 
 def switched_off_in_windows() -> bool:
-    """Task Manager > Startup apps has 'Tony' disabled (the shortcut is there, but Windows won't run it)."""
+    """Task Manager > Startup apps has 'Tony' disabled (the shortcut is there, but Windows won't run it).
+    On a Mac: launchctl has Tony's LaunchAgent recorded as disabled."""
+    if mac():
+        import re
+        code, out = _launchctl(["print-disabled", f"gui/{os.getuid()}"])
+        return code == 0 and bool(re.search(rf'"{re.escape(LABEL)}"\s*=>\s*(disabled|true)', out))
     if os.name != "nt":
         return False
     try:
@@ -87,6 +132,9 @@ def switched_off_in_windows() -> bool:
 
 
 def switch_on_in_windows() -> None:
+    if mac():
+        _launchctl(["enable", f"gui/{os.getuid()}/{LABEL}"])
+        return
     if os.name != "nt":
         return
     try:
@@ -110,6 +158,15 @@ def enable(root: Path | None = None, run=subprocess.run) -> bool:
         startup_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
         return False
+    if mac():                     # takes effect at the next login (loading it now would start a second Tony)
+        try:
+            (Path.home() / ".jarvis" / "logs").mkdir(parents=True, exist_ok=True)
+            tmp = shortcut().with_suffix(".plist.part")
+            tmp.write_bytes(plistlib.dumps(agent(root)))
+            os.replace(tmp, shortcut())
+            return True
+        except OSError:
+            return False
     code, _ = _ps(PS_WRITE, {"TONY_LNK": str(shortcut()), "TONY_BAT": str(launcher(root)), "TONY_ARGS": ARGS,
                              "TONY_DIR": str(folder)}, run)
     return code == 0 and shortcut().exists()

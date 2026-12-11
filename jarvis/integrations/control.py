@@ -1,5 +1,6 @@
 """Running commands (Command Prompt / PowerShell, also as administrator), power (lock, sleep, restart, shut down),
-volume, brightness and keyboard input. Windows first; macOS/Linux where there's a simple equivalent."""
+volume, brightness and keyboard input. Windows first; macOS/Linux where there's a simple equivalent (on a Mac commands
+run in the user's own login shell, zsh, so Homebrew's programs are found; administrator = the Mac's password box)."""
 from __future__ import annotations
 
 import os
@@ -47,7 +48,41 @@ def shell_cmd(command: str, shell: str) -> list[str] | str:
                 _encoded(script)]
     if WIN:
         return f'cmd.exe /d /s /c "{command}"'
+    if platform.system() == "Darwin" and Path("/bin/zsh").exists():
+        return ["/bin/zsh", "-lc", command]             # login shell: the PATH the user's Terminal has (brew too)
     return ["sh", "-c", command]
+
+
+def _applescript(text: str) -> str:
+    """A double-quoted AppleScript string."""
+    return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _mac_admin(command: str, shell: str, timeout: float, runner=None) -> tuple[int, str]:
+    """macOS: the Mac shows its own password box (like Terminal's sudo, but a window); runs only after the
+    password is typed there. Output comes straight back."""
+    import shlex
+    args = shell_cmd(command, shell)
+    line = args if isinstance(args, str) else " ".join(shlex.quote(a) for a in args)
+    script = (f"export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; cd {shlex.quote(str(Path.home()))} && "
+              f"( {line} ) 2>&1")
+    run = runner or subprocess.run
+    try:
+        p = run(["osascript", "-e", f"do shell script {_applescript(script)} with administrator privileges"],
+                capture_output=True, text=True, timeout=timeout, errors="replace")
+    except subprocess.TimeoutExpired:
+        return 124, f"nobody typed the Mac's password within {timeout:.0f} seconds, so it didn't run"
+    except OSError as e:
+        return 127, f"couldn't ask the Mac for administrator rights: {e}"
+    out, err = (p.stdout or "").strip(), (p.stderr or "").strip()
+    if p.returncode == 0:
+        return 0, out
+    if "-128" in err or "User canceled" in err or "user canceled" in err.lower():
+        return 1223, "the password box on the Mac was cancelled, so it didn't run"
+    m = __import__("re").search(r"execution error: (.*?)(?: \((-?\d+)\))?$", err, __import__("re").S)
+    msg = (m.group(1).strip() if m else err) or "no reason given"
+    code = int(m.group(2)) if m and m.group(2) and m.group(2).lstrip("-").isdigit() else p.returncode
+    return code or 1, msg
 
 
 def _lines_as_script(command: str, shell: str, folder: Path) -> str:
@@ -149,7 +184,12 @@ def run_as_admin(command: str, shell: str = "powershell", timeout: float = 300, 
     Yes. It runs in the home folder (like every other command) and its output is collected through a file. Every
     path is quoted: a user name with a space in it (C:\\Users\\Akwasi Boateng) broke every elevated command."""
     if not WIN:
-        return 1, "running as administrator from here only works on Windows"
+        if is_admin():
+            return run_command(command, shell, timeout, runner=runner)
+        if platform.system() == "Darwin":
+            return _mac_admin(command, shell, timeout, runner)
+        return 1, ("running as administrator from here only works on Windows and Mac; on Linux run it with sudo "
+                   "in a visible terminal (visible=true)")
     if is_admin():
         return run_command(command, shell, timeout, runner=runner)
     import shutil

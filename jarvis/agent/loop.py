@@ -645,6 +645,7 @@ class Agent:
         messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_text}]
         seen_calls: dict[str, str] = {}
         used: list[str] = []
+        pointed: list[str] = []      # tools a tool result says to call next ("if they say yes, call install_app")
         answer: str | None = None
         t_prep = time.monotonic() - t_start
 
@@ -917,6 +918,8 @@ class Agent:
                 t_tools += time.monotonic() - t0
                 done_log.append((call.name, str(call.arguments), " ".join(str(result).split())))
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                pointed += [n for n in re.findall(r"\bcall ([a-z]+_[a-z_]+)\b", str(result))
+                            if n in self.registry.skills and n != call.name]
             step += 1
 
         if answer is None:  # out of steps: force a final answer without tools
@@ -1017,7 +1020,8 @@ class Agent:
         self.on_event("timing", {"total": time.monotonic() - t_start, "prep": t_prep, "llm": t_llm,
                                  "llm_calls": llm_calls, "tools": t_tools, "tool_names": used,
                                  "model": getattr(self.router, "last_used", {}).get(role, ""), "role": role})
-        self.recent_skills = list(dict.fromkeys(used))[-4:]
+        # what was used, plus a tool a result pointed to next: the user's bare "yes" next turn finds it offered
+        self.recent_skills = list(dict.fromkeys(used))[-4:] + [n for n in dict.fromkeys(pointed) if n not in used][:2]
         self.memory.add_message(self.session_id, "assistant", answer)
         self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}]
         self._compact_history()

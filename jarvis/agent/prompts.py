@@ -68,7 +68,8 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Clicking: on a web page work in YOUR browser (browse_web + browser_click: exact). In any other window (their
   own Chrome, an app, a dialog): click_on_screen with what it looks like and the window, then send_screenshot to
   show the result. Windows: control_window (minimise/maximise/close one), close_app (quit an app; force only if
-  they say so), open_app."""),
+  they say so), open_app. When open_app says an app isn't installed, ask whether to install it; install only on
+  a yes (install_app), then open it."""),
     (frozenset({"send_screenshot", "look_at_screen", "send_file_to_me", "open_folder"}),
      """- Screenshots/files to SEND: send_screenshot / send_file_to_me (the picture or file itself, not a description).
   Named window -> window=...; "open X and send a screenshot" -> ONE call with open=X (command=... for the command
@@ -104,7 +105,7 @@ TOPICS: list[tuple[frozenset, str]] = [
   ~/.jarvis with file tools, run_shell or run_python, and never guess their paths. A COPY/backup of your memory is
   fine and wanted: backup_memory."""),
     (frozenset({"backup_memory"}),
-     """- Backing up / copying your memory (~/.jarvis) to the cloud, OneDrive, Google Drive, Dropbox, a USB stick or a
+     """- Backing up / copying your memory (~/.jarvis) to the cloud, OneDrive, Google Drive, Dropbox, iCloud, a USB stick or a
   folder: backup_memory (destination as they said; 'the cloud' = the cloud folder it finds). Copying never moves or
   changes anything, so never say it isn't allowed. Keys only with include_keys when they ask for the keys too."""),
     (frozenset({"start_with_windows"}),
@@ -140,8 +141,9 @@ TOPICS: list[tuple[frozenset, str]] = [
      """- Commands: run_shell with shell='powershell' or 'cmd' as they say (as_admin when they say administrator), with
   the command exactly as they gave it. Never say you can't run a command: run it and report what it really printed
   (an error from the command is its result, not a reason to refuse).
-  Apps: install_app / uninstall_app. A Windows "allow changes?" (administrator) click can only be made by a person
-  at the laptop: say so when a tool reports it."""),
+  Apps: install_app / uninstall_app (winget on Windows, Homebrew on a Mac). A Windows "allow changes?"
+  (administrator) click, or the Mac's password box, can only be answered by a person at the computer: say so when
+  a tool reports it."""),
     (frozenset({"blog_publish", "blog_publish_plan", "share_blog_post", "blog_fix_drafts", "blog_queue_status",
                 "blog_draft_count", "blog_stats", "blog_plan_recall", "blog_files", "blog_sync_drafts",
                 "blog_draft_post", "blog_export_drafts"}),

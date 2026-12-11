@@ -77,8 +77,7 @@ def open_terminal(command: str = "", folder: Path | None = None) -> str:
 
 def json_str(s: str) -> str:
     """A double-quoted AppleScript string."""
-    import json
-    return json.dumps(s)
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'   # accents stay as they are
 
 
 def open_file(path: Path) -> str:

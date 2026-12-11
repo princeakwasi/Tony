@@ -8,7 +8,7 @@ class BackupMemory(Skill):
     name = "backup_memory"
     description = ("COPY your memory and settings (your ~/.jarvis folder: memory, conversations, facts, reminders, blog "
                    "records, settings, Telegram pairing, the skills you wrote) into one dated .zip in the cloud "
-                   "(OneDrive / Google Drive / Dropbox folder on this computer: their app uploads it) or any folder "
+                   "(OneDrive / Google Drive / Dropbox / iCloud Drive folder on this computer: their app uploads it) or any folder "
                    "they name (a USB stick, Documents). Safe while you run; nothing in ~/.jarvis is moved or changed. "
                    "API keys are left out unless they ask for them (include_keys). action='where' lists the cloud "
                    "folders found. Use for 'back up your memory', 'copy your memory folder to the cloud', 'save a "

@@ -9,10 +9,12 @@ from .base import Skill, SkillError
 class Shell(Skill):
     name = "run_shell"
     keywords = ("terminal command line bash git pip ls df powershell cmd command prompt run this command script "
-                "administrator admin elevated ipconfig netstat dir winget choco")
+                "administrator admin elevated ipconfig netstat dir winget choco mac zsh terminal sudo")
     description = ("Run a command on the user's computer in PowerShell or Command Prompt (shell='powershell' or 'cmd') "
-                   "and return its output. as_admin=true runs it as administrator (Windows then asks 'allow changes?' "
-                   "on the laptop). visible=true opens it in a window they can see instead. Always asks the user first. "
+                   "and return its output (on a Mac it runs in Terminal's own shell, zsh, whatever shell is chosen; "
+                   "PowerShell only if pwsh is installed). as_admin=true runs it as administrator (Windows asks "
+                   "'allow changes?' on the laptop; a Mac asks for its password in a box on its screen; never put "
+                   "sudo in a captured command). visible=true opens it in a window they can see instead. Always asks the user first. "
                    "Run exactly the command they gave, as they typed it (quotes, paths with spaces, &&, pipes and "
                    "several lines all work); report its real output and exit code. Nobody can type into it while it "
                    "runs: for a Yes/No prompt use the command's own yes switch (/q, /y, -Force) or visible=true. Long "
@@ -36,8 +38,10 @@ class Shell(Skill):
     risky = True
 
     def describe_call(self, args: dict) -> str:
-        where = "PowerShell" if args.get("shell") == "powershell" else "Command Prompt"
-        admin = " AS ADMINISTRATOR (Windows will ask 'allow changes?' on the laptop)" if args.get("as_admin") else ""
+        mac = __import__("platform").system() == "Darwin"
+        where = ("Terminal" if mac else "PowerShell" if args.get("shell") == "powershell" else "Command Prompt")
+        admin = ((" AS ADMINISTRATOR (the Mac will ask for its password on its screen)" if mac else
+                  " AS ADMINISTRATOR (Windows will ask 'allow changes?' on the laptop)") if args.get("as_admin") else "")
         shown = " in a window on the screen" if args.get("visible") else ""
         return f"run in {where}{admin}{shown}:  {args.get('command')}"
 

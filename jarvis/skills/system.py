@@ -52,20 +52,51 @@ class OpenApp(Skill):
     name = "open_app"
     keywords = "launch start open application program app whatsapp spotify word excel calculator settings camera"
     description = ("Open (launch) any app installed on the computer by its name: WhatsApp, Spotify, Word, Excel, "
-                   "Calculator, Settings, Camera, VS Code... (Start-menu apps and Store apps). To close one: close_app.")
+                   "Calculator, Settings, Camera, VS Code... (Windows: Start-menu and Store apps; Mac: everything in "
+                   "Applications). Checks the app really came up. If it isn't installed, it says so and offers "
+                   "install_app. To close one: close_app.")
     from jarvis.integrations.apps import APP_WORDS_RE as _APPS
     triggers = rf"\b(open|launch|start)\b(?! (a |the )?(new )?(tab|folder|file|page|plan|publishing)).{{0,20}}\b{_APPS}\b"
     parameters = {"type": "object", "properties": {"app": {"type": "string", "description": "application name"}}, "required": ["app"]}
+    check_seconds = 10.0
 
     def run(self, app: str) -> str:
-        from jarvis.integrations.apps import AppError, open_app
+        from jarvis.integrations import apps
+        before = apps.windows_before()
         try:
-            found = open_app(app)
-        except AppError as e:
+            found = apps.open_app(app)
+        except apps.NotInstalled as e:
+            raise SkillError(self._offer_install(app, e)) from e
+        except apps.AppError as e:
             raise SkillError(str(e)) from e
         except OSError as e:
             raise SkillError(f"couldn't open '{app}': {e}") from e
-        return f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
+        opened = f"Opened {found}." if found.lower() == app.strip().lower() else f"Opened {found} (for '{app}')."
+        state, note = apps.started(found, app, before, timeout=self.check_seconds)
+        if state == "missing":
+            raise SkillError(note + ". Tell the user exactly that; don't say it opened")
+        return opened + (f" {note}" if note else "")
+
+    @staticmethod
+    def _offer_install(app: str, err) -> str:
+        """Not installed: look it up in the app catalogue so the user can be offered it (never installed unasked)."""
+        msg = str(err)
+        try:
+            from .computer import _winget
+            pm = _winget()
+            rows = pm.search(app)
+        except Exception:                                  # no installer / offline: just say it isn't there
+            return msg + ". Ask the user if they'd like it installed (install_app) or meant one of the closest"
+        pkg = pm.pick(app, rows) if rows else None
+        if pkg is None:
+            return (msg + f", and the app catalogue has nothing called '{app}' either. Ask the user for the exact "
+                    "name or the website it comes from")
+        others = [r["name"] for r in rows if r is not pkg and r["name"] != pkg["name"]][:2]
+        return (msg + f". It can be installed: {pkg['name']} ({pkg['id']}"
+                + (f", version {pkg['version']}" if pkg.get("version") else "") + ")"
+                + (f"; other matches: {', '.join(others)}" if others else "")
+                + f". Don't install it yet: ASK the user 'Shall I install {pkg['name']}?'; if they say yes, call "
+                f"install_app with app='{pkg['id']}', then open_app")
 
 
 class SelfTest(Skill):

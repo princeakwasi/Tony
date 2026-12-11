@@ -38,7 +38,21 @@ def _google_drives() -> list[Path]:
     out = [Path.home() / "Google Drive" / "My Drive", Path.home() / "My Drive", Path.home() / "Google Drive"]
     if os.name == "nt":
         out = [Path(f"{d}:/My Drive") for d in string.ascii_uppercase[3:]] + out
+    out = [p / "My Drive" for p in _cloud_storage("GoogleDrive-")] + out     # Mac: ~/Library/CloudStorage
     return out
+
+
+def _cloud_storage(prefix: str) -> list[Path]:
+    """macOS keeps cloud apps' folders in ~/Library/CloudStorage (OneDrive-Personal, GoogleDrive-me@x.com...)."""
+    base = Path.home() / "Library" / "CloudStorage"
+    try:
+        return sorted(p for p in base.iterdir() if p.name.startswith(prefix))
+    except OSError:
+        return []
+
+
+def icloud_drive() -> Path:
+    return Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs"
 
 
 def cloud_folders() -> list[tuple[str, Path]]:
@@ -47,8 +61,10 @@ def cloud_folders() -> list[tuple[str, Path]]:
     env = os.environ
     cands = [("OneDrive", env.get("OneDriveConsumer") or ""), ("OneDrive", env.get("OneDrive") or ""),
              ("OneDrive", env.get("OneDriveCommercial") or ""), ("OneDrive", str(Path.home() / "OneDrive"))]
+    cands += [("OneDrive", str(p)) for p in _cloud_storage("OneDrive")]
     cands += [("Google Drive", str(p)) for p in _google_drives()]
-    cands += [("Dropbox", str(Path.home() / "Dropbox"))]
+    cands += [("Dropbox", str(p)) for p in _cloud_storage("Dropbox")] + [("Dropbox", str(Path.home() / "Dropbox"))]
+    cands += [("iCloud Drive", str(icloud_drive()))]
     out: list[tuple[str, Path]] = []
     for name, p in cands:
         if not p:
@@ -69,7 +85,8 @@ def destination(where: str = "") -> tuple[str, Path, bool]:
     low = w.lower()
     clouds = cloud_folders()
     for key, name in (("onedrive", "OneDrive"), ("one drive", "OneDrive"), ("google", "Google Drive"),
-                      ("gdrive", "Google Drive"), ("dropbox", "Dropbox")):
+                      ("gdrive", "Google Drive"), ("dropbox", "Dropbox"), ("icloud", "iCloud Drive"),
+                      ("i cloud", "iCloud Drive")):
         if key in low:
             hit = next((p for n, p in clouds if n == name), None)
             if hit is None:
@@ -95,7 +112,7 @@ def destination(where: str = "") -> tuple[str, Path, bool]:
 
 def _have(clouds) -> str:
     return ("Cloud folders I can use: " + ", ".join(f"{n} ({p})" for n, p in clouds) + ".") if clouds else \
-        "There's no cloud folder on this computer at all (OneDrive, Google Drive for desktop or Dropbox)."
+        "There's no cloud folder on this computer at all (OneDrive, Google Drive for desktop, Dropbox or iCloud Drive)."
 
 
 def _snapshot(db: Path, out: Path) -> None:

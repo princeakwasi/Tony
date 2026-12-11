@@ -6,6 +6,15 @@ from .base import Skill, SkillError
 
 
 def _winget():
+    """The computer's app installer: winget on Windows, Homebrew on a Mac (same functions, same rows)."""
+    import platform
+    if platform.system() == "Darwin":
+        from jarvis.integrations import brew
+        if not brew.available():
+            raise SkillError("Homebrew (the Mac's app installer) isn't on this Mac yet. Offer to set it up: run_shell "
+                             f"visible=true with: {brew.INSTALL_HOMEBREW} (a Terminal window opens; it asks for the "
+                             "Mac's password there, once). Then install the app again")
+        return brew
     from jarvis.integrations import winget
     if not winget.available():
         raise SkillError("winget (Windows' app installer) isn't on this computer. It comes with Windows 10/11 as "
@@ -13,10 +22,15 @@ def _winget():
     return winget
 
 
+def _where() -> str:
+    import platform
+    return "in Applications (Launchpad)" if platform.system() == "Darwin" else "in the Start menu"
+
+
 class InstallApp(Skill):
     name = "install_app"
-    description = ("INSTALL an app/program on the computer (Windows, from Microsoft's winget catalogue and the Store): "
-                   "'install VLC', 'install Zoom', 'get me Python'. Finds the exact package, shows it in the approval, "
+    description = ("INSTALL an app/program on the computer (Windows: Microsoft's winget catalogue and the Store; Mac: "
+                   "Homebrew): 'install VLC', 'install Zoom', 'get me Python'. Finds the exact package, shows it in the approval, "
                    "installs it silently. Use instead of telling the user to download installers.")
     keywords = "install app program software download setup get winget vlc zoom python chrome whatsapp"
     triggers = r"\b(install|reinstall|download and install)\b(?!.{0,20}\b(tools|update)\b)"
@@ -30,7 +44,8 @@ class InstallApp(Skill):
         rows = wg.search(app)
         pkg = wg.pick(app, rows)
         if pkg is None:
-            raise SkillError(f"I couldn't find an app called '{app}' to install (winget has nothing by that name). "
+            raise SkillError(f"I couldn't find an app called '{app}' to install (the app catalogue has nothing by "
+                             "that name). "
                              "Ask the user for the exact name, or the website it comes from")
         return pkg
 
@@ -49,13 +64,13 @@ class InstallApp(Skill):
         ok, what = _winget().install(pkg)
         if not ok:
             raise SkillError(f"{pkg['name']} wasn't installed: {what}")
-        return f"{pkg['name']} is {what}." + (" You'll find it in the Start menu; say 'open " + pkg["name"] + "'."
+        return f"{pkg['name']} is {what}." + (f" You'll find it {_where()}; say 'open " + pkg["name"] + "'."
                                               if what == "installed" else "")
 
 
 # what Tony himself runs on: Python (any version), Git (his updates), winget itself
-NEEDED = __import__("re").compile(r"^python\b|^python\.python|^git\b|^git\.git|app installer|desktopappinstaller|"
-                                  r"\bjarvis\b|\btony\b", __import__("re").I)
+NEEDED = __import__("re").compile(r"^python\b|^python@|^python\.python|^git\b|^git\.git|app installer|"
+                                  r"desktopappinstaller|^brew\b|homebrew|\bjarvis\b|\btony\b", __import__("re").I)
 
 
 class UninstallApp(Skill):
@@ -74,7 +89,8 @@ class UninstallApp(Skill):
         pkg = wg.pick(app, wg.installed(app))
         if pkg is None:
             raise SkillError(f"'{app}' isn't in the list of installed apps. Call list_installed_apps to see the exact "
-                             "names, or the user can remove it in Settings > Apps")
+                             "names (on a Mac, apps dragged into Applications by hand aren't in it: those go to "
+                             "the Bin from Finder)")
         return pkg
 
     def describe_call(self, args: dict) -> str:

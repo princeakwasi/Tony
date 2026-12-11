@@ -7,12 +7,22 @@ cd "$(dirname "$0")" || exit 1
 TONY_DIR="$(pwd)"
 UPDATE_BRANCH="${TONY_BRANCH:-ccr-bc29123b-wqsgy6}"   # the branch Tony's updates are published on
 
+# --autostart: started by the Mac at login (Tony's LaunchAgent): no browser tab, no questions, wait for the internet
+if [ "$1" = "--autostart" ]; then export TONY_AUTOSTART=1; fi
+if [ "$TONY_AUTOSTART" = 1 ]; then
+  export TONY_NO_BROWSER=1
+  for _ in $(seq 1 30); do
+    curl -s --max-time 3 -o /dev/null https://github.com 2>/dev/null && break
+    sleep 2
+  done
+fi
+
 echo "======================================"
 echo "            Starting Tony"
 echo "======================================"
 echo
 
-pause_exit() { read -r -p "Press Enter to close."; exit "${1:-1}"; }
+pause_exit() { [ "$TONY_AUTOSTART" = 1 ] || read -r -p "Press Enter to close."; exit "${1:-1}"; }
 
 # 1. find Python 3.10+
 PY=""
@@ -69,7 +79,7 @@ fi
 
 # 5. no AI key yet: offer to save a free Groq key (Tony reads ~/.jarvis/env himself, so no need to load it here)
 mkdir -p "$HOME/.jarvis"
-if ! "$VENV_PY" -c 'import os,sys; from jarvis.config import load_env_file; load_env_file(); sys.exit(0 if any(os.environ.get(k) for k in ("GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY")) else 1)' 2>/dev/null \
+if [ "$TONY_AUTOSTART" != 1 ] && ! "$VENV_PY" -c 'import os,sys; from jarvis.config import load_env_file; load_env_file(); sys.exit(0 if any(os.environ.get(k) for k in ("GROQ_API_KEY","GEMINI_API_KEY","OPENROUTER_API_KEY")) else 1)' 2>/dev/null \
    && ! command -v ollama >/dev/null 2>&1; then
   echo "Tony needs an AI model. The quickest is a free Groq key (https://console.groq.com/keys)."
   read -r -p "Paste a Groq API key (or press Enter to skip): " KEY
