@@ -305,6 +305,54 @@ class Dashboard:
         return True
 
 
+def _local_host(value: str, port: int) -> bool:
+    """Is this Host value (name[:port]) this machine's dashboard? A DNS-rebinding page always arrives with
+    its own domain name here, so only 'localhost' or a bare IP address, on Tony's port, is accepted."""
+    import ipaddress
+    v = (value or "").strip().lower()
+    if v.startswith("["):   # [::1]:8765
+        end = v.find("]")
+        if end < 0:
+            return False
+        name, rest = v[1:end], v[end + 1:]
+        if rest and not rest.startswith(":"):
+            return False
+        p = rest[1:]
+    else:
+        name, _, p = v.partition(":")
+    if p:
+        if not p.isdigit() or int(p) != port:
+            return False
+    elif port != 80:
+        return False
+    if name == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
+
+
+def _foreign(headers, port: int, path: str) -> str:
+    """Why this request isn't from Tony's own page ('' = it's fine)."""
+    host = (headers.get("Host") or "").strip()
+    if host and not _local_host(host, port):
+        return f"Host {host!r}"
+    origin = (headers.get("Origin") or "").strip()
+    if origin:
+        if not origin.lower().startswith("http://"):
+            return f"Origin {origin!r}"
+        netloc = origin[len("http://"):].rstrip("/").lower()
+        if (host and netloc != host.lower()) or not _local_host(netloc, port):
+            return f"Origin {origin!r}"
+    site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    page = path == "/" or path.startswith("/?") or path == "/favicon.ico"
+    if site in ("cross-site", "same-site") and not (page and headers.get("Sec-Fetch-Mode", "navigate") == "navigate"):
+        return f"Sec-Fetch-Site {site}"   # a link elsewhere may still open the page itself, nothing more
+    return ""
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -326,11 +374,27 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
         try:
-            return json.loads(self.rfile.read(n) or b"{}")
-        except json.JSONDecodeError:
+            data = json.loads(self.rfile.read(n) or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return {}
+        return data if isinstance(data, dict) else {}
+
+    def _refuse(self) -> bool:
+        """Turn away requests that don't come from Tony's own page. Any website open in the browser can
+        send a blind POST to 127.0.0.1 (a text/plain one needs no CORS check), and a DNS-rebinding page
+        can read the answers. So: the Host must be this machine and port, a browser's Origin must be this
+        page, and the browser must not say the request is cross-site. Tools that send neither header
+        (curl, Tony's own already_running check) still work."""
+        why = _foreign(self.headers, self.server.server_address[1], self.path)
+        if why:
+            log.warning("dashboard: refused %s %s (%s)", self.command, self.path.split("?", 1)[0], why)
+            self._json({"error": "this request didn't come from Tony's own page"}, 403)
+            return True
+        return False
 
     def do_GET(self):
+        if self._refuse():
+            return
         if self.path == "/" or self.path.startswith("/?"):
             theme = "clean"
             if "theme=hud" in self.path:
@@ -396,8 +460,13 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, path.read_bytes(), ctype)
 
     def do_POST(self):
+        if self._refuse():
+            return
         if self.path == "/api/transcribe":   # hold-Space talk: raw recorded audio in, text out
             return self._transcribe()
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":   # the page always sends JSON; a form or text/plain post is a blind cross-site one
+            return self._json({"error": "send JSON (Content-Type: application/json)"}, 415)
         data = self._body()
         if self.path == "/api/chat":
             msg = (data.get("message") or "").strip()
@@ -444,6 +513,7 @@ class DashboardServer:
 
     def stop(self):
         self.httpd.shutdown()
+        self.httpd.server_close()   # free the port too (shutdown only stops the loop)
 
 
 ALREADY_RUNNING = 3  # exit code the launchers use to close quietly instead of saying "Tony has stopped"

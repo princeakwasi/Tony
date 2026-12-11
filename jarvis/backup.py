@@ -213,7 +213,7 @@ def make(dest: Path, include_keys: bool = False, data: Path | None = None, db: P
 
 RESTORE = """Tony's memory backup.
 
-To restore: close Tony, then unzip this file into your user folder (C:\\Users\\<you>\\), so its .jarvis folder
+To restore: close Tony, then unzip this file into your user folder (Windows: C:\\Users\\<you>\\, Mac: /Users/<you>/), so its .jarvis folder
 replaces the one there (keep the old one aside first if you're unsure), then start Tony again.
 If the keys weren't included, your existing env file stays as it is; on a new computer, Tony asks for the keys.
 """

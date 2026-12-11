@@ -535,7 +535,8 @@ def join_scenes(parts: list[Path], out: Path, music: Path | None, music_volume: 
 
 def thumbnail(first_image: Path, title: str, out: Path) -> None:
     from PIL import Image, ImageDraw, ImageEnhance
-    img = Image.open(first_image).convert("RGB").resize((1280, 720) if Image.open(first_image).width >= Image.open(first_image).height else (720, 1280))
+    with Image.open(first_image) as src:   # opened once and closed (an open handle blocks moving the file on Windows)
+        img = src.convert("RGB").resize((1280, 720) if src.width >= src.height else (720, 1280))
     img = ImageEnhance.Brightness(img).enhance(0.8)
     d = ImageDraw.Draw(img)
     w, h = img.size

@@ -179,3 +179,23 @@ def test_the_switch(memory, monkeypatch):
     assert "always wait for your answer" in out and saved["autonomy.when_no_answer"] == "wait"
     out = MyAutonomy(ctx).run(action="on", minutes=20, quiet_hours="23:00-07:00")
     assert "within 20 minutes" in out and "Quiet hours 23:00-07:00" in out and ctx.config["autonomy"]["self_repair"] == "auto"
+
+
+def test_typed_settings_never_crash_the_approval_path():
+    # `jarvis set autonomy.no_answer_minutes 15 mins` stores the string "15 mins": float() of it used to raise
+    # inside every approval (and killed the self-repair thread)
+    s = autonomy.settings({"autonomy": {"no_answer_minutes": "15 mins", "repair_check_minutes": "every hour"}})
+    assert s["minutes"] == 15.0 and s["check_minutes"] == 30.0
+    assert autonomy.settings({"autonomy": {"no_answer_minutes": 0}})["minutes"] == 10.0
+    assert autonomy.settings({"autonomy": {"no_answer_minutes": 500}})["minutes"] == 180.0
+    assert autonomy.settings({"autonomy": "on"})["when_no_answer"] == "proceed"     # a whole section typed wrong
+
+
+def test_a_never_list_typed_as_text_protects_those_tools():
+    # `jarvis set autonomy.never post_social` stores a plain string; frozenset("post_social") was a set of letters
+    s = autonomy.settings({"autonomy": {"never": "post_social, blog_publish"}})
+    assert {"post_social", "blog_publish"} <= s["never"] and "p" not in s["never"]
+    ok, _ = autonomy.may_proceed(s, "post_social", "Share the post on Facebook and X")
+    assert not ok
+    assert "run_shell" in s["never"]                                    # the built-in list stays
+    assert {"blog_publish"} <= autonomy.settings({"autonomy": {"never": ["blog_publish"]}})["never"]

@@ -189,7 +189,7 @@ def _doctor(config_path: str | None = None) -> int:
         if names:
             console.print(f"     loaded: {', '.join(names)}")
     else:
-        console.print(f"[yellow]--[/yellow]   no key file at {base}\\env  (keys may still come from the system environment)")
+        console.print(f"[yellow]--[/yellow]   no key file at {base / 'env'}  (keys may still come from the system environment)")
 
     try:
         cfg = load_config(config_path)

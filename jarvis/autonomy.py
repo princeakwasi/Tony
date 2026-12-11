@@ -32,15 +32,37 @@ DANGER = re.compile(r"\b(delet\w*|remov\w*|eras\w*|wip\w*|format\w*|uninstall\w*
                     r"run (this|the|a) command|powershell|command prompt|command line|terminal|cmd)\b|alt\s*\+\s*f4|ctrl\s*\+\s*[wq]\b", re.I)
 
 
+def _minutes(v, default: float) -> float:
+    """A typed setting ('jarvis set autonomy.no_answer_minutes 15 mins') must never crash the approval path."""
+    if v in (None, "", 0, False):
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        m = re.match(r"\s*(\d+(?:\.\d+)?)", str(v))
+        return float(m.group(1)) if m and float(m.group(1)) else default
+
+
+def _names(v) -> frozenset:
+    """'post_social, blog_publish' or a list. (frozenset('post_social') would be a set of LETTERS: the user's
+    'never go ahead without me on this' would silently protect nothing.)"""
+    if not v:
+        return frozenset()
+    items = re.split(r"[,\s]+", v) if isinstance(v, str) else v if isinstance(v, (list, tuple, set, frozenset)) else [v]
+    return frozenset(s for s in (str(x).strip() for x in items) if s)
+
+
 def settings(cfg: dict | None) -> dict:
     a = ((cfg or {}).get("autonomy") or {})
+    if not isinstance(a, dict):
+        a = {}
     mode = str(a.get("when_no_answer", "proceed")).lower()
     repair = str(a.get("self_repair", "auto")).lower()
     return {"when_no_answer": mode if mode in ("proceed", "wait") else "proceed",
-            "minutes": max(1.0, min(float(a.get("no_answer_minutes", 10) or 10), 180.0)),
+            "minutes": max(1.0, min(_minutes(a.get("no_answer_minutes"), 10.0), 180.0)),
             "self_repair": repair if repair in ("auto", "ask") else "auto",
-            "check_minutes": max(5.0, float(a.get("repair_check_minutes", 30) or 30)),
-            "never": NEVER | frozenset(a.get("never") or ()),
+            "check_minutes": max(5.0, _minutes(a.get("repair_check_minutes"), 30.0)),
+            "never": NEVER | _names(a.get("never")),
             "quiet_hours": str(a.get("quiet_hours") or "").strip()}
 
 
