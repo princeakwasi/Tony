@@ -124,6 +124,21 @@ def says_cant(text: str) -> bool:
     return bool(_CANT.search(text or ""))
 
 
+_NO_TOOL = re.compile(
+    r"\b(?:I (?:don'?t|do not) have|I have no|there(?:'s| is) no|without) (?:a |an |any |the )?(?:\w+ )?"
+    r"(?:tool|skill|function|capability|ability)\b"
+    r"|\bno (?:\w+ )?(?:tool|skill|function) (?:for|to|that)\b"
+    r"|\b(?:isn'?t|is not|aren'?t|are not) (?:available|offered) (?:to me )?in this session\b"
+    r"|\bI(?:'m| am)? (?:can'?t|cannot|unable to|not able to) (?:save|sync|upload|write|create|put|send|move|copy|"
+    r"export|import|add)\b", re.I)
+
+
+def lacks_tool(text: str) -> bool:
+    """'I did the news search, but I don't have a tool for the saving part': part done, the rest refused for want of
+    a tool (usually it just wasn't among the few offered)."""
+    return bool(_NO_TOOL.search(text or ""))
+
+
 def promises_without_doing(text: str) -> bool:
     """The reply only announces doing it ("Sure, I'll set that reminder.") and is short: an empty promise."""
     t = (text or "").strip()
@@ -644,6 +659,7 @@ class Agent:
 
         step, limit = 0, self.max_steps
         corrected = nudged = False
+        hunted = False                                   # looked once for the tools a part-refusal said were missing
         checks_left = 2 if len(understood["steps"]) >= 3 else 1   # long instructions may need a second send-back
         verdict: dict | None = None
         sent_back: dict | None = None                    # his own check caught a mistake in this turn
@@ -775,6 +791,30 @@ class Agent:
                         stream("\n\n…let me try the page again myself.\n\n")
                     answer = None
                     step += 1
+                    continue
+                if used and not hunted and lacks_tool(answer):
+                    # part of the request done, the rest refused for want of a tool: it just wasn't offered. Offer many
+                    # more (picked by the request AND what the reply says is missing) and finish it, once.
+                    hunted = True
+                    extra = [sk for sk in self.registry.select(f"{user_text}\n{answer}", 12 if lean else 18)
+                             if sk.name not in known]
+                    for sk in extra:
+                        tools.append(sk.schema())
+                        known.add(sk.name)
+                    activity.info("turn: reply did part and said a tool was missing; retrying with %d more tools",
+                                  len(extra))
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: you did part of the request, then said you have no tool for "
+                        "the rest. More tools are offered now" + (f" ({', '.join(sk.name for sk in extra)})" if extra
+                                                                   else "") + ". Do the REST of what they asked NOW "
+                        "with them, using what the earlier tools returned (don't redo finished steps), then say in "
+                        "plain words what is done. Only if none of the offered tools can do it: say exactly which "
+                        "ability is missing and offer to add it with create_skill. Never send the user off to do it.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…finishing the rest now.\n\n")
+                    answer = None
+                    step += 1
+                    limit = max(limit, step + 3)             # room to finish, however many steps the first part took
                     continue
                 if not nudged and (promises_retry(answer) or not used and not new_rule and (
                         not answer.strip() or says_cant(answer) or promises_without_doing(answer)

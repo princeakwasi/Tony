@@ -645,9 +645,19 @@ class BlogExportDrafts(Skill):
 
 class BlogDraftPost(Skill):
     name = "blog_draft_post"
-    description = ("Research a news topic from several outlets and write an original, sourced blog post draft (title, body, labels, "
-                   "social teaser) with a copy-check against the sources. Saves a draft for the user to review and approve.")
-    keywords = "blog draft write post article news story blogger"
+    description = ("Turn a news story into a blog post, start to finish: searches the news on the topic itself (no "
+                   "separate search needed), reads several outlets, writes an original, sourced post (title, body, "
+                   "labels, social teaser) with a copy-check, then SAVES it as a text file in the Blogger folder AND "
+                   "into Blogger as a private draft (synced; never published). Use for 'search the news on X and save "
+                   "it to the Blogger folder / sync it to Blogger', 'write a post about X'.")
+    keywords = ("blog draft write post article news story blogger search news save blogger folder sync blogger site "
+                "upload put in blogger")
+    # news + Blogger in one request, or 'save/sync it to the Blogger folder/site' after a search: only this tool can
+    # turn a story into a post (blog_files / blog_export_drafts / blog_sync_drafts move drafts that ALREADY exist)
+    triggers = (r"\b(news|story|stories|article|headlines?)\b.{0,120}\b(blogger|blog)\b"
+                r"|\b(blogger|blog)\b.{0,60}\b(news|story|article)\b"
+                r"|\b(save|put|add|write|sync|upload|send|turn)\b.{0,25}\b(it|this|that|them|those|the (results?|news|"
+                r"search|story|stories|articles?))\b.{0,30}\b(to|in|into|on|as)\b.{0,12}\b(blogger|blog)\b")
     parameters = {
         "type": "object",
         "properties": {

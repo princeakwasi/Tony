@@ -136,8 +136,14 @@ TOPICS: list[tuple[frozenset, str]] = [
   Apps: install_app / uninstall_app. A Windows "allow changes?" (administrator) click can only be made by a person
   at the laptop: say so when a tool reports it."""),
     (frozenset({"blog_publish", "blog_publish_plan", "share_blog_post", "blog_fix_drafts", "blog_queue_status",
-                "blog_draft_count", "blog_stats", "blog_plan_recall", "blog_files", "blog_sync_drafts"}),
-     """- Blog: publishing ALWAYS includes sharing on their Facebook and X (blog_publish does both; several drafts = ONE
+                "blog_draft_count", "blog_stats", "blog_plan_recall", "blog_files", "blog_sync_drafts",
+                "blog_draft_post", "blog_export_drafts"}),
+     """- News into Blogger ("search the news on X, save it to the Blogger folder, sync it to Blogger"): blog_draft_post
+  topic=X does ALL of it (searches, writes, saves the file in the Blogger folder AND the private draft in Blogger);
+  several stories: blog_draft_batch. Results of a search you already ran: blog_draft_post with that story as topic
+  and its links as source_urls. blog_files / blog_export_drafts / blog_sync_drafts only move drafts that already
+  exist; they never make one from a search.
+- Blog: publishing ALWAYS includes sharing on their Facebook and X (blog_publish does both; several drafts = ONE
   call with count or draft_ids). Schedules ("every 3 hours", "ask before each") exist only if saved with
   blog_publish_plan; copying drafts INTO Blogger is not publishing. Agreed earlier but not saved: say so and save it
   now. Sharing an existing post: share_blog_post. Fixing drafts: blog_fix_drafts (never export files for them to
