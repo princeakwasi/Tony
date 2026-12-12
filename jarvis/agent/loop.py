@@ -411,6 +411,7 @@ class Agent:
         agent.smart_routing = bool(a.get("smart_routing", True))
         agent.smart_tools = bool(a.get("smart_tools", False))
         agent.obey_check = bool(a.get("obey_check", False))
+        agent.quick_lane = bool(a.get("quick_lane", False))
         agent.ask_when_unsure = bool(a.get("ask_when_unsure", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
@@ -580,7 +581,16 @@ class Agent:
         understood: dict = {"tools": [], "steps": [], "dont": [], "relates": "", "rule": "", "meaning": {}, "unclear": {}}
         track = getattr(self, "track_task", True)        # a background task doesn't replace the conversation's task
         active = tasks.load(self.memory) if track else None   # what they last told Tony to do (kept across restarts)
-        if getattr(self, "smart_tools", False) and not local_only:
+        quick = False                                    # a short plain question: ONE model call (see quick.py)
+        if getattr(self, "quick_lane", False):
+            from .quick import is_quick
+            said = next((m.get("content") or "" for m in reversed(self.history) if m.get("role") == "assistant"), None)
+            busy = bool(active) and time.time() - float(active.get("at", 0) or 0) <= tasks.INFER_AGE
+            quick = is_quick(user_text, task_in_progress=busy) and tasks.relation(
+                user_text, active, "new", " ".join(said.split()) if said is not None else None) == "new"
+            if quick:
+                activity.info("turn: quick question: no tool picker, no instruction check")
+        if getattr(self, "smart_tools", False) and not local_only and not quick:
             # word matching misses tools whose description uses other words than the user: a fast model reads the
             # whole tool list and names what this request needs. Only ever ADDS tools; any failure changes nothing.
             from .picker import understand
@@ -914,7 +924,7 @@ class Agent:
                     answer = None
                     step += 1
                     continue
-                if (checks_left > 0 and getattr(self, "obey_check", False) and not local_only
+                if (checks_left > 0 and getattr(self, "obey_check", False) and not local_only and not quick
                         and (understood["steps"] or used)):
                     # an independent look: is this what they told Tony to do? Sent back ONCE if a part is missing or
                     # he did something else. A failing checker answers 'done', so it can never block a reply.
@@ -1016,7 +1026,7 @@ class Agent:
                              "waited": round(getattr(self.router, "waited_total", 0.0) - wait0, 1),
                              "failovers": getattr(self.router, "failovers", 0) - fail0,
                              "prompt_tokens": len(system) // 4 + sum(len(str(m.get("content") or "")) for m in messages[1:]) // 4,
-                             "tools_offered": len(known)})
+                             "tools_offered": len(known), "quick": quick})
         try:
             from jarvis.speed import save_timing
             save_timing(self.memory, self.timings[-1])

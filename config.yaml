@@ -154,6 +154,8 @@ agent:
                                  # (the word-matching picker alone sometimes misses them, and Tony then says he can't)
   obey_check: true               # before replying, a second model compares what Tony did with what you told him;
                                  # a missed part or "did something else" is sent back to be done properly (once)
+  quick_lane: true               # a short plain question ("is my firewall on?") skips the tool picker and the check
+                                 # above: one model call, so it's answered in seconds (instructions keep both)
   ask_when_unsure: true          # a request with two clearly different readings, where the wrong one would cost
                                  # real work: ONE short question first (not when a lesson or your own words settle it)
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
