@@ -428,6 +428,13 @@ class TelegramBot:
     def handle_update(self, u: dict) -> None:
         if "callback_query" in u:
             return self._handle_callback(u["callback_query"])
+        if "edited_message" in u:   # a live location moving: kept up to date quietly; other edits are ignored
+            e = u["edited_message"] or {}
+            loc = e.get("location") or {}
+            if (loc and (e.get("chat") or {}).get("type") == "private"
+                    and self.authorized((e.get("from") or {}).get("id"))):
+                self._save_location(loc, e.get("edit_date") or e.get("date"))
+            return
         msg = u.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id")
         user_id = (msg.get("from") or {}).get("id")
@@ -462,6 +469,10 @@ class TelegramBot:
             elif user_id not in self._warned:
                 self._warned.add(user_id)
                 self.send(chat_id, "This is a private assistant. If it's yours, send /pair <code> with the code shown on your computer.")
+            return
+        if msg.get("location") and not msg.get("venue"):   # the user shared where they are (📎 > Location)
+            loc, sent = msg["location"], msg.get("date")
+            self.jobs.put((chat_id, lambda: self._location_in(chat_id, loc, sent)))
             return
         if not text.startswith("/") and self._stale(chat_id, msg, text):
             return
@@ -502,6 +513,35 @@ class TelegramBot:
         if self._while_busy(chat_id, text):
             return
         self.jobs.put((chat_id, lambda: self._agent_turn(chat_id, text)))
+
+    def _save_location(self, loc: dict, sent: float | None) -> bool:
+        from jarvis import location as whereabouts
+        try:
+            whereabouts.save_phone(float(loc["latitude"]), float(loc["longitude"]), float(sent or time.time()))
+            return True
+        except Exception:
+            log.exception("telegram: couldn't save a shared location")
+            return False
+
+    def _location_in(self, chat_id: int, loc: dict, sent: float | None) -> None:
+        """A location sent from the phone: kept for the weather (and 'where am I'), then the weather there."""
+        from jarvis import location as whereabouts
+        if not self._save_location(loc, sent):
+            self.send(chat_id, "I got your location but couldn't save it on the laptop. Try sending it again.")
+            return
+        lat, lon = float(loc["latitude"]), float(loc["longitude"])
+        place = whereabouts.place_name(lat, lon) or f"{lat:.4f}, {lon:.4f}"
+        hours = whereabouts.PHONE_FRESH // 3600
+        live = " I'll follow it while you share it live." if loc.get("live_period") else ""
+        reply = f"📍 Got it: you're in {place}. I'll use this for the weather for the next {hours} hours.{live}"
+        try:
+            from jarvis.skills import SkillContext
+            from jarvis.skills.weather import Weather
+            now = Weather(SkillContext(config=self.app.cfg)).run(days=1)
+            reply += "\n\n" + "\n".join(ln for ln in now.splitlines() if not ln.startswith("("))
+        except Exception as e:  # noqa: BLE001 - the location is saved either way
+            reply += f"\n\n(I couldn't get the weather there just now: {str(e)[:120]})"
+        self.send(chat_id, reply)
 
     def _stale(self, chat_id: int, msg: dict, text: str) -> bool:
         """A message that reaches Tony long after it was sent (the laptop was off or asleep, Tony wasn't running):
@@ -792,7 +832,7 @@ class TelegramBot:
     # ---- loops -------------------------------------------------------------------------------
     def poll_once(self, timeout: int = 30) -> int:
         updates = self.api.call("getUpdates", offset=self.offset or None, timeout=timeout,
-                                allowed_updates=["message", "callback_query"])
+                                allowed_updates=["message", "edited_message", "callback_query"])
         for u in updates:
             self.offset = max(self.offset, u["update_id"] + 1)
             try:

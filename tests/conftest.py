@@ -124,10 +124,18 @@ def _no_real_location_lookup():
     the guess clear this and fake the web replies."""
     import time
 
+    from jarvis import location
     from jarvis.skills import weather
     weather._GUESS.update(place="", at=time.time() + 10 ** 9)
+    saved = location.IS_WINDOWS
+    location.IS_WINDOWS = False             # never ask a real Windows for the laptop's location
+    location._LAPTOP.clear()
+    location._NAMES.clear()
     yield
     weather._GUESS.clear()
+    location.IS_WINDOWS = saved
+    location._LAPTOP.clear()
+    location._NAMES.clear()
 
 
 READ_ONLY_GIT = {"rev-parse", "status", "diff", "log", "show", "ls-files", "remote", "config", "branch", "rev-list",

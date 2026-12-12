@@ -46,11 +46,12 @@ def _sections(ctx, now: dt.datetime, news_count: int) -> dict[str, Callable[[], 
     end_of_day = now.replace(hour=23, minute=59, second=59)
 
     def weather():
-        if not (cfg.get("user", {}) or {}).get("location"):
+        from jarvis import location as whereabouts
+        if not ((cfg.get("user", {}) or {}).get("location") or whereabouts.here(cfg)):
             return None
         from jarvis.skills.weather import Weather
         out = Weather(ctx).run(days=1)
-        return "\n".join(out.splitlines()[:3])
+        return "\n".join([ln for ln in out.splitlines() if not ln.startswith("(")][:3])   # not the notes for the model
 
     def schedule_today():
         lines = [f"- {o['title']} " + ("(all day)" if o["all_day"] else f"at {o['occ_start']:%H:%M}")

@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any
 
+from jarvis import location as whereabouts
+
 from ._http import get_json
 from .base import Skill, SkillError
 
@@ -59,7 +61,8 @@ class Weather(Skill):
     parameters = {
         "type": "object",
         "properties": {
-            "location": {"type": "string", "description": "city or place; omit to use the user's home location"},
+            "location": {"type": "string", "description": "city or place; omit for where the user is right now "
+                                                          "(their phone's or the laptop's location, else their home)"},
             "days": {"type": "integer", "minimum": 1, "maximum": 7, "default": 3},
             "remember_as_home": {"type": "boolean", "default": False,
                                  "description": "true when the user says this is where they live / their home city: "
@@ -77,17 +80,24 @@ class Weather(Skill):
             note = f"(Saved {place_label(g)} as your home: I'll use it whenever you don't name a place.)"
         elif location:
             g = geocode(location)
+        elif (fix := whereabouts.here(self.ctx.config)) is not None:   # where the user is right now
+            name = whereabouts.place_name(fix["lat"], fix["lon"]) or f"your location ({fix['lat']:.2f}, {fix['lon']:.2f})"
+            g = {"name": name, "latitude": fix["lat"], "longitude": fix["lon"]}
+            note = f"(This is {whereabouts.describe(fix)}.)"
         elif home:
             g = geocode(home)
         else:
             guess = guess_location()
+            off = whereabouts.OFF_HINT + " " if whereabouts.laptop_problem() == "off" else ""
             if not guess:
-                raise SkillError("I don't know where you are yet: ask the user which city or town, then call weather "
-                                 "with that location and remember_as_home=true so it's remembered")
+                raise SkillError(off + "I don't know where you are yet: ask the user which city or town (or to send "
+                                 "their location on Telegram), then call weather with that location and "
+                                 "remember_as_home=true so it's remembered")
             g = geocode(guess)
-            note = (f"(I don't know your home yet, so this is for {place_label(g)}, guessed from your internet "
+            note = (f"(I don't know where you are, so this is for {place_label(g)}, guessed from your internet "
                     "connection. Say this in your answer, and ask the user to tell you their town if it's wrong: "
-                    "then call weather with it and remember_as_home=true.)")
+                    "then call weather with it and remember_as_home=true. They can also send their location on "
+                    "Telegram (paperclip > Location)." + (" " + off.strip() if off else "") + ")")
         out = self._forecast(g, days)
         return out + ("\n" + note if note else "")
 

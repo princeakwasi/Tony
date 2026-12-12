@@ -30,7 +30,9 @@ providers:
     api_key_env: OPENROUTER_API_KEY
 
 user:
-  location: ""                   # default city for weather, e.g. "Accra"
+  location: ""                   # home town for weather, e.g. "Accra" (Tony saves it when you tell him where you live)
+  use_device_location: true      # weather for where you are now: the location you send on Telegram, else the
+                                 # laptop's Windows location (Settings > Privacy & security > Location); false = off
   country: ""                    # ISO 2-letter code for public holidays, e.g. GH
   country_name: ""               # used to filter remote jobs open to you, e.g. "Ghana"
   region: ""                     # e.g. "Africa", "EMEA"
