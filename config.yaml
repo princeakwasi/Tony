@@ -19,6 +19,9 @@ providers:
   nvidia:                        # free, no card (build.nvidia.com); key starts nvapi-:  jarvis secret NVIDIA_API_KEY
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
+  deepseek:                      # PAID (no free tier; top up at platform.deepseek.com), used only if you add a key:
+    base_url: https://api.deepseek.com   #   jarvis secret DEEPSEEK_API_KEY   (the key starts sk-)
+    api_key_env: DEEPSEEK_API_KEY
   groq:
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
@@ -54,6 +57,9 @@ roles:
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: low}}   # low = fast replies; medium/high think longer
     # backups are ordered FASTEST FIRST (measured with `jarvis doctor`): a slow backup makes every answer slow
     - {provider: groq, model: openai/gpt-oss-20b, params: {reasoning_effort: low}}   # ~2 s; smaller Groq model, own allowance
+    - {provider: deepseek, model: deepseek-flash, params: {thinking: {type: disabled}}}   # paid, cheap: only when the
+                                 # free Groq models are busy (skipped without DEEPSEEK_API_KEY). Thinking stays off:
+                                 # DeepSeek's thinking mode needs its reasoning sent back with every tool step
     - {provider: mistral, model: mistral-small-latest}   # free tier with a large monthly allowance (needs MISTRAL_API_KEY)
     - {provider: nvidia, model: meta/llama-3.3-70b-instruct}   # free (needs NVIDIA_API_KEY)
     - {provider: openrouter, model: openrouter/free, params: {max_tokens: 2000}}   # ~2 s; OpenRouter's free router picks a
@@ -68,6 +74,8 @@ roles:
                                  # chosen automatically per message (agent.smart_routing); small talk stays on `chat`
     - {provider: groq, model: openai/gpt-oss-120b, params: {reasoning_effort: medium}}   # thinks longer than chat's "low"
     - {provider: gemini, model: gemini-3.5-flash}        # smartest Gemini (~20 free requests a day: kept for hard ones)
+    - {provider: deepseek, model: deepseek-v4-pro, params: {thinking: {type: disabled}}}   # paid, strongest DeepSeek
+                                 # (skipped without DEEPSEEK_API_KEY)
     - {provider: cerebras, model: gpt-oss-120b, params: {reasoning_effort: medium}}
     - {provider: nvidia, model: meta/llama-3.3-70b-instruct}
     - {provider: openrouter, model: meta-llama/llama-3.3-70b-instruct, params: {max_tokens: 3000}}
@@ -124,6 +132,7 @@ limits:
   cerebras: {rpm: 5}
   mistral: {rpm: 30}
   nvidia: {rpm: 30}
+  deepseek: {rpm: 30}            # DeepSeek sets no fixed limit; this just stops a runaway loop running up the bill
   groq: {rpm: 25, rpd: 900}
   gemini: {rpm: 10, rpd: 1200}
   openrouter: {rpm: 15, rpd: 180}

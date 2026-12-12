@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from jarvis import spill
 from jarvis.config import expand
 
 from .base import Skill, SkillError
@@ -90,7 +91,7 @@ class ReadFile(_FileSkill):
         if not p.is_file():
             raise SkillError(f"not a file: {p}")
         text = p.read_text(encoding="utf-8", errors="replace")
-        return text if len(text) <= MAX_READ else text[:MAX_READ] + f"\n... [truncated, {len(text)} chars total]"
+        return spill.clip(text)       # a long file: the start, and the rest kept for read_more
 
 
 class ListDir(_FileSkill):

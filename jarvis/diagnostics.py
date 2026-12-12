@@ -122,7 +122,7 @@ def _models(router) -> str:
 
 
 def _keys() -> str:
-    names = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "NVIDIA_API_KEY",
+    names = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "MISTRAL_API_KEY", "NVIDIA_API_KEY", "DEEPSEEK_API_KEY",
              "CEREBRAS_API_KEY", "TELEGRAM_BOT_TOKEN", "GITHUB_TOKEN", "HF_TOKEN", "FACEBOOK_PAGE_TOKEN"]
     return ", ".join(f"{n} is {'set' if os.environ.get(n) else 'missing'}" for n in names)
 

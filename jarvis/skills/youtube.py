@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+from jarvis import spill
+
 from .base import Skill, SkillError
 
 _ID = re.compile(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
@@ -61,7 +63,6 @@ class YouTubeTranscript(Skill):
             text = "\n".join(blocks)
         else:
             text = " ".join(s.text for s in snippets)
-        limit = 15000
         dur = _ts(snippets[-1].start) if snippets else "?"
         head = f"[video {vid}, ~{dur} long, {len(text)} chars]\n"
-        return head + (text if len(text) <= limit else text[:limit] + "\n... [transcript truncated]")
+        return head + spill.clip(text, spill.SHOW - len(head))     # a long video: the rest is kept for read_more

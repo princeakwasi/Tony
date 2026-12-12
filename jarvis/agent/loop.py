@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from jarvis import spill
 from jarvis.llm.client import AssistantMessage
 from jarvis.memory.extractor import extract_memory, summarise
 from jarvis.memory.store import MemoryStore
@@ -1002,6 +1003,9 @@ class Agent:
                 elif "call fix_problems" in str(result) and "fix_problems" not in known:
                     tools.append(self.registry.get("fix_problems").schema())     # so he can repair it right now
                     known.add("fix_problems")
+                if "read_more" not in known and spill.NOTE.search(str(result)) and self.registry.get("read_more"):
+                    tools.append(self.registry.get("read_more").schema())        # a long result: he can read on
+                    known.add("read_more")
                 result, reps = take_reports(result)
                 if reps:
                     reports += [r for r in reps if r not in reports]
@@ -1457,8 +1461,8 @@ class Agent:
             note = ""
         if note:
             result += f"\n\nTELL THE USER: {note}"
-        if len(result) > MAX_TOOL_RESULT:
-            result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
+        if len(result) > MAX_TOOL_RESULT:      # kept whole: the start and the end now, the rest through read_more
+            result = spill.clip(result, MAX_TOOL_RESULT - 500, tail=1500)
         seen[key] = result
         activity.info("tool %s: %s", name, "ok" if ok else " ".join(result.split())[:400])
         self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})

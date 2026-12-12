@@ -4,8 +4,10 @@ from __future__ import annotations
 import csv
 import io
 
+from jarvis import spill
+
 from .base import SkillError
-from .files import MAX_READ, _FileSkill
+from .files import _FileSkill
 
 
 def pdf_text(path, start: int, end: int) -> tuple[str, int]:
@@ -178,9 +180,7 @@ class ReadDocument(_FileSkill):
             raise
         except Exception as e:
             raise SkillError(f"couldn't read {p.name}: {e}") from e
-        if len(text) > MAX_READ:
-            text = text[:MAX_READ] + f"\n... [truncated at {MAX_READ} chars; request later pages/sections]"
-        return header + text
+        return header + spill.clip(text, spill.SHOW - len(header))   # a long document: the rest is kept for read_more
 
 
 def extract_text(path) -> str:

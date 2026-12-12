@@ -90,6 +90,8 @@ def guess_key_name(value: str) -> str | None:
                          ("github_pat_", "GITHUB_TOKEN"), ("ghp_", "GITHUB_TOKEN")):
         if v.startswith(prefix) and len(v) >= 20:
             return name
+    if _re.fullmatch(r"sk-[0-9a-f]{32}", v):      # DeepSeek: sk- and 32 small hex characters (OpenRouter's is sk-or-)
+        return "DEEPSEEK_API_KEY"
     return None
 
 
@@ -100,6 +102,7 @@ SECRET_SHAPES = [   # (setting name, what the key looks like)
     ("CEREBRAS_API_KEY", r"\bcsk-[A-Za-z0-9]{20,}"),
     ("HF_TOKEN", r"\bhf_[A-Za-z0-9]{25,}"),
     ("NVIDIA_API_KEY", r"\bnvapi-[A-Za-z0-9_-]{30,}"),
+    ("DEEPSEEK_API_KEY", r"\bsk-[0-9a-f]{32}(?![A-Za-z0-9_-])"),
     ("GITHUB_TOKEN", r"\bgithub_pat_[A-Za-z0-9_]{40,}|\bghp_[A-Za-z0-9]{30,}"),
     ("GEMINI_API_KEY", r"\bAIza[A-Za-z0-9_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}"),
     # Mistral keys have no prefix (32 letters/digits): only recognised next to the word "mistral"
@@ -133,7 +136,7 @@ def not_a_key(value: str) -> str | None:
     if len(v.split()) >= 4:
         return "that looks like a sentence, not a key"
     if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN", "CEREBRAS_API_KEY",
-                     "MISTRAL_API_KEY", "NVIDIA_API_KEY", "JARVIS_EMAIL_PASSWORD"):
+                     "MISTRAL_API_KEY", "NVIDIA_API_KEY", "DEEPSEEK_API_KEY", "JARVIS_EMAIL_PASSWORD"):
         return "that's the name of the setting, not the key"
     return None
 

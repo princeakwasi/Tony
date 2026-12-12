@@ -5,6 +5,8 @@ import re
 import httpx
 from bs4 import BeautifulSoup
 
+from jarvis import spill
+
 from .base import Skill, SkillError
 
 UA = "Mozilla/5.0 (compatible; JarvisAssistant/0.1)"
@@ -208,7 +210,7 @@ class FetchPage(Skill):
             r.raise_for_status()
         except httpx.HTTPError as e:
             raise SkillError(f"fetch failed: {e}") from e
-        return html_to_text(r.text)[:max_chars]
+        return spill.clip(html_to_text(r.text), min(int(max_chars or 6000), spill.SHOW))   # the rest: read_more
 
 
 LOGIN_WALL = ("this page needs a sign-in, and fetch_page can't sign in. Don't ask the user for cookies, passwords or "
