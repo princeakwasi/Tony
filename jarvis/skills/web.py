@@ -23,6 +23,16 @@ class WebSearch(Skill):
     }
 
     def run(self, query: str, max_results: int = 5) -> str:
+        notes = []
+        for name, fn in keyed_backends():       # a search with your own key first (doesn't get rate-limited away)
+            try:
+                results = fn(query, max_results)
+            except Exception as e:              # noqa: BLE001 - the next search still gets its turn
+                notes.append(f"{name}: {str(e)[:100]}")
+                continue
+            if results:
+                return format_results(results)
+            notes.append(f"{name}: no results")
         try:
             from ddgs import DDGS
         except ImportError as e:
@@ -38,11 +48,78 @@ class WebSearch(Skill):
                 import time as _t
                 _t.sleep(1.5)
         if not results:
+            last = "; ".join(notes + ([last] if last else []))
             # a soft answer, NOT an ERROR: a rate-limited search isn't a crash, and ERROR makes the model loop
             return (f"I couldn't get web results for “{query}” just now (the free search service is busy or returned "
-                    f"nothing{': ' + last[:120] if last else ''}). Try again in a minute, or give me a source URL to "
-                    "read with fetch_page.")
-        return "\n\n".join(f"[{i+1}] {r.get('title','')}\n{r.get('href','')}\n{r.get('body','')}" for i, r in enumerate(results))
+                    f"nothing{': ' + last[:160] if last else ''}). Try again in a minute, or give me a source URL to "
+                    "read with fetch_page." + ("" if keyed_backends() else " (A Brave Search key would make searching "
+                    "reliable: jarvis secret BRAVE_API_KEY)"))
+        return format_results([{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
+                               for r in results])
+
+
+# ---- searches with the user's own key (as the Jarvis assistant does): Brave, then Firecrawl ----------------------
+BRAVE_URL = "https://api.search.brave.com/res/v1/web/search"
+FIRECRAWL_URL = "https://api.firecrawl.dev/v2/search"
+KEY_NAMES = ("BRAVE_API_KEY", "FIRECRAWL_API_KEY")
+# The user's Jarvis assistant may already hold these keys in its .env: only these two names are ever read from it.
+JARVIS_ENVS = ("~/jarvis/.env", "~/Jarvis/.env", "~/Desktop/jarvis/.env", "~/Desktop/Jarvis/.env",
+               "~/Documents/jarvis/.env", "~/Documents/Jarvis/.env", "~/Documents/GitHub/jarvis/.env",
+               "~/Documents/GitHub/Jarvis/.env")
+
+
+def search_key(name: str) -> str:
+    """NAME from Tony's own secrets (jarvis secret NAME), else from the Jarvis assistant's .env."""
+    import os
+    from pathlib import Path
+    val = (os.environ.get(name) or "").strip()
+    if val or name not in KEY_NAMES:
+        return val
+    for place in JARVIS_ENVS:
+        try:
+            path = Path(place).expanduser()
+            if not path.is_file():
+                continue
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                k, sep, v = line.strip().removeprefix("export ").partition("=")
+                if sep and k.strip() == name:
+                    v = v.strip().strip('"').strip("'")
+                    if v:
+                        return v
+        except OSError:
+            continue
+    return ""
+
+
+def _brave(query: str, n: int) -> list[dict]:
+    r = httpx.get(BRAVE_URL, params={"q": query, "count": n}, timeout=15,
+                  headers={"X-Subscription-Token": search_key("BRAVE_API_KEY"), "Accept": "application/json"})
+    if r.status_code != 200:
+        raise SkillError(f"Brave Search answered HTTP {r.status_code}")
+    return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": BeautifulSoup(i.get("description", ""),
+             "html.parser").get_text()} for i in ((r.json().get("web") or {}).get("results") or [])[:n]]
+
+
+def _firecrawl(query: str, n: int) -> list[dict]:
+    r = httpx.post(FIRECRAWL_URL, json={"query": query, "limit": n}, timeout=20,
+                   headers={"Authorization": f"Bearer {search_key('FIRECRAWL_API_KEY')}"})
+    if r.status_code != 200:
+        raise SkillError(f"Firecrawl answered HTTP {r.status_code}")
+    items = r.json().get("data") or []
+    if isinstance(items, dict):
+        items = items.get("web") or []
+    return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": i.get("description", "")}
+            for i in items[:n]]
+
+
+def keyed_backends() -> list[tuple]:
+    return [(name, fn) for name, key, fn in (("Brave", "BRAVE_API_KEY", _brave), ("Firecrawl", "FIRECRAWL_API_KEY",
+                                                                                    _firecrawl)) if search_key(key)]
+
+
+def format_results(results: list[dict]) -> str:
+    return "\n\n".join(f"[{i+1}] {r.get('title','')}\n{r.get('url','')}\n{r.get('snippet','')}"
+                       for i, r in enumerate(results))
 
 
 class FetchPage(Skill):

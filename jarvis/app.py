@@ -34,6 +34,8 @@ def build_app(config_path=None, *, offline: bool = False, confirm=None, on_event
     cache = None if mem_path == ":memory:" else str(Path(mem_path).expanduser().with_name("embed_cache.db"))
     embedder = Embedder(build_embedder(cfg), cache_path=cache)
     memory = MemoryStore(db_path or cfg["memory"]["db_path"], embedder)
+    from jarvis import speech
+    speech.set_hints(lambda: speech.memory_hints(memory))   # contacts' names etc. help Whisper spell what it hears
     ctx = SkillContext(config=cfg, memory=memory, router=router, ask=ask)
     registry = SkillRegistry.discover(ctx, embedder)
     ctx.registry = registry  # shared dataclass: now every skill can register/remove skills at runtime

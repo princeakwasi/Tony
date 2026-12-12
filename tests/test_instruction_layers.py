@@ -36,8 +36,9 @@ def system_of(llm, i=0):
 
 def test_a_saved_rule_is_in_front_of_tony_on_an_unrelated_request(memory, embedder):
     rules.add(memory, "never close any window unless I ask")
-    agent, llm, _, _ = _agent(memory, embedder, ["It's sunny, Sir."], smart=False)
-    agent.run("what is the weather like in Accra today")
+    agent, llm, _, _ = _agent(memory, embedder, ["Why did the cat sit on the laptop? To keep an eye on the mouse, Sir."],
+                              smart=False)
+    agent.run("tell me a joke about cats")
     assert "STANDING RULES" in system_of(llm) and "never close any window unless I ask" in system_of(llm)
 
 

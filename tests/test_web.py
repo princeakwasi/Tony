@@ -332,7 +332,7 @@ def test_live_transcription_fails_fast_and_tries_the_backup_model(monkeypatch):
     class Transcriptions:
         def create(self, model, file, **kw):
             tried.append(model)
-            if model == "whisper-large-v3-turbo":
+            if model == "whisper-large-v3":
                 raise RuntimeError("Error code: 429 - rate limit reached")
             return types.SimpleNamespace(text="what's the weather")
 
@@ -344,7 +344,7 @@ def test_live_transcription_fails_fast_and_tries_the_backup_model(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "x")
     cfg = {"providers": {"groq": {"base_url": "u", "api_key_env": "GROQ_API_KEY"}}}
     assert speech.transcribe(b"a", "v.webm", cfg, timeout=15, allow_local=False) == "what's the weather"
-    assert tried == ["whisper-large-v3-turbo", "whisper-large-v3"]
+    assert tried == ["whisper-large-v3", "whisper-large-v3-turbo"]   # the full model (accents) first
 
     class Down(Transcriptions):
         def create(self, model, file, **kw):

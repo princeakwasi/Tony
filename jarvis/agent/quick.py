@@ -33,7 +33,32 @@ SEVERAL = re.compile(r"\b(and then|after that|then also|as well|also|plus)\b|;|\
 # recognises such a follow-up by its meaning, so these keep the full path then
 REFERS_BACK = re.compile(r"\b(it|that|this|these|those|them|there|done|finished|work(ed|ing|s)?|again|same|yet|"
                          r"still|so far)\b", re.I)
+# asks about something that changes (news, prices, scores, who holds an office, today's numbers): never answered from
+# the model's memory, which is months old. Like Jarvis's "grounded" requests: a tool looks it up first.
+FRESH = re.compile(
+    r"\b(today|today's|tonight|yesterday|tomorrow|this (week|weekend|month|year|morning|evening)|last (night|week|"
+    r"month)|right now|now|currently|current|latest|recent(ly)?|newest|breaking|news|headlines?|live|scores?|won|"
+    r"winners?|results?|price|prices|cost|rates?|exchange|dollar|cedi|stocks?|shares|bitcoin|crypto|weather|forecast|"
+    r"rain|temperature|president|prime minister|minister|governor|ceo|mayor|king|election|trending|happening|"
+    r"released|update|still alive|open now)\b", re.I)
+# the date and time come with every request, so these need no lookup
+OWN_CLOCK = re.compile(r"^\W*(what('s| is)? (the )?(time|date|day)( is it)?( now| today)?|what day is (it|today)|"
+                       r"(what is )?today's date|what time is it( now)?)\W*$", re.I)
 ADDRESS = re.compile(r"https?://|www\.|\b[\w-]+\.(com|org|net|io|gh|co|uk|de|edu|gov|app|ai)\b|@\w", re.I)
+
+
+def fresh(user_text: str) -> bool:
+    """Asks about something current, so a tool must look it up (web_search, or the user's own tool for it)."""
+    t = " ".join((user_text or "").split())
+    if not t or not FRESH.search(t) or OWN_CLOCK.match(t) or ACTION.search(t):
+        return False                           # (an instruction or a statement: not asking to be told a fact)
+    try:
+        from jarvis import rules
+        if rules.CUE.search(t):                # "from now on…"
+            return False
+    except Exception:
+        pass
+    return bool(QUESTION.match(t) or t.endswith("?") or re.match(r"^\W*(latest|any) (news|update)", t, re.I))
 
 
 def is_quick(user_text: str, task_in_progress: bool = False) -> bool:
@@ -44,8 +69,8 @@ def is_quick(user_text: str, task_in_progress: bool = False) -> bool:
         return False
     if task_in_progress and REFERS_BACK.search(t):
         return False
-    if ACTION.search(t) or SEVERAL.search(t) or ADDRESS.search(t):
-        return False
+    if ACTION.search(t) or SEVERAL.search(t) or ADDRESS.search(t) or fresh(t):
+        return False                           # (a current fact: the full path, and it must be looked up)
     try:
         from jarvis import rules
         if rules.CUE.search(t):                    # "from now on…", "always…": a standing rule, not a question

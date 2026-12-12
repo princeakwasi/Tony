@@ -16,9 +16,8 @@ UNDERSTOOD = json.dumps({"tools": ["open_app"], "steps": ["open notepad", "open 
 
 
 @pytest.mark.parametrize("text", [
-    "is my firewall on?", "what's the time in London?", "who is the president of Ghana", "how many views today?",
-    "What is 12 times 7?", "hi", "thanks Tony", "explain how solar panels work", "tell me a joke",
-    "do I have any meetings tomorrow?"])
+    "is my firewall on?", "what's the time in London?", "What is 12 times 7?", "hi", "thanks Tony",
+    "explain how solar panels work", "tell me a joke", "what is the capital of France?", "what time is it?"])
 def test_plain_questions_take_the_quick_lane(text):
     assert is_quick(text)
 

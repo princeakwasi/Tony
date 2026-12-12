@@ -46,6 +46,7 @@ class Turn:
         self.event = threading.Event()
         self.response = None
         self.files: list[dict] = []      # files Tony handed the user in this reply (screenshots, documents)
+        self.partial = ""                # the reply so far, as Tony writes it (the page shows and speaks it live)
 
 
 # Files handed to the browser, by random id. Only these are ever served, never an arbitrary path.
@@ -278,7 +279,12 @@ class Dashboard:
         t0 = _t.monotonic()
         try:
             with self.app.lock:
-                turn.answer = self.app.agent.run(turn.message, progress=lambda m: setattr(turn, "progress", m))
+                live = None
+                if ((getattr(self.app, "cfg", None) or {}).get("dashboard") or {}).get("stream_replies", True):
+                    def live(chunk: str) -> None:            # the page shows it as it's written, and speaks
+                        turn.partial = turn.partial + (chunk or "")   # each finished sentence straight away
+                turn.answer = self.app.agent.run(turn.message, progress=lambda m: setattr(turn, "progress", m),
+                                                 **({"stream": live} if live else {}))
             turn.took = round(_t.monotonic() - t0, 1)
             role = getattr(self.app.agent, "last_role", "chat")
             tm = (list(getattr(self.app.agent, "timings", [])) or [{}])[-1]
@@ -299,6 +305,7 @@ class Dashboard:
         if not t:
             return None
         return {"status": t.status, "answer": t.answer, "pending": t.pending, "progress": getattr(t, "progress", ""),
+                "partial": getattr(t, "partial", "") if t.status in ("running", "awaiting") else "",
                 "files": getattr(t, "files", []),
                 "took": getattr(t, "took", None), "model": getattr(t, "model", ""), "parts": getattr(t, "parts", "")}
 

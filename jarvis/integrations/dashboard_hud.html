@@ -60,6 +60,9 @@
   .thread{max-height:30vh;overflow-y:auto;display:flex;flex-direction:column;gap:7px;margin-bottom:10px;text-transform:none;letter-spacing:0;}
   .msg{max-width:92%;padding:7px 11px;border:1px solid var(--edge);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;background:rgba(6,16,22,.6);}
   .msg.you{align-self:flex-end;border-color:var(--cyan2);color:#eafcff;}
+  .fixheard{margin-left:8px;font:inherit;font-size:11px;cursor:pointer;background:transparent;border:1px solid var(--cyan2);
+    border-radius:6px;color:#8fd8ea;padding:1px 6px;opacity:.75}
+  .fixheard:hover{opacity:1}
   .msg.trace{align-self:flex-start;border:none;color:var(--dim);font-size:10px;padding:0 2px;}
   .promptline{text-align:center;color:var(--dim);font-size:10px;margin-bottom:8px;}
   .bar{display:flex;align-items:center;gap:10px;border:1px solid var(--edge);border-radius:26px;padding:5px 6px 5px 8px;background:rgba(6,14,20,.7);}
@@ -226,12 +229,12 @@ function pickVoice(){const all=(window.speechSynthesis&&speechSynthesis.getVoice
     const hit=en.find(v=>v.name.toLowerCase().includes(w))||all.find(v=>v.name.toLowerCase().includes(w));if(hit)return hit;}
   return en.find(v=>MALE.test(v.name))||null;}
 function voiceLabel(){return PICKED?PICKED.replace(/^(Microsoft|Google)\s+/,"").split(/\s+Online|\s*\(|\s+-\s/)[0]:"";}
-function sayNow(text){if(!window.speechSynthesis)return;
+function sayNow(text,queued){if(!window.speechSynthesis)return;
   try{const u=new SpeechSynthesisUtterance(text);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
     u.pitch=Math.max(0.1,Math.min(2,vPitch()));u.rate=Math.max(0.5,Math.min(2,vRate()));
     u.onstart=()=>{if(typeof btDuck==="function")btDuck();};
     u.onerror=e=>{if(e&&e.error==="not-allowed"&&typeof needTap==="function"){PENDING_SAY=text;needTap();}};
-    speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}
+    if(!queued)speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}   // queued: after what's being said
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{const v=pickVoice();PICKED=v?v.name:null;if(typeof paint==="function")paint();if(typeof updateSpeakBtn==="function")updateSpeakBtn();};
 
 /* ---- voice picker: list the browser's voices, test them, choose one, tune depth and speed ---- */
@@ -404,7 +407,7 @@ function tapTalk(){
   if(recog){recog.stop();return;}
   recog=new SR();recog.lang="en-US";recog.interimResults=false;recog.maxAlternatives=1;
   $("mic").classList.add("live");$("prompt").textContent="Listening…";
-  recog.onresult=e=>{const t=e.results[0][0].transcript;$("input").value=t;sendMsg();};
+  recog.onresult=e=>{const t=e.results[0][0].transcript;$("input").value=t;FROM_VOICE=true;sendMsg();};
   recog.onerror=()=>{$("prompt").textContent="Didn't catch that.";};
   recog.onend=()=>{$("mic").classList.remove("live");recog=null;resetPrompt();};
   recog.start();
@@ -417,7 +420,7 @@ function startWake(){
   const name=($("prompt").dataset.name||"TONY").toLowerCase();
   wakeRecog.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim().toLowerCase();
     const m=t.match(new RegExp("(?:hey |ok )?"+name+"[,\\s]+(.*)"));
-    if(m&&m[1]){$("input").value=m[1];sendMsg();}};
+    if(m&&m[1]){$("input").value=m[1];FROM_VOICE=true;sendMsg();}};
   wakeRecog.onend=()=>{if(WAKE){try{wakeRecog.start();}catch(e){}}};  // keep listening
   try{wakeRecog.start();}catch(e){}
 }
@@ -482,7 +485,7 @@ async function pttSend(me){
   pttDone(me,text);}
 function pttDone(me,text){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
   text=(text||"").replace(/^\s*(thank you\.?|thanks for watching!?|you)\s*$/i,"").trim();   // Whisper's "silence" words
-  if(text){$("input").value=text;sendMsg();}
+  if(text){$("input").value=text;FROM_VOICE=true;sendMsg();}
   else if(me.err==="NotAllowedError"||me.err==="SecurityError")
     $("prompt").textContent="Microphone blocked — click the 🔒 in the address bar, allow the microphone, then press Ctrl+F5.";
   else if(me.err==="NotFoundError")$("prompt").textContent="No microphone found — plug one in or check Windows sound settings.";
@@ -517,8 +520,23 @@ function showDialog(p,turnId){
     const y=document.createElement("button");y.textContent="ALLOW";y.onclick=()=>respond(true);opts.append(n,y);}
   document.body.appendChild(wrap);const f=wrap.querySelector("#dlg-in");if(f)f.focus();return wrap;
 }
-async function pollTurn(id,think){let shown=null,said=false,last="",t0=Date.now();
+/* ---- the reply as Tony writes it: shown live, each finished sentence spoken straight away (like Jarvis) ---- */
+const SOURCES_LINE=/(^|\n)\s*[*_#]*\s*(sources?|references?)\s*[*_]*\s*:/i;
+function liveSpeaker(){return {upto:0,said:0,stop:false};}
+function speakLive(sp,text,final){   // -> speaks the finished sentences of `text` not yet said
+  if(!VOICE||!window.speechSynthesis||sp.stop)return;
+  const m=text.search(SOURCES_LINE);if(m>=0&&m<=sp.upto){sp.stop=true;return;}
+  const end=m>=0?m:text.length;let chunk=text.slice(sp.upto,end);
+  if(!final){const b=Math.max(chunk.lastIndexOf("\n"),...[". ","! ","? ",".\n","!\n","?\n"].map(x=>{const i=chunk.lastIndexOf(x);return i<0?-1:i+1;}));
+    if(b<=0)return;chunk=chunk.slice(0,b);}
+  sp.upto+=chunk.length;if(m>=0&&sp.upto>=m)sp.stop=true;
+  const c=speakable(chunk,Math.max(0,600-sp.said));if(!c||c==="The rest is on screen.")return;
+  sp.said+=c.length;sayNow(c,true);if(sp.said>=600)sp.stop=true;}
+async function pollTurn(id,think){let shown=null,said=false,last="",t0=Date.now(),bubble=null,seen="";const sp=liveSpeaker();
   while(true){const t=await (await fetch("/api/turn?id="+id)).json();
+    if(t.partial&&t.status!=="done"&&t.status!=="error"){   // the reply so far
+      if(!bubble){bubble=addMsg("","tony",true);said=true;}
+      seen=t.partial;bubble.textContent=t.partial;$("thread").scrollTop=$("thread").scrollHeight;speakLive(sp,t.partial,false);}
     if(think&&t.status==="running"){   // show what he's doing, and acknowledge once so it isn't silence
       const secs=Math.round((Date.now()-t0)/1000);
       if(t.progress&&t.progress!==last){last=t.progress;
@@ -526,14 +544,25 @@ async function pollTurn(id,think){let shown=null,said=false,last="",t0=Date.now(
       think.textContent=(t.progress?"⚙ "+t.progress+"…":"thinking…")+(secs>=4?"  ("+secs+"s)":"");}
     if(t.pending&&!shown)shown=showDialog(t.pending,id);
     if(!t.pending&&shown){shown.remove();shown=null;}
-    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();addMsg(t.answer,"tony");showFiles(t.files);
+    if(t.status==="done"||t.status==="error"){if(shown)shown.remove();
+      if(!bubble||!sp.upto){if(bubble)bubble.remove();addMsg(t.answer,"tony");}   // nothing said yet: as before
+      else{bubble.textContent=t.answer;
+        if(t.answer.startsWith(seen.slice(0,sp.upto)))speakLive(sp,t.answer,true);   // the rest of it
+        else{sp.stop=true;speak(t.answer);}}   // it changed on the way (he checked again): say the final answer
+      showFiles(t.files);
       if(t.took!=null)addMsg("⏱ "+t.took+" s"+(t.model?" · "+t.model.split("/").slice(-1)[0]:"")+(t.parts?" ("+t.parts+")":""),"trace");   // how long, which model, where the time went
       load();return;}
     await new Promise(r=>setTimeout(r,500));}}
+/* heard it wrong? a spoken message gets a ✏️ fix button: the words go back in the box to correct and send again */
+let FROM_VOICE=false;
+function fixButton(d,text){const b=document.createElement("button");b.className="fixheard";b.textContent="✏️ fix";
+  b.title="Heard it wrong? Correct it and press Enter to send it again";
+  b.onclick=()=>{const i=$("input");i.value=text;i.focus();i.select();};d.appendChild(b);}
 async function sendMsg(){
-  const msg=$("input").value.trim();if(!msg)return;
+  const msg=$("input").value.trim();const spoken=FROM_VOICE;FROM_VOICE=false;if(!msg)return;
   $("input").value="";$("send").disabled=true;
-  addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|nvapi-|ghp_|github_pat_|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
+  const mine=addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|nvapi-|ghp_|github_pat_|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
+  if(spoken)fixButton(mine,msg);
   const think=addMsg("on it…","trace");
   try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
     if(r.turn_id)await pollTurn(r.turn_id,think);else addMsg(r.error||"error","trace");think.remove();

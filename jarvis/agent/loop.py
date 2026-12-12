@@ -412,6 +412,7 @@ class Agent:
         agent.smart_tools = bool(a.get("smart_tools", False))
         agent.obey_check = bool(a.get("obey_check", False))
         agent.quick_lane = bool(a.get("quick_lane", False))
+        agent.fresh_facts = bool(a.get("fresh_facts", True))
         agent.ask_when_unsure = bool(a.get("ask_when_unsure", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
         ss = cfg.get("selfstudy") or {}
@@ -924,6 +925,29 @@ class Agent:
                     answer = None
                     step += 1
                     continue
+                if not nudged and not used and not local_only and getattr(self, "fresh_facts", True):
+                    from .quick import fresh
+                    if fresh(user_text):
+                        # a current fact answered from the model's memory (months old): look it up first, like
+                        # Jarvis's "grounded" requests, then answer only from what the tool returned
+                        nudged = True
+                        for name in ("web_search", "fetch_page"):
+                            sk = self.registry.get(name)
+                            if sk is not None and name not in known:
+                                tools.append(sk.schema())
+                                known.add(name)
+                        activity.info("turn: a current fact answered without looking it up; sent back to look it up")
+                        messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                            "(System note, not from the user: this asks about something that changes over time, and "
+                            "you answered without a tool. Your memory of it is months old. Look it up NOW: the user's "
+                            "own tool for it if one is offered (their blog, email, calendar, weather...), otherwise "
+                            "web_search. Then answer only from what it returns (with the Sources list for a web "
+                            "search). If nothing comes back, say you couldn't check it rather than guessing.)")}]
+                        if gate and gate.emitted:
+                            stream("\n\n…let me check the latest on that.\n\n")
+                        answer = None
+                        step += 1
+                        continue
                 if (checks_left > 0 and getattr(self, "obey_check", False) and not local_only and not quick
                         and (understood["steps"] or used)):
                     # an independent look: is this what they told Tony to do? Sent back ONCE if a part is missing or

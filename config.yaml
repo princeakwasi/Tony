@@ -156,6 +156,8 @@ agent:
                                  # a missed part or "did something else" is sent back to be done properly (once)
   quick_lane: true               # a short plain question ("is my firewall on?") skips the tool picker and the check
                                  # above: one model call, so it's answered in seconds (instructions keep both)
+  fresh_facts: true              # a question about something current (news, prices, scores, today's numbers) answered
+                                 # with no tool is sent back once to look it up first (never from memory)
   ask_when_unsure: true          # a request with two clearly different readings, where the wrong one would cost
                                  # real work: ONE short question first (not when a lesson or your own words settle it)
   resume_hours: 12               # after a restart, carry on a conversation from the last N hours (0 = start blank)
@@ -356,10 +358,12 @@ telegram:                        # `jarvis telegram` or `jarvis --telegram`; tok
 
 speech:                          # voice notes -> text
   provider: groq                 # any OpenAI-compatible provider with an audio endpoint
-  model: whisper-large-v3-turbo
+  model: whisper-large-v3        # the full model: more accurate on accents than the faster "turbo"
+  backup_models: [whisper-large-v3-turbo]   # used when the full one is busy or at its limit
   local_model: base              # offline fallback if `pip install faster-whisper`
   language: en                   # "en" stops Whisper guessing another language; null = auto-detect
-  prompt: "Tony, Akwasi, Kumasi, Accra, Ghana, Blogger, AdSense"   # names to spell right (add your own)
+  prompt: "Tony, Akwasi, Kumasi, Accra, Ghana, Blogger, AdSense"   # names to spell right (add your own; your
+                                 # contacts' names and the phrases you've taught Tony are added by themselves)
 
 browser:                         # the browser Tony can operate
   enabled: true

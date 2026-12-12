@@ -72,6 +72,19 @@ def _no_real_desktop(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_speech_hints(monkeypatch):
+    monkeypatch.setattr("jarvis.speech._HINTS", None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_search_keys(monkeypatch):
+    """Tests never use a real Brave/Firecrawl key (from the environment or a Jarvis .env)."""
+    monkeypatch.setattr("jarvis.skills.web.JARVIS_ENVS", ())
+    for name in ("BRAVE_API_KEY", "FIRECRAWL_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_log_file(tmp_path, monkeypatch):
     monkeypatch.setenv("JARVIS_LOG_FILE", str(tmp_path / "tony.log"))
 
