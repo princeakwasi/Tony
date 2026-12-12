@@ -516,6 +516,8 @@ def _telegram() -> list[Problem]:
     if bot is None:
         return [Problem("telegram.down", "Telegram", "the Telegram link isn't running",
                         you="restart me (say 'restart yourself' on the dashboard, or close and open Tony)")]
+    if not getattr(bot, "_running", False) and tg.other_owner(getattr(bot, "state_path", tg.Path("~/.jarvis/telegram.json"))):
+        return []   # Tony's other window on this computer listens to it: a second listener would cut it off
     if not getattr(bot, "_running", False):
         def apply() -> str:
             bot.start()

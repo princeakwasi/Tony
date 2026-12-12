@@ -22,6 +22,7 @@ IS_WINDOWS = os.name == "nt"
 # Windows Location through .NET's GeoCoordinateWatcher (part of Windows PowerShell 5.1: nothing to install). It
 # prints one line: "OK <lat> <lon> <accuracy in metres>", "DENIED" (location is off for desktop apps) or "UNKNOWN".
 PS_SCRIPT = r"""
+$ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Device
 $w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::High)
 $null = $w.TryStart($false, [TimeSpan]::FromSeconds(10))

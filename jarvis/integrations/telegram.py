@@ -301,6 +301,9 @@ class TelegramBot:
         self._stop = threading.Event()
         self._warned: set[int] = set()
         self._running = False
+        self._threads: list[threading.Thread] = []
+        self._start_lock = threading.Lock()
+        self._conflicts: list[float] = []   # when getUpdates was cut off by another reader of this bot
         global CURRENT
         CURRENT = self
 
@@ -865,33 +868,77 @@ class TelegramBot:
         return {"running": self._running, "username": self.username, "pair_code": self.pair_code,
                 "paired": len(self.chats()), "error": self.last_error}
 
+    CONFLICT_WINDOW = 600     # seconds: several cut-offs within this = something else really reads this bot
+    CONFLICTS_TO_REPORT = 4
+
     def start(self) -> None:
-        self._running = True
-        try:
-            self.status()
-            self._save()   # other Tony windows can read the code and see this one owns the bot
-        except Exception:
-            pass
+        """Start listening. Safe to call again: while it's already listening nothing more starts (two listeners on
+        one bot cut each other off: "Conflict: terminated by other getUpdates request")."""
+        with self._start_lock:
+            if any(t.is_alive() for t in self._threads):
+                self._running = True
+                return
+            other = other_owner(self.state_path)
+            if other:   # another Tony on this computer already listens: two would cut each other off
+                self.last_error = f"Telegram is handled by Tony's other window (process {other}) on this computer"
+                log.warning("telegram: not listening here: %s", self.last_error)
+                return
+            self._stop.clear()
+            self._running = True
+            try:
+                self.status()
+                self._save()   # other Tony windows can read the code and see this one owns the bot
+            except Exception:
+                pass
+            self._threads = [threading.Thread(target=self._poller, daemon=True, name="telegram-poll"),
+                             threading.Thread(target=self._worker, daemon=True, name="telegram-worker")]
+            for t in self._threads:
+                t.start()
 
-        def poller():
-            backoff = 1
-            while not self._stop.is_set():
-                try:
-                    self.poll_once()
-                    backoff = 1
+    def _poller(self) -> None:
+        backoff = 1
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+                backoff = 1
+                if not self._conflicting():
                     self.last_error = ""
-                except Exception as e:
-                    self.last_error = str(e)
-                    log.warning("telegram polling error: %s (retrying in %ss)", e, backoff)
-                    self._stop.wait(backoff)
-                    backoff = min(backoff * 2, 60)
+            except Exception as e:
+                if "terminated by other getupdates" in str(e).lower() or "conflict" in str(e).lower():
+                    self._conflict(str(e))
+                    self._stop.wait(2)     # usually a moment's overlap (a restart): just carry on
+                    continue
+                self.last_error = str(e)
+                log.warning("telegram polling error: %s (retrying in %ss)", e, backoff)
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 60)
 
-        def worker():
-            while not self._stop.is_set():
-                self.work_once()
+    def _worker(self) -> None:
+        while not self._stop.is_set():
+            self.work_once()
 
-        threading.Thread(target=poller, daemon=True, name="telegram-poll").start()
-        threading.Thread(target=worker, daemon=True, name="telegram-worker").start()
+    def _conflicting(self) -> bool:
+        now = time.time()
+        self._conflicts = [t for t in self._conflicts if now - t < self.CONFLICT_WINDOW]
+        return len(self._conflicts) >= self.CONFLICTS_TO_REPORT
+
+    def _conflict(self, err: str) -> None:
+        """Another program asked Telegram for this bot's messages. Once is a restart overlapping; again and again means
+        something else really reads them (and may get messages meant for me): say what it is and what fixes it."""
+        self._conflicts.append(time.time())
+        log.info("telegram: %s", err)
+        if not self._conflicting():
+            return
+        other = other_owner(self.state_path)
+        if other:
+            self.last_error = (f"Tony's other window (process {other}) on this computer is also reading my Telegram "
+                               "messages; close that window")
+        else:
+            self.last_error = ("another program is reading my Telegram messages with the same bot token (Tony on "
+                               "another computer, or an old copy), so some messages may go to it instead of me. If you "
+                               "don't know what it is, get a new token: in Telegram open @BotFather, send /revoke, pick "
+                               "your bot, and paste the new token to me")
+        log.warning("telegram: %s", self.last_error)
 
     def stop(self) -> None:
         self._stop.set()
@@ -900,6 +947,23 @@ class TelegramBot:
             self._save()
         except Exception:
             pass
+
+
+def other_owner(state_path: str | Path = "~/.jarvis/telegram.json") -> int:
+    """The process id of another Tony on this computer that is listening to the bot, or 0."""
+    try:
+        pid = int(read_state(str(state_path)).get("pid") or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not pid or pid == os.getpid():
+        return 0
+    try:
+        import psutil
+        proc = psutil.Process(pid)
+        cmd = " ".join(proc.cmdline()).lower()
+    except Exception:   # gone (or not ours to look at): nobody else is listening
+        return 0
+    return pid if "jarvis" in cmd and "python" in cmd else 0
 
 
 def from_env(app, **kw) -> TelegramBot:

@@ -171,12 +171,18 @@ def _telegram(app) -> list[Problem]:
 
 def _run_ps(script: str, run=None, timeout: float = 25) -> str:
     if run is not None:
-        return run(script)
-    if not WIN:
+        out = run(script) or ""
+    elif not WIN:
         return ""
-    from jarvis.integrations.control import run_command
-    code, out = run_command(script, "powershell", timeout)
-    return out if code == 0 else ""
+    else:
+        from jarvis.integrations.control import run_command
+        code, out = run_command(script, "powershell", timeout)
+        if code != 0:
+            return ""
+    return re.split(r"(?m)^\[errors\]$", out, maxsplit=1)[0].strip()   # the answer only, never the error stream
+
+
+FIREWALL_PROFILES = ("Domain", "Private", "Public")
 
 
 def _laptop(app, run=None) -> list[Problem]:
@@ -184,9 +190,10 @@ def _laptop(app, run=None) -> list[Problem]:
         return []
     out: list[Problem] = []
     fw = _run_ps("(Get-NetFirewallProfile | Where-Object Enabled -eq 'False').Name -join ','", run)
-    if fw and fw.strip():
+    off = [n for n in FIREWALL_PROFILES if n.lower() in {w.lower() for w in re.split(r"[\s,]+", fw or "")}]
+    if off:   # only real profile names count: anything else (a note, an error) is no evidence it's off
         out.append(Problem("sec.firewall_off", "Laptop",
-                           f"Windows Firewall is OFF for: {fw.strip()}",
+                           f"Windows Firewall is OFF for: {', '.join(off)}",
                            you="turn it on: Windows Security → Firewall & network protection, or run (as admin) "
                                "Set-NetFirewallProfile -Enabled True", quiet_days=14))
     enc = _run_ps("(Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus", run)

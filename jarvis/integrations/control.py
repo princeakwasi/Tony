@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import subprocess
 import tempfile
 import time
@@ -43,7 +44,10 @@ def shell_cmd(command: str, shell: str) -> list[str] | str:
         exe = "powershell" if WIN else ("pwsh" if __import__("shutil").which("pwsh") else "sh")
         if exe == "sh":
             return ["sh", "-c", command]
-        script = "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}\n" + command
+        # no progress bars: with the output captured, PowerShell writes them to the error stream as CLIXML
+        # ("#< CLIXML ... Preparing modules for first use"), which read like an error or a result
+        script = ("$ProgressPreference = 'SilentlyContinue'\n"
+                  "try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}\n" + command)
         return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
                 _encoded(script)]
     if WIN:
@@ -101,6 +105,21 @@ def _lines_as_script(command: str, shell: str, folder: Path) -> str:
     return f'call "{bat}"'
 
 
+def clixml_text(text: str) -> str:
+    """PowerShell's error stream as plain text. With the output captured it arrives as '#< CLIXML <Objs ...>': the real
+    errors are its <S S="Error"> parts; progress notes ('Preparing modules for first use.') aren't errors at all."""
+    if not text or "#< CLIXML" not in text:
+        return text
+    import html
+    head, _, rest = text.partition("#< CLIXML")
+    parts = []
+    for m in re.finditer(r'<S S="(?:Error|Warning)">(.*?)</S>', rest, re.S):
+        piece = re.sub(r"_x([0-9A-Fa-f]{4})_", lambda x: chr(int(x.group(1), 16)), m.group(1))
+        parts.append(html.unescape(piece))
+    tail = re.sub(r"<Objs.*?</Objs>", "", rest, flags=re.S).strip()
+    return "\n".join(x for x in (head.strip(), "".join(parts).strip(), tail) if x).strip()
+
+
 def _decode(data: bytes, shell: str) -> str:
     if not data:
         return ""
@@ -152,7 +171,8 @@ def _run(command: str, shell: str, timeout: float, cwd: str | None, runner) -> t
     where = cwd or str(Path.home())
     if runner is not None:                               # tests bring a subprocess.run of their own
         p = runner(args, capture_output=True, text=True, timeout=timeout, cwd=where, errors="replace")
-        return p.returncode, ((p.stdout or "") + (f"\n[errors]\n{p.stderr}" if p.stderr else "")).strip()
+        errors = clixml_text(p.stderr or "").strip()
+        return p.returncode, ((p.stdout or "") + (f"\n[errors]\n{errors}" if errors else "")).strip()
     kw = {"creationflags": 0x08000000} if WIN else {"start_new_session": True}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
@@ -171,7 +191,7 @@ def _run(command: str, shell: str, timeout: float, cwd: str | None, runner) -> t
                 pass
         out.seek(0)
         err.seek(0)
-        text, errors = _decode(out.read(), shell).strip(), _decode(err.read(), shell).strip()
+        text, errors = _decode(out.read(), shell).strip(), clixml_text(_decode(err.read(), shell)).strip()
     if late:
         return 124, (text + (f"\n{errors}" if errors else "") + f"\n(still running after {timeout:.0f} seconds, so I "
                      "stopped it. For a long job, run it again with a longer timeout (up to 30 minutes), or visible "

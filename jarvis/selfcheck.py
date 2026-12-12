@@ -83,6 +83,8 @@ def _telegram() -> list[Item]:
         return []
     from jarvis.integrations import telegram as tg
     bot = tg.CURRENT
+    if bot is not None and not bot._running and tg.other_owner(bot.state_path):
+        return [("OK", "Telegram", "connected in Tony's other window")]
     if bot is None or not bot._running:
         return [("WARN", "Telegram", "the Telegram link isn't running in this window")]
     if bot.last_error:
