@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -1118,7 +1119,7 @@ class Agent:
                     "App Secret and that token). Then run  jarvis doctor  to check.")
         found = find_secret(user_text)
         if not found:
-            return None
+            return self._email_address_reply(user_text)
         name, value = found
         try:
             path = set_env_value(name, value)
@@ -1127,6 +1128,8 @@ class Agent:
         activity.info("saved a pasted secret as %s (value not logged)", name)
         note = "I haven't kept your message in my memory or sent it to any AI model."
         self.memory.add_message(self.session_id, "user", f"(pasted a key for {name}; value not stored)")
+        if name == "JARVIS_EMAIL_PASSWORD":
+            return self._email_ready(user_text, f"Saved your Gmail app password in {path}. {note}")
         try:   # start using it now: rebuild the model chains with the new key
             app = getattr(next(iter(self.registry.skills.values())).ctx, "app", None)
             if app is not None and not name.startswith(("TELEGRAM", "HF_")):
@@ -1138,6 +1141,65 @@ class Agent:
         except Exception:
             log.exception("couldn't reload models after saving a key")
         return f"Saved your {name} in {path}. {note} Restart me to start using it."
+
+    _EMAIL = re.compile(r"(?<![\w.+-])([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
+
+    def _skill_config(self) -> dict:
+        ctx = getattr(next(iter(self.registry.skills.values()), None), "ctx", None)
+        cfg = getattr(ctx, "config", None)
+        return cfg if isinstance(cfg, dict) else {}
+
+    def _email_ready(self, user_text: str, said: str) -> str:
+        """After the app password is saved: take the Gmail address from the same message (or ask for it next), then
+        check that Gmail lets me in, so a wrong password shows up now rather than the next time email is wanted."""
+        import json as _json
+
+        from jarvis.config import set_user_setting
+        cfg = self._skill_config()
+        email_cfg = cfg.setdefault("email", {}) if cfg else {}
+        m = self._EMAIL.search(user_text or "")
+        if m:
+            email_cfg["address"] = m.group(1)
+            try:
+                set_user_setting("email.address", _json.dumps(m.group(1)))
+            except Exception as e:
+                return f"{said} I couldn't save the address {m.group(1)}: {e}"
+            said += f" Your email address is set to {m.group(1)}."
+        if not email_cfg.get("address"):
+            self._awaiting_email_address = time.time()
+            return said + " Now send me the Gmail address it belongs to (just the address) and email will work."
+        self._awaiting_email_address = 0
+        skill = self.registry.get("check_email")
+        if skill is None or not hasattr(skill, "imap"):
+            return said
+        try:
+            conn = skill.imap()
+            try:
+                conn.logout()
+            except Exception:
+                pass
+        except Exception as e:
+            reason = str(e)
+            for secret in filter(None, (os.environ.get(email_cfg.get("password_env", "JARVIS_EMAIL_PASSWORD")),)):
+                reason = reason.replace(secret, "[hidden]")
+            return (f"{said} But Gmail didn't let me in ({reason[:200]}). Check the address is right, and that the app "
+                    "password was made for that same Google account at myaccount.google.com/apppasswords (it needs "
+                    "2-Step Verification switched on), then paste a new one.")
+        return said + " I've checked: I can open your inbox now."
+
+    def _email_address_reply(self, user_text: str) -> str | None:
+        """The Gmail address sent right after I asked for it (once the app password was saved)."""
+        asked = getattr(self, "_awaiting_email_address", 0)
+        if not asked or time.time() - asked > 1800:
+            return None
+        m = self._EMAIL.search(user_text or "")
+        if not m or len((user_text or "").split()) > 12:
+            return None
+        self.memory.add_message(self.session_id, "user", user_text)
+        reply = self._email_ready(user_text, "Thanks.")
+        self.memory.add_message(self.session_id, "assistant", reply)
+        self.history += [{"role": "user", "content": user_text}, {"role": "assistant", "content": reply}]
+        return reply
 
     def _direct_answer(self, user_text: str) -> str | None:
         """Skills with a `direct` pattern (no arguments, not risky) answer matching requests themselves, so a small
@@ -1244,7 +1306,11 @@ class Agent:
         skill = self.registry.get(name)
         if skill is None:
             activity.info("tool %s: unknown tool (not offered or doesn't exist)", name)
-            return f"ERROR: unknown tool '{name}'."
+            like = self._tools_like(name)
+            return (f"ERROR: there is no tool called '{name}'." + (
+                f" Real tools that may do it: {', '.join(like)}. Call one of those (with its own arguments)"
+                if like else " Use one of the tools you were given") + ", or tell the user plainly you can't do it. "
+                "Never call a tool name you made up.")
         args, err = parse_arguments(raw_args)
         if err:
             activity.info("tool %s: unreadable arguments: %s", name, err)
@@ -1258,7 +1324,14 @@ class Agent:
         problems = self.registry.validate(name, args)
         if problems:
             activity.info("tool %s: invalid arguments: %s", name, "; ".join(problems)[:300])
-            return f"ERROR: invalid arguments for {name}: {'; '.join(problems)}. Fix them and call again."
+            if extra:   # a wrong argument name, not a missing value: say which names it does take
+                ask = f" It has no argument {', '.join(map(repr, extra))}; its arguments are: {', '.join(props) or 'none'}."
+            elif any("required property" in p for p in problems):
+                ask = (" If you don't know a required value (a place, a date, a name...), ask the user for it with "
+                       "ask_user instead of guessing.")
+            else:
+                ask = ""
+            return f"ERROR: invalid arguments for {name}: {'; '.join(problems)}. Fix them and call again.{ask}"
 
         if name == "ask_user" and asks_user_for_facts(str(args.get("question", ""))):
             activity.info("tool ask_user: blocked a question about facts a tool can check: %s", args.get("question"))
@@ -1324,11 +1397,47 @@ class Agent:
                               "task with my built-in tools instead, or offer to write a correct replacement.")
                 except Exception:
                     log.debug("couldn't quarantine %s", name, exc_info=True)
+        if not ok:
+            result = self._failed_again(key, result)
         if len(result) > MAX_TOOL_RESULT:
             result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
         seen[key] = result
         activity.info("tool %s: %s", name, "ok" if ok else " ".join(result.split())[:400])
         self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})
+        return result
+
+    def _tools_like(self, name: str, n: int = 3) -> list[str]:
+        """Real tools whose name or description is closest to a tool name the model made up."""
+        import difflib
+        try:
+            names = list(self.registry.skills)
+            like = difflib.get_close_matches(name, names, n=n, cutoff=0.55)
+            words = name.replace("_", " ").replace("-", " ")
+            scored = sorted(((self.registry.lexical_score(words, s), s.name) for s in self.registry.skills.values()),
+                            reverse=True)
+            like += [nm for sc, nm in scored[:n + 2] if sc > 0 and nm not in like]
+            return like[:n]
+        except Exception:
+            return []
+
+    def _failed_again(self, key: str, result: str, window: float = 1800) -> str:
+        """The same call failing the same way again (in a later message too): say so, so the model stops retrying
+        blindly and tells the user what's needed. It still ran: what was wrong may have been fixed meanwhile."""
+        past = getattr(self, "_recent_failures", None)
+        if past is None:
+            past = self._recent_failures = {}
+        now = time.time()
+        sig = re.sub(r"\d+", "#", " ".join(result.split()))[:160]
+        before = past.get(key)
+        past[key] = (sig, now)
+        if len(past) > 60:
+            for k in sorted(past, key=lambda k: past[k][1])[:len(past) - 60]:
+                del past[k]
+        if before and before[0] == sig and now - before[1] < window:
+            mins = max(1, round((now - before[1]) / 60))
+            return (result + f"\n(This exact call already failed the same way {mins} min ago. Running it again "
+                    "unchanged won't help: don't retry it. Tell the user plainly what's wrong and what would fix it, "
+                    "or do it another way.)")
         return result
 
     def _compact_history(self) -> None:

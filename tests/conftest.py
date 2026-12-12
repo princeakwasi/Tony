@@ -118,6 +118,18 @@ def _no_real_local_ai(monkeypatch):
     monkeypatch.setattr(la, "start", lambda cfg: False)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_location_lookup():
+    """Tests must not ask a real IP-location service where this machine is: by default it 'can't be told'. Tests of
+    the guess clear this and fake the web replies."""
+    import time
+
+    from jarvis.skills import weather
+    weather._GUESS.update(place="", at=time.time() + 10 ** 9)
+    yield
+    weather._GUESS.clear()
+
+
 READ_ONLY_GIT = {"rev-parse", "status", "diff", "log", "show", "ls-files", "remote", "config", "branch", "rev-list",
                  "merge-base", "describe", "cat-file", "fetch", "ls-remote", "symbolic-ref", "for-each-ref"}
 

@@ -11,6 +11,7 @@ import ast
 import importlib.util
 import inspect
 import logging
+import re
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, SchemaError
@@ -35,6 +36,52 @@ RISKY_MODULES = {"subprocess": "runs external programs", "socket": "raw network 
 
 def custom_dir(cfg: dict) -> Path:
     return expand(cfg.get("self_extend", {}).get("dir", "~/.jarvis/skills"))
+
+
+_JSON_WORDS = {"true": "True", "false": "False", "null": "None"}
+
+
+def normalize_skill_source(src: str) -> str:
+    """Fix the slips models make when they hand over a skill's code, before it's checked, shown or saved: a markdown
+    code fence around it, the whole program sent with its line breaks escaped as \\n, and JSON's true/false/null
+    inside the Python `parameters` dict (literal_eval and import would both reject them)."""
+    import io
+    import tokenize
+    code = src or ""
+    fenced = re.fullmatch(r"```[a-zA-Z0-9_+-]*\s*\n(.*?)\n?```", code.strip(), re.S)
+    if fenced:
+        code = fenced.group(1) + "\n"
+    try:
+        ast.parse(code)
+    except SyntaxError:
+        if "\n" not in code.strip() and "\\n" in code:      # one long line with escaped line breaks
+            unescaped = code.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
+            try:
+                ast.parse(unescaped)
+                code = unescaped
+            except SyntaxError:
+                pass
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    defined = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+    defined |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)}
+    defined |= {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    defined |= {(a.asname or a.name).split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
+                for a in n.names}
+    fix = (set(_JSON_WORDS) & loaded) - defined
+    if not fix:
+        return code
+    out, prev = [], None
+    for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+        if tok.type == tokenize.NAME and tok.string in fix and not (prev and prev.string == "."):
+            tok = tok._replace(string=_JSON_WORDS[tok.string])   # same length: positions stay right
+        if tok.type not in (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT):
+            prev = tok
+        out.append(tok)
+    return tokenize.untokenize(out)
 
 
 def validate_skill_source(src: str) -> dict:

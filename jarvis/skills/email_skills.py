@@ -48,12 +48,16 @@ class _EmailSkill(Skill):
     def settings(self) -> tuple[dict, str]:
         cfg = self.ctx.config.get("email", {})
         if not cfg.get("address"):
-            raise SkillError("email not set up: run `jarvis set email.address you@gmail.com` and "
-                             "`jarvis secret JARVIS_EMAIL_PASSWORD` (a Gmail app password), then restart Tony")
+            raise SkillError("email not set up. Tell the user the one step: make a Gmail app password at "
+                             "myaccount.google.com/apppasswords (needs 2-Step Verification on), then send it to me in "
+                             "chat with their address, like: 'my Gmail is you@gmail.com, app password abcd efgh ijkl "
+                             "mnop'. I save it privately (never in memory) and check it works")
         pw = os.environ.get(cfg.get("password_env", "JARVIS_EMAIL_PASSWORD"))
         if not pw:
-            raise SkillError(f"email password not set: run `jarvis secret {cfg.get('password_env', 'JARVIS_EMAIL_PASSWORD')}` "
-                             "and paste a Gmail app password (myaccount.google.com/apppasswords)")
+            raise SkillError("email password not set. Tell the user the one step: make a Gmail app password at "
+                             "myaccount.google.com/apppasswords (needs 2-Step Verification on), then send it to me "
+                             "in chat, like: 'app password abcd efgh ijkl mnop'. I save it privately (never in memory) "
+                             "and check it works")
         return cfg, pw
 
     def imap(self) -> imaplib.IMAP4_SSL:

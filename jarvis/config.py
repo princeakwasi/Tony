@@ -104,7 +104,11 @@ SECRET_SHAPES = [   # (setting name, what the key looks like)
     ("GEMINI_API_KEY", r"\bAIza[A-Za-z0-9_-]{30,}|\bAQ\.[A-Za-z0-9_-]{30,}"),
     # Mistral keys have no prefix (32 letters/digits): only recognised next to the word "mistral"
     ("MISTRAL_API_KEY", r"(?i)\bmistral\b[^\n]{0,40}?(?<![A-Za-z0-9])([A-Za-z0-9]{32})(?![A-Za-z0-9])"),
+    # a Gmail app password is 16 small letters ("abcd efgh ijkl mnop"): only recognised after the words "app password"
+    ("JARVIS_EMAIL_PASSWORD", r"(?i)\bapp[\s-]?pass(?:word)?\b[^\n]{0,40}?(?<![A-Za-z0-9])"
+                              r"((?-i:[a-z]{4} ?[a-z]{4} ?[a-z]{4} ?[a-z]{4}))(?![A-Za-z0-9])"),
 ]
+SPACES_DROPPED = {"JARVIS_EMAIL_PASSWORD"}   # Google shows it in groups of four; the spaces aren't part of it
 
 
 def find_secret(text: str) -> tuple[str, str] | None:
@@ -113,7 +117,8 @@ def find_secret(text: str) -> tuple[str, str] | None:
     for name, pat in SECRET_SHAPES:
         m = _re.search(pat, text or "")
         if m:
-            return name, (m.group(1) if m.re.groups else m.group(0))
+            value = m.group(1) if m.re.groups else m.group(0)
+            return name, (value.replace(" ", "") if name in SPACES_DROPPED else value)
     return None
 
 
@@ -128,7 +133,7 @@ def not_a_key(value: str) -> str | None:
     if len(v.split()) >= 4:
         return "that looks like a sentence, not a key"
     if v.upper() in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "HF_TOKEN", "CEREBRAS_API_KEY",
-                     "MISTRAL_API_KEY", "NVIDIA_API_KEY"):
+                     "MISTRAL_API_KEY", "NVIDIA_API_KEY", "JARVIS_EMAIL_PASSWORD"):
         return "that's the name of the setting, not the key"
     return None
 

@@ -1,6 +1,8 @@
 """Weather via Open-Meteo (free, no API key)."""
 from __future__ import annotations
 
+import json
+import time
 from typing import Any
 
 from ._http import get_json
@@ -28,6 +30,29 @@ def place_label(g: dict[str, Any]) -> str:
     return ", ".join(x for x in (g.get("name"), g.get("admin1"), g.get("country")) if x)
 
 
+_GUESS: dict[str, Any] = {}       # {"place": ..., "at": ...}: where the internet connection seems to be
+GUESS_TTL = 6 * 3600
+
+
+def guess_location() -> str:
+    """The city the internet connection appears to be in (by IP address), or "" if that can't be told.
+    Only ever a guess: mobile networks often show the capital rather than the town."""
+    if _GUESS and time.time() - _GUESS["at"] < GUESS_TTL:
+        return _GUESS["place"]
+    place = ""
+    for url, keys in (("https://ipapi.co/json/", ("city", "region", "country_name")),
+                      ("https://ipwho.is/", ("city", "region", "country"))):
+        try:
+            d = get_json(url, timeout=6)
+        except SkillError:
+            continue
+        if isinstance(d, dict) and d.get("city") and not d.get("error") and d.get("success", True) is not False:
+            place = ", ".join(dict.fromkeys(str(d[k]) for k in keys if d.get(k)))
+            break
+    _GUESS.update(place=place, at=time.time())
+    return place
+
+
 class Weather(Skill):
     name = "weather"
     description = "Current weather and forecast (temperature, rain, wind) for a city or place. Use for 'will it rain', 'how hot is it'."
@@ -36,14 +61,48 @@ class Weather(Skill):
         "properties": {
             "location": {"type": "string", "description": "city or place; omit to use the user's home location"},
             "days": {"type": "integer", "minimum": 1, "maximum": 7, "default": 3},
+            "remember_as_home": {"type": "boolean", "default": False,
+                                 "description": "true when the user says this is where they live / their home city: "
+                                                "it's remembered and used whenever they don't name a place"},
         },
     }
 
-    def run(self, location: str = "", days: int = 3) -> str:
-        location = location or self.ctx.config.get("user", {}).get("location", "")
-        if not location:
-            raise SkillError("no location given and no user.location in config; ask the user where")
-        g = geocode(location)
+    def run(self, location: str = "", days: int = 3, remember_as_home: bool = False) -> str:
+        location = (location or "").strip()
+        home = (self.ctx.config.get("user") or {}).get("location", "")
+        note = ""
+        if location and remember_as_home:
+            g = geocode(location)           # only a place that exists is remembered
+            self._save_home(location)
+            note = f"(Saved {place_label(g)} as your home: I'll use it whenever you don't name a place.)"
+        elif location:
+            g = geocode(location)
+        elif home:
+            g = geocode(home)
+        else:
+            guess = guess_location()
+            if not guess:
+                raise SkillError("I don't know where you are yet: ask the user which city or town, then call weather "
+                                 "with that location and remember_as_home=true so it's remembered")
+            g = geocode(guess)
+            note = (f"(I don't know your home yet, so this is for {place_label(g)}, guessed from your internet "
+                    "connection. Say this in your answer, and ask the user to tell you their town if it's wrong: "
+                    "then call weather with it and remember_as_home=true.)")
+        out = self._forecast(g, days)
+        return out + ("\n" + note if note else "")
+
+    def _save_home(self, location: str) -> None:
+        from jarvis.config import set_user_setting
+        user = self.ctx.config.get("user")
+        if not isinstance(user, dict):
+            user = self.ctx.config["user"] = {}
+        user["location"] = location          # in use straight away...
+        try:
+            set_user_setting("user.location", json.dumps(location))   # ...and kept after a restart (quoted: always text)
+        except Exception as e:  # noqa: BLE001 - still works for this session
+            raise SkillError(f"couldn't save the home location: {e}") from e
+
+    def _forecast(self, g: dict[str, Any], days: int) -> str:
         d = get_json("https://api.open-meteo.com/v1/forecast", {
             "latitude": g["latitude"], "longitude": g["longitude"], "timezone": "auto", "forecast_days": days,
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",

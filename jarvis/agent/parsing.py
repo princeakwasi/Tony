@@ -53,13 +53,28 @@ def parse_text_tool_calls(text: str, known: set[str]) -> list[ToolCall]:
     return []
 
 
+_ESCAPE = re.compile(r'\\(u[0-9a-fA-F]{4}|["\\/bfnrt])|\\')
+
+
+def _fix_escapes(text: str) -> str:
+    """Valid JSON escapes stay; any other backslash becomes a literal one."""
+    return _ESCAPE.sub(lambda m: m.group(0) if m.group(1) else "\\\\", text)
+
+
 def parse_arguments(raw: str) -> tuple[dict[str, Any] | None, str | None]:
-    """Returns (args, error). Tolerates empty strings and trailing junk."""
+    """Returns (args, error). Tolerates empty strings and trailing junk, and the two slips models make when an
+    argument is a whole program (create_skill, run_python): real line breaks inside a string, and backslashes that
+    aren't JSON escapes (a regex's backslash-d written without doubling the backslash)."""
     raw = (raw or "").strip() or "{}"
-    try:
-        v, _ = json.JSONDecoder().raw_decode(raw)  # ignores trailing junk after the first JSON value
-    except json.JSONDecodeError:
-        return None, f"arguments are not valid JSON: {raw[:200]}"
+    v = None
+    for text in (raw, _fix_escapes(raw)):
+        try:   # strict=False: raw newlines/tabs inside strings are accepted; raw_decode ignores trailing junk
+            v, _ = json.JSONDecoder(strict=False).raw_decode(text)
+            break
+        except json.JSONDecodeError as e:
+            err = e
+    else:
+        return None, f"arguments are not valid JSON ({err.msg} at character {err.pos}): {raw[:200]}"
     if not isinstance(v, dict):
         return None, "arguments must be a JSON object"
     return v, None

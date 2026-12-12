@@ -53,8 +53,12 @@ def test_weather(http):
 
 
 def test_weather_uses_config_location_or_errors(http):
-    with pytest.raises(SkillError, match="no location"):
+    from jarvis.skills import weather
+    weather._GUESS.clear()
+    http({})                                     # no home, and where the connection is can't be told either
+    with pytest.raises(SkillError, match="don't know where you are"):
         Weather(SkillContext()).run()
+    weather._GUESS.clear()
     http({"geocoding-api": {"results": []}})
     with pytest.raises(SkillError, match="couldn't find"):
         Weather(SkillContext(config={"user": {"location": "Nowhereville"}})).run()

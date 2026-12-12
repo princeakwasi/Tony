@@ -7,7 +7,7 @@ import os
 from jarvis.config import expand
 
 from .base import Skill, SkillContext, SkillError
-from .custom import custom_dir, load_custom_skills, validate_skill_source
+from .custom import custom_dir, load_custom_skills, normalize_skill_source, validate_skill_source
 
 TEMPLATE = '''from __future__ import annotations
 
@@ -110,7 +110,7 @@ class CreateSkill(Skill):
         return True
 
     def describe_call(self, args: dict) -> str:
-        name, code = args.get("name", "?"), args.get("code", "")
+        name, code = args.get("name", "?"), normalize_skill_source(args.get("code", ""))
         try:
             report = self._check(name, code)
             warn = ("\n  ⚠ this skill: " + "; ".join(report["warnings"])) if report["warnings"] else ""
@@ -124,6 +124,7 @@ class CreateSkill(Skill):
     def run(self, name: str, code: str, description: str = "") -> str:
         if not self.ctx.config.get("self_extend", {}).get("enabled", True):
             raise SkillError("self-extension is turned off (self_extend.enabled: false in config)")
+        code = normalize_skill_source(code)
         self._check(name, code)
         d = custom_dir(self.ctx.config)
         d.mkdir(parents=True, exist_ok=True)

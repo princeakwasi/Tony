@@ -348,17 +348,120 @@ def remove_dashes_html(html: str) -> str:
     return str(soup)
 
 
+_DRAFT_KEYS = ("TITLE", "META", "LABELS", "SOCIAL", "BODY")
+# a format line as models actually write it: "TITLE: x", "**Title:** x", "## Title: x", "- META: x"
+_KEY_LINE = re.compile(r"^[ \t>#*_\-]*(TITLE|HEADLINE|META(?:[ _]DESCRIPTION)?|LABELS?|TAGS|SOCIAL(?:[ _]TEASER)?|BODY)"
+                       r"[ \t*_]*:[ \t*_]*(.*?)[ \t*_]*$", re.I | re.M)
+_KEY_NAME = {"HEADLINE": "TITLE", "LABEL": "LABELS", "TAGS": "LABELS"}
+
+
+def _md_inline(text: str) -> str:
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2">\1</a>', text)
+    text = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: f"<strong>{m.group(1) or m.group(2)}</strong>", text)
+    return re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", text)
+
+
+def markdown_to_html(md: str) -> str:
+    """The small part of Markdown a model writes a post in (headings, paragraphs, lists, bold, links) as the HTML
+    Blogger needs: a draft in Markdown is still a good draft."""
+    out, para, items = [], [], []
+
+    def flush() -> None:
+        if para:
+            out.append(f"<p>{_md_inline(' '.join(para))}</p>")
+            para.clear()
+        if items:
+            out.append("<ul>" + "".join(f"<li>{_md_inline(i)}</li>" for i in items) + "</ul>")
+            items.clear()
+    for line in md.splitlines():
+        t = line.strip()
+        h = re.match(r"^(#{1,6})\s+(.*)$", t)
+        if not t:
+            flush()
+        elif h:
+            flush()
+            tag = "h2" if len(h.group(1)) <= 2 else "h3"
+            out.append(f"<{tag}>{_md_inline(h.group(2).strip('# '))}</{tag}>")
+        elif re.match(r"^([-*+]|\d+[.)])\s+", t):
+            if para:
+                flush()
+            items.append(re.sub(r"^([-*+]|\d+[.)])\s+", "", t))
+        elif t.startswith(">"):
+            flush()
+            out.append(f"<blockquote>{_md_inline(t.lstrip('> '))}</blockquote>")
+        else:
+            if items:
+                flush()
+            para.append(t)
+    flush()
+    return "\n".join(out)
+
+
 def parse_draft(text: str) -> dict:
-    m = {k: re.search(rf"^{k}:\s*(.+)$", text, re.M) for k in ("TITLE", "META", "LABELS", "SOCIAL")}
-    body = text.split("BODY:", 1)[1].strip() if "BODY:" in text else ""
-    body = re.sub(r"^```(?:html)?\s*|\s*```$", "", body)
-    if not m["TITLE"] or len(body) < 200:
+    """The model's draft -> its parts. Tolerant of how models really answer: the whole reply in a ``` fence, the
+    labels in bold or as headings or in other letter cases, a Markdown body instead of HTML, a missing TITLE line
+    (then the post's own first heading)."""
+    text = (text or "").strip()
+    text = re.sub(r"^```[a-zA-Z]*[ \t]*\n(.*?)\n?```\s*$", r"\1", text, flags=re.S)
+    found: dict[str, re.Match] = {}
+    pos = 0
+    for m in _KEY_LINE.finditer(text):   # the label lines at the top (a "Tags:" line deep inside the post isn't one)
+        if len(text[pos:m.start()].strip()) > 300:
+            break
+        key = re.sub(r"[ _].*", "", m.group(1).upper())
+        key = _KEY_NAME.get(key, key)
+        if key not in found:
+            found[key] = m
+        pos = m.end()
+        if key == "BODY":
+            break
+    if "BODY" in found:
+        b = found["BODY"]
+        body = (b.group(2) + "\n" + text[b.end():]).strip()
+    else:   # no BODY line: the post is whatever follows the last label line
+        last = max((m.end() for m in found.values()), default=0)
+        body = text[last:].strip()
+    body = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", body).strip()
+    if body and not re.search(r"<(p|h[1-6]|ul|ol|li|blockquote)\b", body, re.I):
+        body = markdown_to_html(body)
+    title = found["TITLE"].group(2).strip() if "TITLE" in found else ""
+    if not title:   # the post's own first heading as the title (and then not twice in the post)
+        h = re.search(r"<h[12][^>]*>(.*?)</h[12]>", body, re.I | re.S)
+        if h and len(BeautifulSoup(h.group(1), "html.parser").get_text().strip()) <= 120:
+            title = BeautifulSoup(h.group(1), "html.parser").get_text().strip()
+            body = (body[:h.start()] + body[h.end():]).strip()
+    title = title.strip("\"'“”*# ")
+    if not title or len(BeautifulSoup(body, "html.parser").get_text(" ").strip()) < 200:
         raise SkillError("the model's draft was malformed or too short; try again or use a stronger model")
-    return {"title": remove_dashes(m["TITLE"].group(1).strip())[:100],
-            "meta": remove_dashes(m["META"].group(1).strip())[:160] if m["META"] else "",
-            "labels": [l.strip() for l in (m["LABELS"].group(1) if m["LABELS"] else "").split(",") if l.strip()][:5],
-            "social": remove_dashes(m["SOCIAL"].group(1).strip())[:240] if m["SOCIAL"] else "",
+    get = lambda k: found[k].group(2).strip() if k in found else ""
+    body = re.sub(r"<h1(\b[^>]*)>(.*?)</h1>", r"<h2\1>\2</h2>", body, flags=re.I | re.S)
+    return {"title": remove_dashes(title)[:100],
+            "meta": remove_dashes(get("META"))[:160],
+            "labels": [l.strip().strip("#*") for l in get("LABELS").split(",") if l.strip().strip("#*")][:5],
+            "social": remove_dashes(get("SOCIAL"))[:240],
             "html": remove_dashes_html(sanitize_html(body))}
+
+
+FORMAT_REMINDER = ("\n\nYour previous reply couldn't be used: it wasn't in the required format or the post was too "
+                   "short. Write the WHOLE post again, starting with the line 'TITLE: ...', then the META:, LABELS: "
+                   "and SOCIAL: lines, then 'BODY:' followed by the full 600-900 word post in HTML. No other text "
+                   "before or after it, no ``` fences.")
+
+
+def write_draft(router, prompt: str, temperature: float = 0.5) -> dict:
+    """Ask for the draft; a reply in the wrong shape gets one more try with the format spelled out."""
+    reply = router.chat(writer_role(router), [{"role": "user", "content": prompt}], temperature=temperature, **HEAVY)
+    try:
+        return parse_draft(reply.content)
+    except SkillError:
+        log.info("blog draft: the model's reply wasn't usable (%d chars); asking once more", len(reply.content or ""))
+    again = router.chat(writer_role(router), [{"role": "user", "content": prompt + FORMAT_REMINDER}],
+                        temperature=temperature, **HEAVY)
+    try:
+        return parse_draft(again.content)
+    except SkillError as e:
+        raise SkillError("the writing model returned an unusable draft twice (wrong format or far too short), "
+                         "so nothing was saved; try again in a while (the model line-up rotates when one is busy)") from e
 
 
 def sanitize_html(html: str) -> str:
@@ -722,7 +825,7 @@ class BlogDraftPost(Skill):
                                      user_rules=(f"The user's own rules for their posts (follow them):\n{rules}\n\n"
                                                  if rules else ""))
         src_texts = [t for _, t in usable]
-        draft = parse_draft(router.chat(writer_role(router), [{"role": "user", "content": prompt}], temperature=0.5, **HEAVY).content)
+        draft = write_draft(router, prompt)
         copied, score = copy_check(draft["html"], src_texts)
         attempts = 0
         max_rewrites = int(blog_cfg(self.ctx).get("max_rewrites", 2))
