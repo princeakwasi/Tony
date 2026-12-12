@@ -332,6 +332,11 @@ class Runtime:
             say = lambda m: self.say(m, alert=True, remember=True)
             watchers.run_due(ctx, notify=say, send_photo=lambda p, c: channels.send_file(p, c),
                              call=lambda text: phone_call.ring_or_alert(self.app.cfg, text, notify=say))
+            try:                                         # news alerts ('tell me when there's news about X')
+                from jarvis import news_alerts
+                news_alerts.run_due(self.app.memory, notify=say)
+            except Exception:
+                log.exception("news alerts failed")
 
         def loop() -> None:
             while not stop.wait(interval):

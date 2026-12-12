@@ -411,3 +411,11 @@ files:
     - "~"                        # your whole user folder... (quoted: a bare ~ means "nothing" in YAML)
   blocked_dirs: []               # ...except these, on top of the built-in off-limits list (~/.jarvis keys, ~/.ssh,
                                  # ~/AppData browser passwords, ...) and secret files (.env, client_secret*.json, *.pem)
+
+smart_home:                      # Alexa (through the free Voice Monkey Alexa skill) or Home Assistant: say "smart home
+                                 # setup" to Tony for the steps. Token: jarvis secret VOICEMONKEY_TOKEN
+  echo: ""                       # the Voice Monkey speaker id of the Echo that speaks Tony's announcements
+  routines: {}                   # what you say -> Voice Monkey device id, e.g. "living room lights on": lights-on
+                                 # (or "ha:light.turn_on:light.living_room" for Home Assistant). Telling Tony works too.
+  home_assistant_url: ""         # e.g. http://homeassistant.local:8123 (token: jarvis secret HOME_ASSISTANT_TOKEN)
+  voice_monkey_url: https://api-v2.voicemonkey.io
