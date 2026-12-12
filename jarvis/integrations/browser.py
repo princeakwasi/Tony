@@ -689,8 +689,8 @@ def _moved_on(page, share_page: str, pressed) -> bool:
     try:
         if page.is_closed():
             return True
-        if re.search(r"sharer|/intent/|share_dialog|dialog/share", share_page) and \
-                not re.search(r"sharer|/intent/|share_dialog|dialog/share", page.url or ""):
+        if re.search(r"sharer|/intent/|share_dialog|dialog/share|/compose/", share_page) and \
+                not re.search(r"sharer|/intent/|share_dialog|dialog/share|/compose/", page.url or ""):
             return True
     except Exception:
         return True
@@ -785,6 +785,104 @@ def _press_post(page, button) -> tuple[bool, str]:
     return False, err
 
 
+X_SIGNED_OUT_JS = r"""() => !!document.querySelector('[data-testid="loginButton"],[data-testid="signupButton"],' +
+  '[data-testid="login"],a[href="/login"],a[href^="/i/flow/login"],a[href^="/i/flow/signup"]')"""
+X_POST_BUTTON_JS = r"""() => Array.from(document.querySelectorAll('[data-testid],[role=button],button')).some(el => {
+  const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
+  const tid = el.getAttribute('data-testid') || '';
+  const name = (el.getAttribute('aria-label') || el.innerText || '').trim();
+  return /tweetButton/i.test(tid) || /^(post|tweet|post all)$/i.test(name);
+})"""
+X_SIGNED_OUT_WORDS = re.compile(r"sign in to x|log in to x|don.t miss what.s happening|people on x are the first to know|"
+                                r"join x today|sign up now|create account\s+already have an account", re.I)
+X_LOCKED = re.compile(r"your account (is|has been) (locked|suspended|temporarily (locked|restricted))|account suspended|"
+                      r"verify (you'?re|you are) (a )?human|arkose|unusual activity|confirm (it'?s|that it'?s) you|"
+                      r"we.ve temporarily limited|complete the (puzzle|challenge)", re.I)
+X_ERROR = re.compile(r"something went wrong|try reloading|rate limit|over the daily limit|you are over|"
+                     r"this page (is down|doesn.t exist)|hmm\.\.\.this page|can.t be reached|temporarily unavailable", re.I)
+
+
+def _js(page, script: str) -> bool:
+    try:
+        return bool(page.evaluate(script))
+    except Exception:
+        return False
+
+
+def _x_signed_out(page) -> bool:
+    """X's signed-out page: its address stays /intent/post and there is no password box (that comes a click later),
+    only 'Log in' / 'Sign up' buttons, so _needs_login alone misses it."""
+    if _js(page, X_SIGNED_OUT_JS):
+        return True
+    try:
+        return bool(X_SIGNED_OUT_WORDS.search(page.inner_text("body")[:3000]))
+    except Exception:
+        return False
+
+
+def _x_post_button(page) -> bool:
+    """A Post button by its look (X renames data-testids now and then), not only the one we know."""
+    return _js(page, X_POST_BUTTON_JS)
+
+
+def _page_words(page, n: int = 160) -> str:
+    try:
+        return " ".join((page.inner_text("body") or "").split())[:n]
+    except Exception:
+        return ""
+
+
+def _x_trouble(page) -> dict | None:
+    """What X shows instead of a Post button: signed out, a locked account / security check, or one of its error
+    pages (reloaded once). -> a share result, or None if it's none of those."""
+    if _x_signed_out(page) or _needs_login(page):
+        return {"network": "x", "status": "login", "detail": page.url}
+    for attempt in range(2):
+        try:
+            body = page.inner_text("body")[:4000]
+        except Exception:
+            body = ""
+        m = X_LOCKED.search(body)
+        if m:
+            return {"network": "x", "status": "blocked",
+                    "detail": f"X asked for a security check or locked the account (“{_snippet(body, m)}”)"}
+        m = X_ERROR.search(body)
+        if not m:
+            return None
+        if attempt == 0:                           # X's "Something went wrong. Try reloading.": reload once
+            try:
+                page.reload(wait_until="commit", timeout=60000)
+                page.wait_for_timeout(8000)
+                if _x_post_button(page):
+                    return None
+            except Exception:
+                pass
+            continue
+        return {"network": "x", "status": "failed", "detail": f"X said: “{_snippet(body, m)}”"}
+    return None
+
+
+def _x_compose(page, text: str, url: str) -> bool:
+    """X's share page won't show its Post button: write the post in X's own compose box instead. -> typed it?"""
+    try:
+        page.goto("https://x.com/compose/post", wait_until="commit", timeout=60000)
+    except Exception:
+        return False
+    box = page.locator('[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]')
+    for _ in range(30):
+        try:
+            if box.count():
+                box.first.click(timeout=5000)
+                page.keyboard.type(f"{text} {url}".strip(), delay=5)
+                return True
+        except Exception:
+            pass
+        if _x_signed_out(page) or _needs_login(page):
+            return False
+        page.wait_for_timeout(1000)
+    return False
+
+
 def op_share(page, network: str, url: str, text: str) -> dict:
     """Share `url` with `text` on the user's own Facebook or X through the site's share page (exactly what a blog
     post's share buttons open), signed in as the user. -> {"network", "status": posted|login|failed, "detail"}"""
@@ -795,10 +893,25 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         share_url = "https://x.com/intent/post?" + urlencode({"text": text, "url": url})
     button = (page.get_by_role("button", name=FB_POST) if network == "facebook"
               else page.locator('[data-testid="tweetButton"], [data-testid="tweetButtonInline"]'))
-    if not _open_patiently(page, share_url, button):
-        return {"network": network, "status": "failed",
-                "detail": "the share page didn't finish loading (slow or busy connection)"}
-    if _needs_login(page):
+    ready = (lambda: _x_signed_out(page) or _x_post_button(page)) if network == "x" else None
+    if not _open_patiently(page, share_url, button, ready=ready):
+        if network != "x":
+            return {"network": network, "status": "failed",
+                    "detail": "the share page didn't finish loading (slow or busy connection)"}
+        trouble = _x_trouble(page)                 # X opened but showed no Post button: find out what it shows
+        if trouble is not None or button.count() or _x_post_button(page):
+            pass                                   # a reload brought the Post button back: carry on
+        elif not _x_compose(page, text, url):      # else write it in X's own compose box and press Post there
+            trouble = {"network": "x", "status": "failed",
+                       "detail": "X's share page opened but showed no Post button, and neither did X's compose box"
+                                 + (f" (it showed: “{_page_words(page)}”)" if _page_words(page) else " (the page "
+                                    "stayed blank: X may be down or blocked on this connection)")}
+        if trouble is not None:
+            shot = _evidence(page, "x")
+            if shot:
+                trouble["screenshot"] = shot
+            return trouble
+    if _needs_login(page) or (network == "x" and _x_signed_out(page)):
         return {"network": network, "status": "login", "detail": page.url}
     if network == "facebook":
         try:   # the caption box ("Say something about this...") is optional: the link is shared either way
@@ -813,6 +926,7 @@ def op_share(page, network: str, url: str, text: str) -> dict:
         pressed = button.first.element_handle(timeout=5000)
     except Exception:
         pressed = None
+    share_page = page.url                      # before pressing: X may already be on your timeline when we look
     clicked, click_err = _press_post(page, button)
     if not clicked:                            # something may be covering it (a cookie/consent overlay): clear and retry
         try:
@@ -823,7 +937,6 @@ def op_share(page, network: str, url: str, text: str) -> dict:
     if not clicked:
         return {"network": network, "status": "failed",
                 "detail": f"couldn't find or press the Post button ({click_err})"[:200]}
-    share_page = page.url
     clicked_again = False
     for i in range(50):                       # up to ~25 s for the site to take it
         if _moved_on(page, share_page, pressed):
@@ -902,9 +1015,11 @@ def _wait_enabled(page, button, seconds: float = 15) -> None:
         pass
 
 
-def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2) -> bool:
+def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float = 45, tries: int = 2,
+                    ready: Callable[[], bool] | None = None) -> bool:
     """Open a heavy page (Facebook's share page on a slow line) without giving up at the first slow request: wait only
-    for it to START loading, then until its Post button or a sign-in form shows. -> True when it's usable."""
+    for it to START loading, then until its Post button or a sign-in form shows (or `ready()` says it's usable, e.g.
+    X's signed-out page). -> True when it's usable."""
     host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
     for _ in range(max(1, tries)):
         try:
@@ -912,10 +1027,14 @@ def _open_patiently(page, url: str, button, start_s: float = 60, ready_s: float 
         except Exception:
             if host not in (page.url or ""):
                 continue                                   # never got there: try once more
+        try:
+            page.bring_to_front()                          # a hidden tab in a minimised Edge may never finish drawing
+        except Exception:
+            pass
         waited = 0.0
         while waited < ready_s:
             try:
-                if _needs_login(page) or button.count():
+                if _needs_login(page) or button.count() or (ready is not None and ready()):
                     return True
             except Exception:
                 pass

@@ -1953,7 +1953,7 @@ def retry_due_shares(ctx, now: float | None = None, share=None) -> list[str]:
             said.append(f"✅ Shared {what} on your {name} now (it hadn't gone through earlier).")
             continue
         x["tries"] += 1
-        if "sign in" in line or "aren't signed in" in line:
+        if "sign in" in line or "aren't signed in" in line or "complete that check" in line:   # retrying can't help
             said.append(f"{name}: {what} still isn't shared: {line.split(': ', 1)[-1]}")
         elif x["tries"] < len(RETRY_MINUTES):
             x["next_at"] = now + RETRY_MINUTES[x["tries"]] * 60
