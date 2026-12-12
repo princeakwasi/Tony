@@ -1323,6 +1323,7 @@ class Browser:
         except Exception as e:  # playwright missing, chromium missing, launch failed
             if gen == self._gen:
                 self._err = e
+            ready.set()   # report the failure first: letting go below must never hold up whoever is waiting
             try:   # let go of what did start: each Playwright left running is a ~120 MB process until Tony restarts
                 if ctx is not None and self.mode != "edge":
                     ctx.close()
@@ -1330,7 +1331,6 @@ class Browser:
                     pw.stop()
             except Exception:
                 pass
-            ready.set()
             return
         if gen == self._gen:
             self._ctx, self._page = ctx, page

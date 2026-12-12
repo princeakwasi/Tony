@@ -170,6 +170,41 @@ def _run_dashboard_once(monkeypatch, app):
     return web.run_service(app, open_browser=False)
 
 
+def test_a_failing_shutdown_step_never_turns_a_restart_into_a_stop(monkeypatch, memory, embedder):
+    # after an update Tony exits with RESTART and the launcher starts him again; any other exit code prints
+    # "Tony has stopped". One cleanup step raising used to skip the rest AND lose the RESTART code.
+    import jarvis.integrations.web as web
+    from jarvis import updater
+    app = make_app(memory, embedder, ["hi"])
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.setenv("TONY_CHILD", "1")
+    monkeypatch.setattr(updater, "repo_root", lambda: None)          # no real update checks
+    monkeypatch.setattr(time, "sleep", lambda _: app.restart())      # "restart yourself" as soon as it's running
+    stopped = []
+
+    class FakeRuntime:
+        def __init__(self, app, outputs):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            stopped.append("runtime")
+            raise RuntimeError("a background job wouldn't stop")
+    monkeypatch.setattr("jarvis.runtime.Runtime", FakeRuntime)
+
+    def bad_browser(app):
+        stopped.append("browser")
+        raise OSError("Edge went away")
+    monkeypatch.setattr("jarvis.app.close_browser", bad_browser)
+    ended = []
+    app.agent.end_current_session = lambda: ended.append(1)
+    app.cfg["dashboard"] = {"host": "127.0.0.1", "port": 0}
+    assert web.run_service(app, open_browser=False) == updater.RESTART
+    assert stopped == ["runtime", "browser"] and ended == [1]
+
+
 class FakeBot:
     def __init__(self, paired=()):
         self.started = self.stopped = False

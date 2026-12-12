@@ -406,7 +406,12 @@ def build_embedder(cfg: dict[str, Any]) -> LLMClient | None:
     e = cfg.get("embeddings")
     if not e:
         return None
-    return LLMClient.from_config(e["provider"], e["model"], cfg["providers"])
+    from jarvis.llm.embed import TIMEOUT
+    try:
+        timeout = float(e.get("timeout") or TIMEOUT)
+    except (TypeError, ValueError):
+        timeout = TIMEOUT
+    return LLMClient.from_config(e["provider"], e["model"], cfg["providers"], timeout=timeout)
 
 
 def ollama_loaded(base: str = "http://127.0.0.1:11434") -> list[dict]:

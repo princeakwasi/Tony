@@ -9,6 +9,10 @@ from typing import Protocol
 
 log = logging.getLogger(__name__)
 
+BATCH = 16        # texts per request: each one stays short even on a slow CPU, so a short timeout is safe
+TIMEOUT = 30.0    # seconds per request. A one-line question takes well under a second; Ollama's 300 s chat timeout
+                  # here made every message wait up to 5 minutes whenever Ollama was busy or stuck
+
 
 class EmbedBackend(Protocol):
     def embed(self, texts: list[str]) -> list[list[float]]: ...
@@ -79,11 +83,15 @@ class Embedder:
         started, downloaded) try them again. -> working now?"""
         if self.backend is None:
             return False
-        self._disabled = False
         import time
-        if self.embed_one(f"check {time.time()}") is None:    # new text each time: really asks the model
+        try:              # asked directly, still switched off meanwhile: a stuck Ollama never holds up messages
+            ok = bool(self.backend.embed([f"check {time.time()}"]))   # new text each time: really asks the model
+        except Exception as e:
+            log.warning("embeddings still unavailable: %s", e)
             return False
-        return True
+        if ok:
+            self._disabled = False
+        return ok
 
     def embed(self, texts: list[str]) -> list[list[float]] | None:
         if self._disabled:
@@ -94,10 +102,12 @@ class Embedder:
             missing = [t for t in missing if t not in self._cache]
         if missing:
             try:
-                fresh = list(zip(missing, self.backend.embed(missing)))
-                for t, v in fresh:
-                    self._cache[t] = v
-                self._save(fresh)
+                for i in range(0, len(missing), BATCH):
+                    part = missing[i:i + BATCH]
+                    fresh = list(zip(part, self.backend.embed(part)))
+                    for t, v in fresh:
+                        self._cache[t] = v
+                    self._save(fresh)
             except Exception as e:
                 log.warning("embeddings unavailable, falling back to keyword matching: %s", e)
                 self._disabled = True

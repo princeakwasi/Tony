@@ -19,8 +19,14 @@ BREW = {"id": "ollama", "name": "ollama", "source": "formula"}
 LINUX_INSTALL = "curl -fsSL https://ollama.com/install.sh | sh"
 FAILED = "repair:ollama_failed"
 QUIET_DAYS = 3            # after a failed attempt: not retried by himself for this long (asking still works)
-NEED_GB = 4.0             # Ollama (~1-2 GB) + the embedding model (~0.3 GB), with room to spare
+INSTALL_GB = 6.0          # Ollama's own docs: at least 4 GB installed on Windows (it bundles GPU libraries), plus its
+                          # ~1.5 GB installer while it installs, plus the 0.3 GB embedding model
+KEEP_FREE_GB = 8.0        # still free afterwards: below this Tony already calls the disk low (repair._disk), and a
+                          # nearly full C: drive makes Windows and every program on it fail
+PULL_GB = 2.0             # just the embedding model (0.3 GB), with room to spare
 PULL_TIMEOUT = 1800.0
+CATCH_UP_BATCH = 16       # facts embedded per request while catching up, with a pause between, so the user's own
+CATCH_UP_PAUSE = 0.5      # messages still get through and the computer isn't pinned at full load
 
 
 def embed_model(cfg: dict | None) -> str:
@@ -65,6 +71,19 @@ def state(cfg: dict | None, *, models: Callable[[str], list[str]] | None = None,
     running = bool(names) or _reachable(root(cfg))
     return {"installed": running or bool((find_exe or exe)()), "running": running,
             "model": has_model(names, embed_model(cfg))}
+
+
+def disk_free_gb() -> float:
+    return shutil.disk_usage(os.path.expanduser("~")).free / 2**30
+
+
+def room_to_install(free: float | None = None) -> str:
+    """'' when there's room to install Ollama and still leave the computer enough; else why not, in words."""
+    free = disk_free_gb() if free is None else free
+    if free < INSTALL_GB + KEEP_FREE_GB:
+        return (f"only {free:.1f} GB is free: Ollama takes about {INSTALL_GB:.0f} GB and I always leave at least "
+                f"{KEEP_FREE_GB:.0f} GB free for the computer itself")
+    return ""
 
 
 def _system() -> str:
@@ -152,7 +171,7 @@ def switch_on(app) -> str:
                 reg.warm()
             mem = getattr(app, "memory", None)
             if mem is not None and hasattr(mem, "embed_missing_facts"):
-                n = mem.embed_missing_facts()
+                n = mem.embed_missing_facts(batch=CATCH_UP_BATCH, pause=CATCH_UP_PAUSE)
                 if n:
                     log.warning("local AI: gave %d saved fact(s) their meaning vectors", n)
         except Exception:
@@ -177,11 +196,12 @@ def setup(app, *, runner=None, free_gb: Callable[[], float] | None = None, post:
     model = embed_model(cfg)
     did: list[str] = []
     try:
+        free_gb = free_gb or disk_free_gb
         st = state(cfg)
         if not st["installed"]:
-            free = (free_gb or (lambda: shutil.disk_usage(os.path.expanduser("~")).free / 2**30))()
-            if free < NEED_GB:
-                raise RuntimeError(f"only {free:.1f} GB is free and Ollama needs about {NEED_GB:.0f} GB")
+            why = room_to_install(free_gb())
+            if why:
+                raise RuntimeError(why + ", so I didn't install it")
             did.append(install(runner=runner))
             st = state(cfg)
         if not st["running"]:
@@ -190,6 +210,9 @@ def setup(app, *, runner=None, free_gb: Callable[[], float] | None = None, post:
             did.append("started Ollama")
             st = state(cfg)
         if not st["model"]:
+            free = free_gb()
+            if free < PULL_GB:
+                raise RuntimeError(f"only {free:.1f} GB is free, too little to download its {model} model safely")
             pull(cfg, model, post=post)
             did.append(f"downloaded its {model} model")
         did.append(switch_on(app))

@@ -655,13 +655,15 @@ def run_service(app, open_browser: bool | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        if watcher:
-            watcher.stop()
-        srv.stop()
-        if bot:
-            bot.stop()
-        rt.stop()
         from jarvis.app import close_browser
-        close_browser(app)
-        app.agent.end_current_session()
+        steps = [("update checks", watcher.stop if watcher else None), ("dashboard", srv.stop),
+                 ("Telegram", bot.stop if bot else None), ("background jobs", rt.stop),
+                 ("browser", lambda: close_browser(app)), ("conversation", lambda: app.agent.end_current_session())]
+        for what, step in steps:   # one step failing must not skip the rest, or turn a restart into "Tony has stopped"
+            if step is None:
+                continue
+            try:
+                step()
+            except Exception:
+                log.warning("shutting down: closing the %s failed", what, exc_info=True)
     return code

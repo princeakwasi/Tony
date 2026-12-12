@@ -263,14 +263,18 @@ class MemoryStore:
             self.db.commit()
             return cur.lastrowid, True
 
-    def embed_missing_facts(self, batch: int = 64) -> int:
+    def embed_missing_facts(self, batch: int = 16, pause: float = 0.0) -> int:
         """Facts saved while meaning-matching was off have no vector (they'd only ever match by keywords):
-        give them one now. -> how many were done."""
+        give them one now, `batch` at a time with `pause` seconds between (the user's own messages use the same
+        local model meanwhile). -> how many were done."""
+        import time
         with self.lock:
             rows = [dict(r) for r in self.db.execute(
                 "SELECT id, text FROM facts WHERE active=1 AND embedding IS NULL ORDER BY id").fetchall()]
         done = 0
         for i in range(0, len(rows), batch):
+            if i and pause:
+                time.sleep(pause)
             part = rows[i:i + batch]
             vecs = self.embedder.embed([r["text"] for r in part])
             if not vecs:

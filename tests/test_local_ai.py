@@ -29,9 +29,11 @@ class Flaky(HashEmbed):
 
 class Machine:
     """A pretend computer: what's installed / running / downloaded, changed by the setup steps."""
-    def __init__(self, monkeypatch, installed=False, running=False, model=False, system="Windows", backend=None):
+    def __init__(self, monkeypatch, installed=False, running=False, model=False, system="Windows", backend=None,
+                 free=50.0):
         self.s = {"installed": installed, "running": running, "model": model}
         self.log, self.backend = [], backend
+        monkeypatch.setattr(local_ai, "disk_free_gb", lambda: free)
         monkeypatch.setattr(local_ai, "state", lambda cfg, **k: dict(self.s))
         monkeypatch.setattr(local_ai, "_system", lambda: system)
         monkeypatch.setattr(local_ai, "install", self.install)
@@ -147,6 +149,86 @@ def test_low_disk_stops_before_installing(app, monkeypatch):
     with pytest.raises(RuntimeError, match="GB is free"):
         local_ai.setup(a, free_gb=lambda: 1.5)
     assert "install" not in m.log
+
+
+def test_ollama_needs_room_for_its_real_size_and_leaves_the_disk_healthy(app, monkeypatch):
+    # Ollama's own docs: at least 4 GB installed on Windows, plus its ~1.5 GB installer. The old rule (4 GB free)
+    # could fill the laptop's disk, and a full C: drive makes Windows and Tony fail.
+    a, _ = app
+    m = Machine(monkeypatch, free=9.0)
+    with pytest.raises(RuntimeError, match="9.0 GB is free"):
+        local_ai.setup(a)
+    assert "install" not in m.log
+    assert local_ai.room_to_install(13.9) and not local_ai.room_to_install(14.0)
+
+
+def test_too_little_room_is_said_once_and_never_attempted_by_himself(app, monkeypatch):
+    a, backend = app
+    m = Machine(monkeypatch, free=10.0, backend=backend)
+    [p] = problem(a)
+    assert not p.fixable and "haven't installed it" in p.what and "10.0 GB" in p.what and "free up space" in p.you
+    monkeypatch.setattr(repair, "find", lambda app, ctx=None: repair._local_ai(app))
+    said = []
+    repair.background(a, said.append)
+    assert m.log == [] and not local_ai.failed_lately(a.memory)
+    assert any("haven't installed it" in t for t in said)
+
+
+def test_model_download_needs_some_room_too(app, monkeypatch):
+    a, backend = app
+    m = Machine(monkeypatch, installed=True, running=True, backend=backend, free=1.0)
+    monkeypatch.setattr(local_ai, "pull", lambda cfg, model, post=None: REAL_PULL(cfg, model, m.post))
+    with pytest.raises(RuntimeError, match="too little to download"):
+        local_ai.setup(a)
+    assert not any(isinstance(x, tuple) and x[0] == "pull" for x in m.log)
+
+
+def test_testing_the_model_never_switches_embeddings_on_meanwhile(app):
+    # switch_on used to switch embeddings on BEFORE asking the model: while a stuck Ollama was being tested,
+    # every message the user sent waited on it too
+    a, backend = app
+    seen = []
+    real = backend.embed
+
+    def watching(texts):
+        seen.append(a.embedder.available)
+        return real(texts)
+    backend.embed = watching
+    a.embedder._disabled = True
+    assert not a.embedder.switch_on() and seen == [False] and not a.embedder.available
+    backend.up = True
+    assert a.embedder.switch_on() and seen == [False, False] and a.embedder.available
+
+
+def test_embeddings_go_in_small_batches_with_a_short_timeout():
+    from jarvis.llm import embed
+    from jarvis.llm.router import build_embedder
+    sizes = []
+
+    class Count(HashEmbed):
+        def embed(self, texts):
+            sizes.append(len(texts))
+            return super().embed(texts)
+    e = Embedder(Count())
+    assert len(e.embed([f"skill number {i} does a thing" for i in range(40)])) == 40
+    assert sizes == [16, 16, 8] and max(sizes) <= embed.BATCH
+    cfg = {"embeddings": {"provider": "ollama", "model": "nomic-embed-text"},
+           "providers": {"ollama": {"base_url": "http://localhost:11434/v1", "timeout": 300}}}
+    assert build_embedder(cfg)._client.timeout == embed.TIMEOUT == 30.0   # not Ollama's 300 s chat timeout
+    cfg["embeddings"]["timeout"] = "45"
+    assert build_embedder(cfg)._client.timeout == 45.0
+
+
+def test_catching_up_pauses_between_batches(memory, monkeypatch):
+    import time
+    for i in range(5):
+        memory.db.execute("INSERT INTO facts(text, embedding, source, created, updated) VALUES (?, NULL, 'auto', 'x', "
+                          "'x')", (f"fact {i}",))
+    memory.db.commit()
+    naps = []
+    monkeypatch.setattr(time, "sleep", naps.append)
+    assert memory.embed_missing_facts(batch=2, pause=0.5) == 5
+    assert naps == [0.5, 0.5]
 
 
 def test_linux_says_how_instead_of_installing(app, monkeypatch):

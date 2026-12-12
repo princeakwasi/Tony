@@ -486,7 +486,17 @@ def _local_ai(app) -> list[Problem]:
     if not st["installed"] and not local_ai.can_install():
         return [Problem("local_ai.missing", "Local AI", what,
                         you=f"install Ollama (it asks for your password): {local_ai.LINUX_INSTALL}", quiet_days=7)]
-    steps = (["install Ollama (free, about 1 GB, with the computer's own app installer)"] if not st["installed"] else []) \
+    if not st["installed"]:
+        try:
+            no_room = local_ai.room_to_install()
+        except OSError:
+            no_room = "I couldn't check the free disk space"
+        if no_room:                 # never fill the disk for a nicety: Tony works fine on keywords
+            return [Problem("local_ai.missing", "Local AI", what + f". I haven't installed it: {no_room}",
+                            you=f"free up space (about {local_ai.INSTALL_GB + local_ai.KEEP_FREE_GB:.0f} GB free in "
+                                "all), then say \u201cfix yourself\u201d", quiet_days=14)]
+    steps = ([f"install Ollama (free, about {local_ai.INSTALL_GB:.0f} GB, with the computer's own app installer)"]
+             if not st["installed"] else []) \
         + (["start it"] if not st["running"] else []) \
         + ([f"download its small {model} model (about 270 MB)"] if not st["model"] else []) \
         + ["switch my meaning-matching back on"]

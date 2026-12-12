@@ -134,3 +134,34 @@ def test_a_failed_start_lets_go_of_playwright(monkeypatch, tmp_path):
     with pytest.raises(br.BrowserError, match="ECONNREFUSED"):
         b._ensure()
     assert started == [1] and stopped == [1]
+
+
+def test_letting_go_of_playwright_never_holds_up_the_error(monkeypatch, tmp_path):
+    # stopping the driver can hang; the caller must hear "couldn't start" at once, not after a 60 s wait
+    import threading
+    import time
+    import playwright.sync_api as sync_api
+    release = threading.Event()
+
+    class FakePW:
+        class chromium:
+            @staticmethod
+            def connect_over_cdp(url):
+                raise RuntimeError("connect ECONNREFUSED 127.0.0.1:9222")
+
+        def stop(self):
+            release.wait(30)
+
+    class Starter:
+        def start(self):
+            return FakePW()
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: Starter())
+    monkeypatch.setattr(br, "debug_port_up", lambda port: True)
+    b = br.Browser(str(tmp_path), mode="edge")
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(br.BrowserError, match="ECONNREFUSED"):
+            b._ensure()
+        assert time.monotonic() - t0 < 5
+    finally:
+        release.set()
