@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import httpx
 from bs4 import BeautifulSoup
 
@@ -47,6 +49,14 @@ class WebSearch(Skill):
                 last = str(e)
                 import time as _t
                 _t.sleep(1.5)
+        if not results and (self.ctx.config or {}).get("web_search", {}).get("browser_fallback", True):
+            try:                                       # the free service is busy: Google (then Bing) in Tony's Edge
+                got = browser_search(self.ctx, query, max_results)
+                if got:
+                    return format_results(got)
+                notes.append("Edge: no results")
+            except Exception as e:                     # noqa: BLE001 - said below, never a crash
+                notes.append(f"Edge: {str(e)[:100]}")
         if not results:
             last = "; ".join(notes + ([last] if last else []))
             # a soft answer, NOT an ERROR: a rate-limited search isn't a crash, and ERROR makes the model loop
@@ -110,6 +120,59 @@ def _firecrawl(query: str, n: int) -> list[dict]:
         items = items.get("web") or []
     return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": i.get("description", "")}
             for i in items[:n]]
+
+
+# ---- the backup: search Google (then Bing) in Tony's own Edge window ------------------------------------------------
+# His Edge window is a real browser the user is signed in to, so Google treats it like them searching (far fewer
+# "are you a robot" checks than a program asking Google directly). Each search opens its own background tab and
+# closes it again; the user's tabs are never touched.
+GOOGLE_JS = r"""() => {
+  const out = [];
+  for (const h of document.querySelectorAll('a h3')) {
+    const a = h.closest('a');
+    if (!a || !/^https?:/.test(a.href) || /^https?:\/\/(www\.)?google\./.test(a.href)) continue;
+    const box = a.closest('div.g, div.MjjYud, div[data-hveid]') || a.parentElement;
+    const lines = (box ? box.innerText : '').split('\n').map(s => s.trim()).filter(s => s && s !== h.innerText.trim());
+    out.push({title: h.innerText.trim(), url: a.href, snippet: lines.filter(l => l.length > 40).slice(0, 2).join(' ').slice(0, 300)});
+    if (out.length >= 10) break;
+  }
+  return {results: out, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 800)};
+}"""
+BING_JS = r"""() => {
+  const out = [];
+  for (const li of document.querySelectorAll('li.b_algo')) {
+    const a = li.querySelector('h2 a');
+    if (!a || !/^https?:/.test(a.href)) continue;
+    const p = li.querySelector('.b_caption p, p');
+    out.push({title: a.innerText.trim(), url: a.href, snippet: (p ? p.innerText : '').trim().slice(0, 300)});
+    if (out.length >= 10) break;
+  }
+  return {results: out, url: location.href, text: (document.body ? document.body.innerText : '').slice(0, 800)};
+}"""
+ROBOT = re.compile(r"unusual traffic|not a robot|i'?m not a robot|captcha|/sorry/|verify you are human|"
+                   r"one last step", re.I)
+
+
+def browser_search(ctx, query: str, n: int = 5) -> list[dict]:
+    """Search in Tony's Edge window: Google, else Bing (a robot check or no results moves on). -> [] if neither."""
+    from urllib.parse import quote_plus
+
+    from jarvis import school
+    from jarvis.integrations.browser import get_browser
+    school.use_edge(ctx)                               # his real Edge window, where the user's sign-ins are
+    b = get_browser(ctx)
+    back = getattr(b, "back_to_edge", None)            # on Chrome only because Edge failed: Edge first
+    if back is not None:
+        back("searching works best in Edge, where you're signed in")
+    for url, js in ((f"https://www.google.com/search?q={quote_plus(query)}&num={max(n, 5)}&hl=en", GOOGLE_JS),
+                    (f"https://www.bing.com/search?q={quote_plus(query)}", BING_JS)):
+        got = b.look_and_close(url, js) or {}
+        if ROBOT.search(str(got.get("url") or "")) or (not got.get("results") and ROBOT.search(str(got.get("text") or ""))):
+            continue                                   # a robot check: the other engine
+        results = [r for r in (got.get("results") or []) if r.get("title") and r.get("url")][:n]
+        if results:
+            return results
+    return []
 
 
 def keyed_backends() -> list[tuple]:

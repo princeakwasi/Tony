@@ -286,3 +286,66 @@ def test_a_spoken_message_gets_a_fix_button_that_puts_the_words_back_to_correct(
     assert html.count("FROM_VOICE=true;sendMsg()") == 3                   # push-to-talk, the mic button, hands-free
     assert "if(spoken)fixButton(mine,msg)" in html
     assert re.search(r'b\.onclick=\(\)=>\{const i=\$\("input"\);i\.value=text;i\.focus\(\);', html)
+
+
+# ---- search in Tony's Edge window when the free search is busy -------------------------------------------------
+
+class FakeEdge:
+    def __init__(self, pages):
+        self.pages, self.looked, self.backs = pages, [], []
+
+    def look_and_close(self, url, js):
+        self.looked.append(url.split("?")[0])
+        return self.pages.get(url.split("?")[0], {})
+
+    def back_to_edge(self, why):
+        self.backs.append(why)
+        return False
+
+
+def _real_browser_search(monkeypatch, edge):
+    real = web.browser_search.real                                # (conftest blocks it everywhere else)
+    monkeypatch.setattr("jarvis.integrations.browser.get_browser", lambda ctx: edge)
+    monkeypatch.setattr("jarvis.school.use_edge", lambda ctx: None)
+    return real
+
+
+def test_a_busy_free_search_falls_back_to_google_in_edge(monkeypatch):
+    edge = FakeEdge({"https://www.google.com/search": {"url": "https://www.google.com/search?q=x", "results": [
+        {"title": "Cedi rate today", "url": "https://bog.gov.gh", "snippet": "1 USD = 15.4 GHS"}]}})
+    real = _real_browser_search(monkeypatch, edge)
+    from jarvis.skills import web as w
+    monkeypatch.setattr(w, "browser_search", real)
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=lambda: (_ for _ in ()).throw(RuntimeError("busy"))))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = w.WebSearch(SkillContext(config={}, memory=None, router=None)).run("dollar rate")
+    assert out == "[1] Cedi rate today\nhttps://bog.gov.gh\n1 USD = 15.4 GHS"
+    assert edge.looked == ["https://www.google.com/search"] and edge.backs   # Edge first, if Tony was on Chrome
+
+
+def test_a_google_robot_check_moves_on_to_bing(monkeypatch):
+    edge = FakeEdge({
+        "https://www.google.com/search": {"url": "https://www.google.com/sorry/index?continue=x", "results": []},
+        "https://www.bing.com/search": {"url": "https://www.bing.com/search?q=x", "results": [
+            {"title": "B", "url": "https://b.com", "snippet": "s"}]}})
+    real = _real_browser_search(monkeypatch, edge)
+    assert real(SkillContext(config={}, memory=None, router=None), "q") == [{"title": "B", "url": "https://b.com",
+                                                                            "snippet": "s"}]
+    assert edge.looked == ["https://www.google.com/search", "https://www.bing.com/search"]
+
+
+def test_the_edge_backup_can_be_switched_off(monkeypatch):
+    from jarvis.skills import web as w
+    monkeypatch.setattr(w, "browser_search", lambda *a: pytest.fail("Edge was used"))
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=lambda: (_ for _ in ()).throw(RuntimeError("busy"))))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    out = w.WebSearch(SkillContext(config={"web_search": {"browser_fallback": False}}, memory=None, router=None)).run("q")
+    assert "couldn't get web results" in out
+
+
+def test_the_search_tab_is_tonys_own_and_closed_again():
+    import inspect
+
+    from jarvis.integrations.browser import Browser
+    src = inspect.getsource(Browser.look_and_close)
+    assert "ctx.new_page()" in src and "page.close()" in src and "finally" in src

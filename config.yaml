@@ -419,3 +419,7 @@ smart_home:                      # Alexa (through the free Voice Monkey Alexa sk
                                  # (or "ha:light.turn_on:light.living_room" for Home Assistant). Telling Tony works too.
   home_assistant_url: ""         # e.g. http://homeassistant.local:8123 (token: jarvis secret HOME_ASSISTANT_TOKEN)
   voice_monkey_url: https://api-v2.voicemonkey.io
+
+web_search:
+  browser_fallback: true         # when the free search service is busy: search Google (then Bing) in Tony's Edge
+                                 # window (a background tab he closes again). A Brave/Firecrawl key, if set, goes first

@@ -1699,6 +1699,23 @@ class Browser:
             return closed
         return self._ctx_call(go, retry=False)
 
+    def look_and_close(self, url: str, js: str, wait_ms: int = 1500) -> Any:
+        """Open `url` in a NEW background tab of Tony's own, run `js` on it, close that tab (only that one: the user's
+        tabs and the tab Tony works in are untouched). For quick looks such as a web search. -> what `js` returned."""
+        def go(ctx):
+            page = ctx.new_page()
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                if wait_ms:
+                    page.wait_for_timeout(wait_ms)
+                return page.evaluate(js)
+            finally:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+        return self._ctx_call(go, retry=True)
+
     def open_in_tab(self, url: str, reuse: str = "", front: bool = True, wait_ms: int = 0) -> dict:
         """Open `url` in a tab Tony opened before whose address starts with `reuse` (never a post/page editor), or in
         a tab that's already on exactly this page, else in a new tab, so repeated looks don't pile up tabs.

@@ -80,6 +80,13 @@ def _no_speech_hints(monkeypatch):
 def _no_real_search_keys(monkeypatch):
     """Tests never use a real Brave/Firecrawl key (from the environment or a Jarvis .env)."""
     monkeypatch.setattr("jarvis.skills.web.JARVIS_ENVS", ())
+
+    import jarvis.skills.web as web
+
+    def no_browser_search(*a, **k):
+        raise RuntimeError("no browser search in tests")
+    no_browser_search.real = web.browser_search            # for the tests of the Edge search itself
+    monkeypatch.setattr(web, "browser_search", no_browser_search)
     for name in ("BRAVE_API_KEY", "FIRECRAWL_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
