@@ -107,3 +107,30 @@ def test_browsing_gets_more_steps(memory, embedder):
     reg.skills["browser_scroll"].run = lambda direction="down": "Scrolled."
     a = Agent.from_config({"agent": {"max_steps": 6, "resume_hours": 0}}, router, reg, memory, channels.confirm, learn=False)
     assert a.run("find the delivery price on that page") == "Found it."     # 9 browsing steps fit; plain tasks stop at 6
+
+
+def test_a_failed_start_lets_go_of_playwright(monkeypatch, tmp_path):
+    # Edge couldn't be reached: the Playwright driver (a ~120 MB node process) must be stopped, not left running
+    # until Tony restarts (each failed share or retry used to leave one behind)
+    import playwright.sync_api as sync_api
+    started, stopped = [], []
+
+    class FakePW:
+        class chromium:
+            @staticmethod
+            def connect_over_cdp(url):
+                raise RuntimeError("connect ECONNREFUSED 127.0.0.1:9222")
+
+        def stop(self):
+            stopped.append(1)
+
+    class Starter:
+        def start(self):
+            started.append(1)
+            return FakePW()
+    monkeypatch.setattr(sync_api, "sync_playwright", lambda: Starter())
+    monkeypatch.setattr(br, "debug_port_up", lambda port: True)
+    b = br.Browser(str(tmp_path), mode="edge")
+    with pytest.raises(br.BrowserError, match="ECONNREFUSED"):
+        b._ensure()
+    assert started == [1] and stopped == [1]

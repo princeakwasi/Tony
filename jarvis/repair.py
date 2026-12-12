@@ -462,6 +462,42 @@ def _missing_parts(app) -> list[Problem]:
                     still=lambda: bool(todo()), safe=True)]
 
 
+def _local_ai(app) -> list[Problem]:
+    """Ollama (meaning-matching for memories and tools, and the offline back-up model) is missing, stopped, lacks
+    its embedding model, or Tony switched meaning-matching off after a failure: set it all up himself."""
+    from jarvis import local_ai
+    cfg = getattr(app, "cfg", {}) or {}
+    model = local_ai.embed_model(cfg)
+    emb = getattr(app, "embedder", None)
+    if not model or emb is None or getattr(emb, "backend", None) is None:
+        return []
+    st = local_ai.state(cfg)
+    if st["running"] and st["model"] and emb.available:
+        return []
+    if not st["installed"]:
+        what = "my local AI (Ollama) isn't installed"
+    elif not st["running"]:
+        what = "my local AI (Ollama) isn't running"
+    elif not st["model"]:
+        what = f"my local AI is missing its {model} model"
+    else:
+        what = "my meaning-matching switched itself off after a hiccup"
+    what += ", so I find your memories and pick my tools by keywords only (less precise), with no offline back-up"
+    if not st["installed"] and not local_ai.can_install():
+        return [Problem("local_ai.missing", "Local AI", what,
+                        you=f"install Ollama (it asks for your password): {local_ai.LINUX_INSTALL}", quiet_days=7)]
+    steps = (["install Ollama (free, about 1 GB, with the computer's own app installer)"] if not st["installed"] else []) \
+        + (["start it"] if not st["running"] else []) \
+        + ([f"download its small {model} model (about 270 MB)"] if not st["model"] else []) \
+        + ["switch my meaning-matching back on"]
+    failed = local_ai.failed_lately(getattr(app, "memory", None))
+    return [Problem("local_ai.missing", "Local AI", what, fix=", ".join(steps),
+                    you="if it keeps failing: check the internet and free disk space, or install Ollama from ollama.com"
+                        + (f" (last try: {failed[:160]})" if failed else ""),
+                    apply=lambda: local_ai.setup(app), still=lambda: not local_ai.ready(app),
+                    safe=not failed, quiet_days=3)]
+
+
 def _telegram() -> list[Problem]:
     if not os.environ.get("TELEGRAM_BOT_TOKEN"):
         return []
@@ -490,7 +526,7 @@ def find(app, ctx=None) -> list[Problem]:
     found: list[Problem] = []
     for fn in (_updates, lambda: _models(app), lambda: _credits(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
                lambda: _browser(app, ctx), lambda: _leftover_tabs(app, ctx), lambda: _empty_drafts(app, ctx),
-               lambda: _missing_parts(app), _telegram):
+               lambda: _missing_parts(app), lambda: _local_ai(app), _telegram):
         try:
             found += fn()
         except Exception as e:

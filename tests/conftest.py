@@ -100,3 +100,60 @@ def _no_real_installs(monkeypatch):
         return real(specs, runner=runner, python=python, timeout=timeout)
     monkeypatch.setattr(parts, "install", guarded)
     monkeypatch.setattr(parts, "_failed", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_real_local_ai(monkeypatch):
+    """Tests must never probe a real Ollama, install it or download a model. By default it looks fully set up (so
+    self-repair finds nothing there); tests of jarvis.local_ai set their own state."""
+    import jarvis.local_ai as la
+    monkeypatch.setattr(la, "state", lambda cfg, **k: {"installed": True, "running": True, "model": True})
+    real = la.install
+
+    def guarded(runner=None):
+        if runner is None:
+            raise RuntimeError("no installs in tests")
+        return real(runner=runner)
+    monkeypatch.setattr(la, "install", guarded)
+    monkeypatch.setattr(la, "start", lambda cfg: False)
+
+
+READ_ONLY_GIT = {"rev-parse", "status", "diff", "log", "show", "ls-files", "remote", "config", "branch", "rev-list",
+                 "merge-base", "describe", "cat-file", "fetch", "ls-remote", "symbolic-ref", "for-each-ref"}
+
+
+@pytest.fixture(autouse=True)
+def _never_change_this_checkout(monkeypatch):
+    """Tests must never stash, reset, pull or merge in the real checkout Tony runs from. (repair.background() once
+    found the developer's uncommitted work as 'hand-edited files' and stashed it, as it should on a real laptop.)
+    Tests of the updater use their own temporary repositories, which are unaffected."""
+    from pathlib import Path
+
+    import jarvis
+    import jarvis.updater as up
+    real_root = Path(jarvis.__file__).resolve().parents[1]
+    real = up.git
+
+    def guarded(root, *args, **kw):
+        sub = next((a for a in args if not a.startswith("-") and "=" not in a), "")
+        if Path(root).resolve() == real_root and sub not in READ_ONLY_GIT:
+            return 1, f"tests may not run 'git {sub}' in the real checkout"
+        return real(root, *args, **kw)
+    monkeypatch.setattr(up, "git", guarded)
+    real_aside = up.set_aside_local_edits
+
+    def aside(root, files):
+        if Path(root).resolve() == real_root:
+            return {"ok": False, "reason": "tests may not set aside edits in the real checkout"}
+        return real_aside(root, files)
+    monkeypatch.setattr(up, "set_aside_local_edits", aside)
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_telegram(monkeypatch):
+    """Each test starts without a Telegram token or a 'current' bot left by an earlier one. (A token leaked into the
+    environment plus a leftover fake bot let a self-repair pass 'restart the Telegram link': its poller then spun
+    against the fake API for the rest of the run and ate all the memory.)"""
+    import jarvis.integrations.telegram as tg
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    tg.CURRENT = None

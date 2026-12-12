@@ -74,6 +74,17 @@ class Embedder:
     def available(self) -> bool:
         return not self._disabled
 
+    def switch_on(self) -> bool:
+        """After one failure embeddings stay off for the session; once the local model is back (installed,
+        started, downloaded) try them again. -> working now?"""
+        if self.backend is None:
+            return False
+        self._disabled = False
+        import time
+        if self.embed_one(f"check {time.time()}") is None:    # new text each time: really asks the model
+            return False
+        return True
+
     def embed(self, texts: list[str]) -> list[list[float]] | None:
         if self._disabled:
             return None

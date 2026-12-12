@@ -263,6 +263,25 @@ class MemoryStore:
             self.db.commit()
             return cur.lastrowid, True
 
+    def embed_missing_facts(self, batch: int = 64) -> int:
+        """Facts saved while meaning-matching was off have no vector (they'd only ever match by keywords):
+        give them one now. -> how many were done."""
+        with self.lock:
+            rows = [dict(r) for r in self.db.execute(
+                "SELECT id, text FROM facts WHERE active=1 AND embedding IS NULL ORDER BY id").fetchall()]
+        done = 0
+        for i in range(0, len(rows), batch):
+            part = rows[i:i + batch]
+            vecs = self.embedder.embed([r["text"] for r in part])
+            if not vecs:
+                break
+            with self.lock:
+                self.db.executemany("UPDATE facts SET embedding=? WHERE id=?",
+                                    [(_pack(v), r["id"]) for v, r in zip(vecs, part)])
+                self.db.commit()
+            done += len(part)
+        return done
+
     def relevant_facts(self, query: str, k: int = 5) -> list[dict[str, Any]]:
         facts = self._all_facts()
         if not facts:
