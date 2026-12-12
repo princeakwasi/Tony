@@ -235,3 +235,40 @@ def test_a_tab_that_never_loads_is_said_plainly(setup):
     with pytest.raises(SkillError, match="stayed empty"):
         BloggerPage(ctx).run(page="stats")
     assert not sent
+
+
+class EdgeKeepsBlank(ReconnectingBrowser):
+    """Edge keeps giving an empty tab; Tony can move to Chrome, where the page opens."""
+    app_name = "Edge"
+
+    def __init__(self):
+        super().__init__(blank_opens=5)
+        self.switched = []
+
+    def use_chrome(self, why):
+        self.switched.append(why)
+        self.app_name, self.blank_opens = "Chrome", 0
+        return True
+
+
+def test_edge_that_keeps_giving_a_blank_tab_hands_over_to_chrome(setup):
+    # "If Edge is having problems let Tony use Google Chrome in replace to Edge"
+    ctx, sent = setup
+    ctx._browser = EdgeKeepsBlank()
+    out = BloggerPage(ctx).run(page="stats")
+    assert len(ctx._browser.switched) == 1 and "about:blank" in ctx._browser.switched[0]
+    assert "Today 12" in out and sent
+
+
+def test_a_blank_tab_in_chrome_too_is_said_with_the_right_browser_name(setup):
+    ctx, sent = setup
+
+    class AlsoBlank(EdgeKeepsBlank):
+        def use_chrome(self, why):
+            self.switched.append(why)
+            self.app_name = "Chrome"        # moved, but Chrome's tab stays empty too
+            return True
+    ctx._browser = AlsoBlank()
+    with pytest.raises(SkillError, match="my Chrome tab stayed empty"):
+        BloggerPage(ctx).run(page="stats")
+    assert not sent

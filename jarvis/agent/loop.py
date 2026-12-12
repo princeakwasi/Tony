@@ -120,6 +120,22 @@ def keep_own_words(text: str) -> str:
     return " ".join(keep).strip()
 
 
+CHROME_LINE = ("\n\nTony's browser window is now GOOGLE CHROME, not Edge (Edge kept failing, or the user chose "
+               "Chrome): wherever these instructions say 'Edge window', it means his Chrome window. Say Chrome to the "
+               "user. Sign-ins aren't shared between the two, so a site may need signing in to once in Chrome.")
+
+
+def _chrome_line(skills) -> str:
+    """When Tony works in Chrome instead of Edge, the instructions (which say 'Edge window') must say so."""
+    for s in skills:
+        cfg = getattr(getattr(s, "ctx", None), "config", None)
+        if isinstance(cfg, dict):
+            bc = cfg.get("browser") or {}
+            on_chrome = bc.get("mode") == "edge" and str(bc.get("app") or "").strip().lower() == "chrome"
+            return CHROME_LINE if on_chrome else ""
+    return ""
+
+
 def says_cant(text: str) -> bool:
     """The reply refuses on grounds of ability ("I can't", "I don't have access", "as an AI")."""
     return bool(_CANT.search(text or ""))
@@ -643,6 +659,7 @@ class Agent:
                                       memory_block=memory_block(facts, self.summary) + self._learned(user_text),
                                       schedule_block=extra)
         system += topic_rules(known, user_text)
+        system += _chrome_line(skills)
         system += standing.block(self.memory)            # their standing rules: in view on EVERY request
         if relation != "new":
             system += tasks.block(active, relation)
@@ -1399,6 +1416,13 @@ class Agent:
                     log.debug("couldn't quarantine %s", name, exc_info=True)
         if not ok:
             result = self._failed_again(key, result)
+        try:                                       # e.g. Tony switched from Edge to Chrome by himself just now
+            from jarvis.integrations.browser import take_notice
+            note = take_notice()
+        except Exception:
+            note = ""
+        if note:
+            result += f"\n\nTELL THE USER: {note}"
         if len(result) > MAX_TOOL_RESULT:
             result = result[:MAX_TOOL_RESULT] + f"\n... [truncated, {len(result)} chars total]"
         seen[key] = result

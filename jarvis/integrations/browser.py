@@ -1066,6 +1066,105 @@ def edge_path(configured: str = "") -> str | None:
     return None
 
 
+def find_edge(configured: str = "") -> str | None:
+    """Where Microsoft Edge itself is installed (never Chrome: see chrome_path)."""
+    import os
+    import shutil
+
+    if configured:
+        return configured if Path(configured).expanduser().exists() or shutil.which(configured) else None
+    env = os.environ
+    cands = [Path(env[k]) / r"Microsoft\Edge\Application\msedge.exe"
+             for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if env.get(k)]
+    cands.append(Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"))
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    for name in ("msedge", "microsoft-edge", "microsoft-edge-stable"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+def chrome_path(configured: str = "") -> str | None:
+    """Where Google Chrome is installed (Tony's stand-in when Edge keeps failing)."""
+    import os
+    import shutil
+
+    if configured:
+        return configured if Path(configured).expanduser().exists() or shutil.which(configured) else None
+    env = os.environ
+    cands = [Path(env[k]) / r"Google\Chrome\Application\chrome.exe"
+             for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if env.get(k)]
+    cands.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    for name in ("google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+APP_NAMES = {"edge": "Edge", "chrome": "Chrome"}
+
+
+def window_settings(bc: dict | None) -> dict:
+    """Which real browser Tony works in, with its remote-control port, profile folder and configured path.
+    Edge normally; Chrome when the user chose it or Edge kept failing (browser.app). Chrome gets its OWN profile
+    folder and port, so it never collides with Tony's Edge window and Edge's sign-ins stay where they are."""
+    from jarvis.config import expand
+
+    bc = bc or {}
+    edge_port = int(bc.get("debug_port", 9222) or 9222)
+    if str(bc.get("app") or "edge").strip().lower() == "chrome":
+        return {"app": "chrome", "name": "Chrome", "port": int(bc.get("chrome_debug_port") or edge_port + 1),
+                "profile": str(expand(bc.get("chrome_profile_dir") or "~/.jarvis/chrome-profile")),
+                "exe": str(bc.get("chrome_path") or "")}
+    return {"app": "edge", "name": "Edge", "port": edge_port,
+            "profile": str(expand(bc.get("edge_profile_dir") or "~/.jarvis/edge-profile")),
+            "exe": str(bc.get("edge_path") or "")}
+
+
+def browser_exe(app: str, configured: str = "") -> str | None:
+    return chrome_path(configured) if app == "chrome" else find_edge(configured)
+
+
+_NOTICE: dict = {"say": None, "pending": ""}
+
+
+def set_notice(fn) -> None:
+    """The runtime's way to tell the user something right away (all outputs): used when Tony switches browsers."""
+    _NOTICE["say"] = fn
+
+
+def announce(text: str) -> None:
+    fn = _NOTICE["say"]
+    if fn is not None:
+        try:
+            fn(text)
+            return
+        except Exception:
+            log.exception("couldn't send the browser notice")
+    _NOTICE["pending"] = text          # no runtime (plain terminal / tests): the next tool result carries it
+
+
+def take_notice() -> str:
+    text, _NOTICE["pending"] = _NOTICE["pending"], ""
+    return text
+
+
+SWITCHED_MSG = ("Sir, Microsoft Edge kept failing ({why}), so I've switched to Google Chrome and work in my own Chrome "
+                "window now. Your sign-ins are in Edge, not in Chrome: please sign in once in that Chrome window to "
+                "Blogger (your Google account), Facebook and X, so I can keep reading your stats and sharing your "
+                "posts. Say “use Edge” any time to switch me back.")
+
+# The connection to Edge itself broke (not merely a slow page): a reason to carry on in Chrome instead.
+EDGE_BROKE = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|"
+                        r"refused|reset|lost)|econnrefused|browser closed|couldn't start the browser|crashed|"
+                        r"connect_over_cdp|not connected|remote-control port", re.I)
+
+
 def debug_port_up(port: int) -> bool:
     import urllib.request
     try:
@@ -1099,8 +1198,9 @@ def quiet_media(pages, wait=None) -> int:
     return paused
 
 
-def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
-    """Start Edge with remote control on 127.0.0.1 only, in Tony's Edge profile (your sign-ins there persist)."""
+def launch_edge(exe: str, port: int, profile_dir: str, url: str = "", name: str = "Edge") -> None:
+    """Start Edge (or Chrome: same switches) with remote control on 127.0.0.1 only, in Tony's own profile for it
+    (your sign-ins there persist)."""
     import subprocess
     import time
 
@@ -1114,8 +1214,8 @@ def launch_edge(exe: str, port: int, profile_dir: str, url: str = "") -> None:
         if debug_port_up(port):
             return
         time.sleep(0.5)
-    raise BrowserError("Edge started but didn't open its remote-control port. If an Edge window with this profile was "
-                       "already open without it, close that window and try again.")
+    raise BrowserError(f"{name} started but didn't open its remote-control port. If a {name} window with this profile "
+                       "was already open without it, close that window and try again.")
 
 
 LOST = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|refused|"
@@ -1152,13 +1252,20 @@ def tab_id(page) -> str:
 
 class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
-                 mode: str = "private", port: int = 9222, exe: str = ""):
+                 mode: str = "private", port: int = 9222, exe: str = "", app: str = "edge",
+                 alt: dict | None = None, fallback: bool = True, on_switch: Callable | None = None):
         self._pages: dict[str, Any] = {}  # each lane's current tab (see LANE)
         self._lane = "main"
         self.profile_dir = str(Path(profile_dir).expanduser())
         self.headless = headless
         self.mode = "edge" if str(mode).lower() in ("edge", "chrome", "yours", "real") else "private"
         self.port, self.exe = int(port or 9222), exe
+        self.app = "chrome" if str(app).lower() == "chrome" else "edge"   # which real browser (mode "edge" only)
+        self.alt = alt                    # Chrome's port/profile/exe, for carrying on in Chrome when Edge keeps failing
+        self.fallback = fallback
+        self.on_switch = on_switch        # get_browser: remembers the switch and tells the user
+        self.switched = ""                # why Tony moved from Edge to Chrome (this session), "" if he didn't
+        self._fails = 0                   # Edge failing to start/connect in a row (kept across reset())
         self._page = page                 # tests inject a fake page
         self._direct = run                # tests inject a synchronous runner (bypass the thread/Playwright)
         self._q: "queue.Queue" = queue.Queue()
@@ -1175,6 +1282,46 @@ class Browser:
         # address, a background look or a click lands on, so no caller (chat, page watch, scheduled job, redirect) can
         # leave Blogger's New post editor open and its empty draft behind (blogger_map.leave_new_editor).
         self.guard: Callable | None = None
+
+    @property
+    def app_name(self) -> str:
+        return APP_NAMES.get(self.app, "Edge")
+
+    def use_chrome(self, why: str, reset: bool = True) -> bool:
+        """Edge keeps failing: carry on in Google Chrome, in Tony's own Chrome profile (its own port too, so it never
+        collides with Edge). Nothing of Edge's is closed or changed; its sign-ins simply aren't in Chrome, which the
+        user is told (on_switch). -> False when it can't (already Chrome, private mode, switched off, no Chrome)."""
+        if self.mode != "edge" or self.app == "chrome" or not self.fallback or not self.alt:
+            return False
+        if not chrome_path(str(self.alt.get("exe") or "")):
+            return False
+        log.warning("Edge kept failing (%s): switching to Google Chrome", why)
+        self.app = "chrome"
+        self.port = int(self.alt.get("port") or self.port + 1)
+        self.profile_dir = str(Path(str(self.alt.get("profile") or "~/.jarvis/chrome-profile")).expanduser())
+        self.exe = str(self.alt.get("exe") or "")
+        self._fails = 0
+        self.switched = why
+        if self.on_switch is not None:
+            try:
+                self.on_switch("chrome", why)
+            except Exception:
+                log.exception("couldn't record the switch to Chrome")
+        if reset:
+            self.reset()
+        return True
+
+    def _start_real(self, pw):
+        """Connect to Tony's real browser window, opening it if it isn't running. -> (cdp, relaunched)."""
+        relaunched = False
+        if not debug_port_up(self.port):
+            exe = browser_exe(self.app, self.exe)
+            if not exe:
+                raise BrowserError(("Google Chrome" if self.app == "chrome" else "Microsoft Edge")
+                                   + f" isn't installed where I can find it; set browser.{self.app}_path")
+            launch_edge(exe, self.port, self.profile_dir, name=self.app_name)
+            relaunched = True
+        return pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}"), relaunched
 
     @property
     def _page(self):
@@ -1226,9 +1373,18 @@ class Browser:
                     raise
                 self._sleep(pause)
                 self.reset()
+        if self.app == "edge" and EDGE_BROKE.search(f"{first} {last}") and \
+                self.use_chrome("my connection to it kept breaking: " + " ".join(str(last).split())[:120]):
+            try:                                   # Edge itself is the problem: the same step, once, in Chrome
+                result = self._call_once(fn, timeout)
+                self.reconnected = True
+                return result
+            except BrowserError as e:
+                last = e
         raise BrowserError(f"the browser connection broke and reconnecting didn't fix it after several tries: "
-                           f"{str(last)[:160]}. Fix: close every Edge window Tony opened (or restart Edge), then ask "
-                           "me again — I reopen it myself; if it keeps happening, restart me") from last
+                           f"{str(last)[:160]}. Fix: close every {self.app_name} window Tony opened (or restart "
+                           f"{self.app_name}), then ask me again — I reopen it myself; if it keeps happening, restart "
+                           "me") from last
 
     def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()
@@ -1272,7 +1428,7 @@ class Browser:
         self._thread = threading.Thread(target=self._loop, args=(self._q, self._ready, self._gen), daemon=True,
                                         name="browser")
         self._thread.start()
-        self._ready.wait(60)
+        self._ready.wait(90)                     # (Edge failing, then Chrome starting, can take a while)
         if self._err and self.mode != "edge" and re.search(r"Executable doesn't exist|playwright install", str(self._err)):
             fixed = install_chromium()            # private mode's own browser was never downloaded: get it, once
             if fixed is True:
@@ -1291,14 +1447,19 @@ class Browser:
 
             pw = sync_playwright().start()
             if self.mode == "edge":
-                relaunched = False
-                if not debug_port_up(self.port):
-                    exe = edge_path(self.exe)
-                    if not exe:
-                        raise BrowserError("Microsoft Edge isn't installed where I can find it; set browser.edge_path")
-                    launch_edge(exe, self.port, self.profile_dir)
-                    relaunched = True
-                cdp = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}")
+                try:
+                    cdp, relaunched = self._start_real(pw)
+                except Exception as e:
+                    if self.app != "edge" or gen != self._gen:
+                        raise
+                    self._fails += 1                   # Edge missing, or failing to start/connect twice running:
+                    missing = not find_edge(self.exe)  # carry on in Chrome (the user is told)
+                    why = ("Edge isn't installed" if missing else
+                           "it wouldn't start or let me connect: " + " ".join(str(e).split())[:120])
+                    if not (missing or self._fails >= 2) or not self.use_chrome(why, reset=False):
+                        raise
+                    cdp, relaunched = self._start_real(pw)
+                self._fails = 0
                 ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
                 page = ctx.pages[-1] if ctx.pages else ctx.new_page()
                 if relaunched and self.last_url and gen > 0 and not MEDIA_URL.search(self.last_url):
@@ -1371,7 +1532,10 @@ class Browser:
 
     # ---- Tony's own tabs: reused, never piled up -------------------------------------------------------------
     def _tab_file(self) -> Path | None:
-        return None if self._direct is not None else TAB_FILE.expanduser()
+        if self._direct is not None:
+            return None
+        f = TAB_FILE.expanduser()
+        return f.with_name("chrome_tabs.json") if self.app == "chrome" else f
 
     def _save_tabs(self) -> None:
         f = self._tab_file()
@@ -1756,13 +1920,30 @@ def get_browser(ctx) -> Browser:
     if b is None:
         bc = (ctx.config or {}).get("browser", {})
         mode = str(bc.get("mode", "private"))
-        prof = bc.get("edge_profile_dir", "~/.jarvis/edge-profile") if mode == "edge" else bc.get("profile_dir", "~/.jarvis/browser-profile")
-        b = Browser(expand(prof), bool(bc.get("headless", True)), mode=mode, port=int(bc.get("debug_port", 9222)),
-                    exe=str(bc.get("edge_path") or ""))
+        win = window_settings(bc)
+        chrome = window_settings({**bc, "app": "chrome"})
+        prof = win["profile"] if mode == "edge" else expand(bc.get("profile_dir", "~/.jarvis/browser-profile"))
+        b = Browser(prof, bool(bc.get("headless", True)), mode=mode, port=win["port"], exe=win["exe"],
+                    app=win["app"], alt=chrome, fallback=bool(bc.get("chrome_fallback", True)),
+                    on_switch=lambda app, why: switched_to(ctx, app, why))
         ctx._browser = b
     if getattr(b, "guard", "") is None:
         b.guard = landing_guard(ctx)
     return b
+
+
+def switched_to(ctx, app: str, why: str = "") -> None:
+    """Tony moved to another browser by himself (Edge kept failing): remember it (stays after a restart) and tell
+    the user, once, that the sites must be signed in to again there."""
+    cfg = ctx.config if ctx.config is not None else {}
+    cfg.setdefault("browser", {})["app"] = app
+    try:
+        from jarvis.config import set_user_setting
+        set_user_setting("browser.app", app)
+    except Exception:
+        log.exception("couldn't save browser.app")
+    if app == "chrome":
+        announce(SWITCHED_MSG.format(why=why or "it kept failing"))
 
 
 def landing_guard(ctx) -> Callable:

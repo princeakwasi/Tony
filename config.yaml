@@ -365,6 +365,12 @@ browser:                         # the browser Tony can operate
   edge_profile_dir: ~/.jarvis/edge-profile   # the Edge profile Tony works in (sign in to your sites there once)
   edge_path: ""                  # blank = find Edge automatically
   debug_port: 9222               # Edge's remote-control port (only reachable from this computer)
+  app: edge                      # which real browser in edge mode: edge | chrome. Tony switches to chrome by himself
+                                 # (and tells you) when Edge keeps failing; "use Edge" or  jarvis edge  switches back
+  chrome_fallback: true          # false = never move to Chrome by himself
+  chrome_profile_dir: ~/.jarvis/chrome-profile   # Chrome's own profile (sign-ins there are separate from Edge's)
+  chrome_path: ""                # blank = find Chrome automatically
+  chrome_debug_port: 9223        # Chrome's remote-control port (its own, so it never collides with Edge)
   profile_dir: ~/.jarvis/browser-profile   # private mode's own profile: no access to your real browser's logins
   headless: true                 # false to watch it work in a visible window
   # Needs Playwright: pip install playwright && playwright install chromium

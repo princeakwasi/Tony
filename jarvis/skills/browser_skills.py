@@ -381,57 +381,77 @@ class BrowserScroll(Skill):
 
 class OpenEdgeWindow(Skill):
     name = "open_edge_window"
-    description = ("Open Tony's Edge window and switch Tony to it, so he can read pages the user is signed in to (work "
-                   "site, dashboards, accounts). Use when a page needs a sign-in, or the user asks you to use Edge. The "
-                   "user signs in there once; it's remembered.")
-    keywords = "edge window open browser sign in login logged in work site dashboard account use edge"
-    triggers = TRIGGERS
-    parameters = {"type": "object", "properties": {"url": {"type": "string", "description": "optional page to open in it"}}}
+    description = ("Open Tony's own browser window (Microsoft Edge, or Google Chrome) and switch Tony to it, so he can "
+                   "read pages the user is signed in to (work site, dashboards, accounts). Use when a page needs a "
+                   "sign-in, or the user asks you to use Edge or to use Chrome instead ('use Chrome', 'switch back to "
+                   "Edge'): pass app then. The user signs in there once; it's remembered. Edge and Chrome keep "
+                   "separate sign-ins.")
+    keywords = "edge chrome google chrome window open browser sign in login logged in work site dashboard account use edge use chrome switch browser"
+    triggers = TRIGGERS + r"|\bchrome\b"
+    parameters = {"type": "object", "properties": {
+        "url": {"type": "string", "description": "optional page to open in it"},
+        "app": {"type": "string", "enum": ["edge", "chrome"],
+                "description": "only when the user asks for a particular browser; otherwise leave it out (the current "
+                               "one is used)"}}}
 
     def precheck(self, args: dict) -> str | None:
         return blogger_new_post(self.ctx, str(args.get("url") or ""))
 
-    def run(self, url: str = "") -> str:
+    def run(self, url: str = "", app: str = "") -> str:
         from jarvis.config import set_user_setting
-        from jarvis.integrations.browser import debug_port_up, edge_path, launch_edge
+        from jarvis.integrations.browser import browser_exe, debug_port_up, launch_edge, window_settings
         _enabled(self.ctx)
         cfg = self.ctx.config if self.ctx.config is not None else {}
         bc = cfg.setdefault("browser", {})
-        port = int(bc.get("debug_port", 9222))
         if url and not url.startswith(("http://", "https://")):
             url = "https://" + url
+        app = str(app or "").strip().lower()
+        now = window_settings(bc)["app"]
+        changed = []
         if bc.get("mode") != "edge":
+            changed.append(("browser.mode", "edge"))
+        if app in ("edge", "chrome") and app != now:
+            changed.append(("browser.app", app))
+        for key, value in changed:
             try:
-                set_user_setting("browser.mode", "edge")      # stays on after a restart
+                set_user_setting(key, value)              # stays on after a restart
             except Exception:
                 pass
-            bc["mode"] = "edge"
-            old = getattr(self.ctx, "_browser", None)       # the private browser: replaced by the Edge one
-            if old is not None:
+            bc[key.split(".", 1)[1]] = value
+        if changed:
+            old = getattr(self.ctx, "_browser", None)     # the old browser connection: replaced (a real browser
+            if old is not None:                           # window stays open: only Tony's private one is closed)
                 try:
                     old.close()
                 except Exception:
                     pass
                 self.ctx._browser = None
+        win = window_settings(bc)
+        name, port = win["name"], win["port"]
+        other = "Edge" if name == "Chrome" else "Chrome"
+        switched = (f" Tony now uses {name} instead of {other}: the sites must be signed in to once in this {name} "
+                    f"window (sign-ins aren't shared between Edge and Chrome)." if ("browser.app", win["app"]) in changed
+                    else "")
         if debug_port_up(port):
             if url:
                 _browser(self.ctx).goto(url)
-            return ("Tony's Edge window is open and Tony is using it. If the site needs a sign-in, the user signs in "
-                    "there (once), then you read it with browser_tabs / browser_switch_tab.")
-        exe = edge_path(str(bc.get("edge_path") or ""))
+            return (f"Tony's {name} window is open and Tony is using it.{switched} If the site needs a sign-in, the "
+                    "user signs in there (once), then you read it with browser_tabs / browser_switch_tab.")
+        exe = browser_exe(win["app"], win["exe"])
         if not exe:
-            raise SkillError("Microsoft Edge wasn't found on this computer (set its path with: jarvis set "
-                             "browser.edge_path \"C:\\...\\msedge.exe\")")
+            full = "Google Chrome" if win["app"] == "chrome" else "Microsoft Edge"
+            raise SkillError(f"{full} wasn't found on this computer (set its path with: jarvis set "
+                             f"browser.{win['app']}_path \"C:\\...\\{'chrome' if win['app'] == 'chrome' else 'msedge'}.exe\")")
         old = getattr(self.ctx, "_browser", None)
-        if old is not None:          # it was connected to an Edge window that's gone: let go of it, connect afresh
+        if old is not None:          # it was connected to a window that's gone: let go of it, connect afresh
             old.reset()
         try:
-            launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))), url or "about:blank")
+            launch_edge(exe, port, win["profile"], url or "about:blank", name=name)
         except BrowserError as e:
             raise SkillError(str(e)) from e
-        return ("Opened Tony's Edge window" + (f" at {url}" if url else "") + ". Tell the user: sign in to the site in "
-                "THAT window (once, it's remembered), then say 'done'; you then read it with browser_tabs / "
-                "browser_switch_tab. Don't ask them for passwords or cookies.")
+        return (f"Opened Tony's {name} window" + (f" at {url}" if url else "") + f".{switched} Tell the user: sign in "
+                "to the site in THAT window (once, it's remembered), then say 'done'; you then read it with "
+                "browser_tabs / browser_switch_tab. Don't ask them for passwords or cookies.")
 
 
 class BrowserDownload(Skill):

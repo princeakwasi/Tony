@@ -89,8 +89,8 @@ def test_open_edge_window_switches_tony_to_edge(monkeypatch, tmp_path):
     saved, launched = {}, []
     monkeypatch.setattr(config, "set_user_setting", lambda k, v: saved.update({k: v}))
     monkeypatch.setattr(br, "debug_port_up", lambda port: False)
-    monkeypatch.setattr(br, "edge_path", lambda c="": "msedge.exe")
-    monkeypatch.setattr(br, "launch_edge", lambda exe, port, prof, url="": launched.append(url))
+    monkeypatch.setattr(br, "find_edge", lambda c="": "msedge.exe")
+    monkeypatch.setattr(br, "launch_edge", lambda exe, port, prof, url="", name="Edge": launched.append(url))
 
     class Old:
         closed = False

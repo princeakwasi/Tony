@@ -86,6 +86,10 @@ def _no_real_browser_window(monkeypatch):
     monkeypatch.setattr(br, "launch_edge", blocked)
     monkeypatch.setattr(br, "debug_port_up", lambda port: False)
     monkeypatch.setattr(br, "install_chromium", lambda runner=None: "no downloads in tests")
+    monkeypatch.setattr(br, "chrome_path", lambda configured="": None)    # no real Chrome found unless a test says so
+    monkeypatch.setattr(br, "find_edge", lambda configured="": None)
+    monkeypatch.setitem(br._NOTICE, "say", None)                          # no runtime from an earlier test
+    monkeypatch.setitem(br._NOTICE, "pending", "")
 
 
 @pytest.fixture(autouse=True)

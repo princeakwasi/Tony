@@ -262,29 +262,30 @@ def _browser(app, ctx) -> list[Problem]:
     if str(bc.get("mode", "private")) != "edge":
         return []
     from jarvis.integrations import browser as br
-    port = int(bc.get("debug_port", 9222))
+    win = br.window_settings(bc)                      # Edge, or Chrome once Tony has moved to it
+    name, port = win["name"], win["port"]
     if br.debug_port_up(port):
         return []
 
     def apply() -> str:
-        exe = br.edge_path(str(bc.get("edge_path") or ""))
+        exe = br.browser_exe(win["app"], win["exe"])
         if not exe:
-            raise RuntimeError("Microsoft Edge isn't installed where I can find it")
-        from jarvis.config import expand
-        br.launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))))
+            raise RuntimeError(("Google Chrome" if win["app"] == "chrome" else "Microsoft Edge")
+                               + " isn't installed where I can find it")
+        br.launch_edge(exe, port, win["profile"], name=name)
         b = getattr(ctx, "_browser", None)
         if b is not None:
             b.reset()
         for _ in range(20):
             if br.debug_port_up(port):
-                return "opened my Edge window again (same sign-ins)"
+                return f"opened my {name} window again (same sign-ins)"
             time.sleep(0.5)
-        raise RuntimeError("Edge started but I still can't connect to it")
+        raise RuntimeError(f"{name} started but I still can't connect to it")
 
     needed = _browser_needed(app)                     # the user may have closed it on purpose: reopen it
-    return [Problem("browser.edge_closed", "Browser", "my Edge window is closed, so I can't work on web pages"
+    return [Problem("browser.edge_closed", "Browser", f"my {name} window is closed, so I can't work on web pages"
                     + (f" (and {needed} needs it)" if needed else ""), safe=bool(needed),
-                    fix="open my Edge window again (your sign-ins are kept)", apply=apply,
+                    fix=f"open my {name} window again (your sign-ins are kept)", apply=apply,
                     still=lambda: not br.debug_port_up(port))]
 
 

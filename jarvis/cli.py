@@ -537,34 +537,39 @@ def _video_offline_setup() -> int:
     return 0
 
 
-def _edge_command(args: list[str]) -> int:
-    """`jarvis edge`: open Tony's Edge window (remote control on, this computer only) and switch Tony to it.
-    `jarvis edge off` puts Tony back on his private browser."""
-    from jarvis.config import expand, load_config, set_user_setting
-    from jarvis.integrations.browser import BrowserError, debug_port_up, edge_path, launch_edge
+def _edge_command(args: list[str], app: str = "edge") -> int:
+    """`jarvis edge` / `jarvis chrome`: open Tony's Edge (or Chrome) window (remote control on, this computer only)
+    and switch Tony to it. `jarvis edge off` puts Tony back on his private browser."""
+    from jarvis.config import load_config, set_user_setting
+    from jarvis.integrations.browser import BrowserError, browser_exe, debug_port_up, launch_edge, window_settings
 
     if args[:1] == ["off"]:
         set_user_setting("browser.mode", "private")
         print("Tony is back on his own private browser. Restart Tony to apply.")
         return 0
     bc = load_config().get("browser", {}) or {}
-    port = int(bc.get("debug_port", 9222))
-    if bc.get("mode") != "edge":
+    name = "Chrome" if app == "chrome" else "Edge"
+    if bc.get("mode") != "edge" or window_settings(bc)["app"] != app:
         set_user_setting("browser.mode", "edge")
-        print("Tony will now use your Edge window (restart Tony once to apply).")
-    if debug_port_up(port):
-        print("Tony's Edge window is already open.")
+        set_user_setting("browser.app", app)
+        bc = {**bc, "mode": "edge", "app": app}
+        print(f"Tony will now use your {name} window (restart Tony once to apply).")
+    win = window_settings(bc)
+    if debug_port_up(win["port"]):
+        print(f"Tony's {name} window is already open.")
         return 0
-    exe = edge_path(str(bc.get("edge_path") or ""))
+    exe = browser_exe(app, win["exe"])
     if not exe:
-        print("Couldn't find Microsoft Edge. Set its path:  jarvis set browser.edge_path \"C:\\...\\msedge.exe\"")
+        what = "Google Chrome" if app == "chrome" else "Microsoft Edge"
+        file = "chrome.exe" if app == "chrome" else "msedge.exe"
+        print(f"Couldn't find {what}. Set its path:  jarvis set browser.{app}_path \"C:\\...\\{file}\"")
         return 1
     try:
-        launch_edge(exe, port, str(expand(bc.get("edge_profile_dir", "~/.jarvis/edge-profile"))), "https://www.google.com")
+        launch_edge(exe, win["port"], win["profile"], "https://www.google.com", name=name)
     except BrowserError as e:
         print(f"Failed: {e}")
         return 1
-    print("Opened Tony's Edge window. Sign in to the sites you want Tony to help with (once: they're remembered),")
+    print(f"Opened Tony's {name} window. Sign in to the sites you want Tony to help with (once: they're remembered),")
     print("and use this window for your browsing. Tony can see its tabs and, with your OK, click and type in them.")
     return 0
 
@@ -670,8 +675,8 @@ def main(argv: list[str] | None = None) -> int:
         return _telegram_code()
     if argv[:1] == ["video-offline-setup"]:
         return _video_offline_setup()
-    if argv[:1] == ["edge"]:
-        return _edge_command(argv[1:])
+    if argv[:1] in (["edge"], ["chrome"]):
+        return _edge_command(argv[1:], app=argv[0])
     if argv[:1] == ["x-setup"]:
         import getpass
 

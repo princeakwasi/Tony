@@ -33,6 +33,25 @@ def _blank(r) -> bool:
     return not url.startswith(("http://", "https://"))
 
 
+def _app(b) -> str:
+    return str(getattr(b, "app_name", "") or "Edge")
+
+
+def _open_and_read(b, url: str, wait: float) -> tuple[dict, dict]:
+    """Open the page in Tony's tab, let it fill in, read it. -> (what opening returned, what the read saw)."""
+    r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
+    if _blank(r):                                     # the tab didn't go anywhere: once more, in earnest
+        _sleep(2.0)
+        r = bm.open_page(b, url, front=True)
+    opened = r
+    if wait:
+        _sleep(wait)
+        r = b.read()
+        if _blank(r) and not _blank(opened):          # read another tab (the browser reconnected meanwhile):
+            r = _reread(b, opened, url)               # read the one that's on the page just opened
+    return opened, r
+
+
 def _reread(b, opened: dict, url: str) -> dict:
     """Read the tab that's on the page just opened; failing that, open it again and read that."""
     prefix = ((opened.get("url") or url).split("#")[0]).split("?")[0]
@@ -68,10 +87,11 @@ class LearnBlogger(Skill):
             return bm.describe(data)
         if not bm.blog_id(self.ctx):
             raise SkillError("I don't know which blog is yours yet: set the Blogger blog first (blog id), then ask again")
+        b = _browser(self.ctx)
         try:
-            data = bm.learn(self.ctx, _browser(self.ctx), sleep=_sleep)
+            data = bm.learn(self.ctx, b, sleep=_sleep)
         except PermissionError as e:
-            raise SkillError(f"{e}. Sign in to Blogger once in my Edge window, then ask me again") from e
+            raise SkillError(f"{e}. Sign in to Blogger once in my {_app(b)} window, then ask me again") from e
         except Exception as e:
             raise SkillError(f"couldn't go through the Blogger pages: {e}. Try again: the browser reconnects by itself") from e
         return (f"I went through {len(data['pages'])} Blogger page(s) and saved what's on each.\n" + bm.describe(data)
@@ -120,27 +140,25 @@ class BloggerPage(Skill):
             raise SkillError(f"there's no Blogger page called '{page}'. " + bm.describe(data))
         name, url = found
         b = _browser(self.ctx)
+        wait = min(float(wait_seconds or 0), 30.0) + (3.0 if "/stats/" in url else 0.0)   # stat cards fill in late
         try:
-            r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
-            if _blank(r):                                     # the tab didn't go anywhere: once more, in earnest
-                _sleep(2.0)
-                r = bm.open_page(b, url, front=True)
-            opened = r
-            extra = 3.0 if "/stats/" in url else 0.0          # stat cards and charts fill in after the page loads
-            if extra or wait_seconds:
-                _sleep(min(float(wait_seconds or 0), 30.0) + extra)
-                r = b.read()
-                if _blank(r) and not _blank(opened):          # read another tab (the browser reconnected meanwhile):
-                    r = _reread(b, opened, url)               # read the one that's on the page just opened
+            opened, r = _open_and_read(b, url, wait)
+            use_chrome = getattr(b, "use_chrome", None)
+            if _blank(r) and use_chrome is not None and use_chrome("it kept giving me an empty tab (about:blank) "
+                                                                   f"for the Blogger {name} page"):
+                opened, r = _open_and_read(b, url, wait)       # Edge is the problem: the same page in Chrome
         except Exception as e:
-            raise SkillError(f"couldn't open the Blogger {name} page in my Edge window: {e}. Try again: it reconnects "
-                             "by itself") from e
+            raise SkillError(f"couldn't open the Blogger {name} page in my {_app(b)} window: {e}. Try again: it "
+                             "reconnects by itself") from e
         if _blank(r):
-            raise SkillError(f"my Edge tab stayed empty (about:blank) when I opened the Blogger {name} page twice, so "
-                             "I couldn't see it. Tell the user exactly that, and that my connection to Edge may have "
-                             "dropped: closing the Edge window I opened and asking again usually fixes it.")
+            raise SkillError(f"my {_app(b)} tab stayed empty (about:blank) when I opened the Blogger {name} page "
+                             f"twice, so I couldn't see it. Tell the user exactly that, and that my connection to "
+                             f"{_app(b)} may have dropped: closing the {_app(b)} window I opened and asking again "
+                             "usually fixes it.")
         if r.get("login"):
-            raise SkillError("Blogger is asking to sign in in my Edge window, so I can't see the page. Sign in once there")
+            raise SkillError(f"Blogger is asking to sign in in my {_app(b)} window, so I can't see the page. Tell the "
+                             f"user: sign in to Blogger (their Google account) once in that {_app(b)} window, then ask "
+                             "again")
         landed = r.get("url") or url
         if not bm.landed_ok(url, landed):
             alt = bm.via_menu(b, bid, name)                   # the usual address is wrong: use Blogger's own menu
@@ -220,7 +238,7 @@ class BloggerPage(Skill):
             except Exception as e:
                 raise SkillError(f"opened the page but couldn't take the picture: {e}") from e
             from .sharing import SendScreenshot
-            what = f"Blogger {name}" + (f" after clicking {' > '.join(done)}" if done else "") + " in my Edge window"
+            what = f"Blogger {name}" + (f" after clicking {' > '.join(done)}" if done else "") + f" in my {_app(b)} window"
             sent = SendScreenshot(self.ctx)._send(path.read_bytes(), what)
         return (f"Opened the Blogger {name} page ({r.get('title') or ''} — {r.get('url') or url})"
                 + (f", clicked {' then '.join(done)}" if done else "") + ".\n" + (sent + "\n" if sent else "")
@@ -308,8 +326,8 @@ class BloggerReport(Skill):
                     _sleep(3.0)
                     r = b.read()
                 if r.get("login"):
-                    raise SkillError("Blogger is asking to sign in in my Edge window, so I can't read it. Sign in once "
-                                     "there, then ask again")
+                    raise SkillError(f"Blogger is asking to sign in in my {_app(b)} window, so I can't read it. Sign "
+                                     "in once there, then ask again")
                 if not bm.landed_ok(url, r.get("url") or url):
                     alt = bm.via_menu(b, bid, name)
                     if alt is None:

@@ -100,7 +100,7 @@ def test_connection_errors_are_recognised():
 def test_reopening_edge_lets_go_of_the_dead_connection(monkeypatch, tmp_path):
     import jarvis.integrations.browser as br
     from jarvis.skills.browser_skills import OpenEdgeWindow
-    monkeypatch.setattr(br, "edge_path", lambda c="": "msedge.exe")
+    monkeypatch.setattr(br, "find_edge", lambda c="": "msedge.exe")
     monkeypatch.setattr(br, "launch_edge", lambda *a, **k: None)
     ctx = SkillContext(config={"browser": {"mode": "edge", "edge_profile_dir": str(tmp_path)}}, memory=None, router=None)
     resets = []

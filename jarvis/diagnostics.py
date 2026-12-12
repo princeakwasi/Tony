@@ -131,7 +131,7 @@ def _settings(cfg: dict) -> str:
     b = (cfg.get("blog") or {})
     br = (cfg.get("browser") or {})
     call = ((cfg.get("telegram") or {}).get("call") or {})
-    return (f"browser mode: {br.get('mode', 'private')}, debug port {br.get('debug_port', 9222)}\n"
+    return (f"browser mode: {br.get('mode', 'private')} ({br.get('app') or 'edge'}), debug port {br.get('debug_port', 9222)}\n"
             f"blog: id {'set' if b.get('blogger_blog_id') else 'NOT set'}, facebook_share {b.get('facebook_share', 'personal')}, "
             f"always_share {b.get('always_share', True)}, auto_sync {b.get('auto_sync', True)}\n"
             f"calls: username {'set' if call.get('username') else 'not set'}, approval_after "
@@ -149,9 +149,10 @@ def _computer() -> str:
     except Exception:
         pass
     try:
-        from jarvis.integrations.browser import debug_port_up, edge_path
-        bits.append(f"Edge: {edge_path() or 'not found'}; Tony's Edge window "
-                    f"{'is' if debug_port_up(9222) else 'is NOT'} connected")
+        from jarvis.integrations.browser import chrome_path, debug_port_up, find_edge
+        bits.append(f"Edge: {find_edge() or 'not found'}; Chrome: {chrome_path() or 'not found'}; Tony's Edge window "
+                    f"{'is' if debug_port_up(9222) else 'is NOT'} connected, his Chrome window "
+                    f"{'is' if debug_port_up(9223) else 'is NOT'}")
     except Exception:
         pass
     return "\n".join(bits)

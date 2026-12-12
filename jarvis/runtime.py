@@ -59,6 +59,11 @@ class Runtime:
     def start(self) -> None:
         from jarvis import channels
         channels.set_fallback(self.send_file)
+        try:                                       # Tony switching browsers by himself is said to the user at once
+            from jarvis.integrations import browser
+            browser.set_notice(lambda text: self.say(text, alert=True))
+        except Exception:
+            log.exception("couldn't set the browser notice")
         w = ReminderWatcher(self.app.memory, self._reminder_fired)
         w.start()
         self._stoppers.append(w.stop)
