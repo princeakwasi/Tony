@@ -372,13 +372,17 @@ def sign_in(ctx, browser, site: str, driver: Any = None, ask_secret: Callable | 
                          f"{name} app) and tap Yes / Approve. The page says: “{first_lines(s.text, 2)}”.")
                     told_number = "-"
                 waited = 0.0
-                while waited < PHONE_WAIT:
-                    d.wait(3)
-                    waited += 3
-                    again = d.snapshot()
-                    if state(site, again) != "phone" or tap_number(again.text) != number:
-                        break
-                else:
+                from jarvis.channels import waiting_on_user
+                with waiting_on_user():              # waiting for the user's tap: the watchdog doesn't count it
+                    while waited < PHONE_WAIT:
+                        d.wait(3)
+                        waited += 3
+                        again = d.snapshot()
+                        if state(site, again) != "phone" or tap_number(again.text) != number:
+                            break
+                    else:
+                        waited = -1
+                if waited == -1:
                     return Result(False, f"{name} is still waiting for you to approve on your phone"
                                          + (f" (tap {number})" if number and number != "-" else "")
                                          + ". Approve it, then ask me again.", steps)

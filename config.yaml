@@ -155,6 +155,11 @@ approval:                        # what Tony must ask you before doing
 agent:
   max_steps: 6                   # tool-call rounds per request
   browse_max_steps: 15           # ...raised to this while browsing web pages (each click is a step)
+  long_job_rounds: 4             # a long job still going when the steps run out (and still getting somewhere) carries on
+                                 # for up to this many more rounds, with a "still on it" message each time; 0 = off
+  tool_note_after: 120           # seconds: a tool still running this long gets a "still working on ..." line
+  tool_give_up_after: 480        # seconds: a stuck tool is given up on so Tony answers (time waiting for your answer
+                                 # doesn't count; approved actions, downloads, installs and builds are never cut off)
   top_k_skills: 6                # skills offered to the model per request (keeps small models accurate)
   history_char_budget: 8000      # older turns are summarised beyond this (smaller = fewer tokens per message)
   facts_per_turn: 5              # long-term facts injected into each prompt

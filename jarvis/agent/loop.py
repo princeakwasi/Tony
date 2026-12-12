@@ -416,6 +416,9 @@ class Agent:
         agent.fresh_facts = bool(a.get("fresh_facts", True))
         agent.ask_when_unsure = bool(a.get("ask_when_unsure", False))
         agent.browse_max_steps = int(a.get("browse_max_steps", 15))
+        agent.long_job_rounds = int(a.get("long_job_rounds", 4))
+        agent.tool_note_after = float(a.get("tool_note_after", 120))
+        agent.tool_give_up_after = float(a.get("tool_give_up_after", 480))
         ss = cfg.get("selfstudy") or {}
         agent.use_learned = bool(ss.get("enabled", True) and ss.get("use_in_answers", True))
         agent.resume_recent(hours=float(a.get("resume_hours", 12)), max_chars=int(a.get("resume_chars", 3000)),
@@ -720,6 +723,11 @@ class Agent:
         stop = getattr(self, "stop_flag", None)
         if stop is not None:
             stop.clear()
+        # a long job (40 drafts to fix, 10 posts to share): when the steps run out while he's still working and
+        # getting somewhere, he carries on in another round instead of stopping halfway and handing it back
+        rounds_left = 0 if (local_only or quick) else max(0, int(getattr(self, "long_job_rounds", 0) or 0))
+        rounds_done = 0
+        round_ok = 0                                     # tool calls that worked in this round
         while step < limit:
             if stop is not None and stop.is_set():       # the user said stop: no further step
                 activity.info("turn: stopped by the user after %d step(s)", step)
@@ -1016,7 +1024,34 @@ class Agent:
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
                 pointed += [n for n in re.findall(r"\bcall ([a-z]+_[a-z_]+)\b", str(result))
                             if n in self.registry.skills and n != call.name]
+                if not str(result).startswith("ERROR"):
+                    round_ok += 1
             step += 1
+            if step >= limit and rounds_left > 0 and not (stop is not None and stop.is_set()):
+                last_ok = any(not str(m.get("content") or "").startswith("ERROR")
+                              for m in messages[-len(calls):] if m.get("role") == "tool")
+                if round_ok >= 2 and last_ok:            # still getting somewhere: another round
+                    rounds_left -= 1
+                    rounds_done += 1
+                    more = self.max_steps
+                    if any(u.startswith("browse") or u.startswith("browser_") for u in used):
+                        more = max(more, int(getattr(self, "browse_max_steps", 15)))
+                    limit += more
+                    activity.info("turn: long job: round %d (%d steps so far)", rounds_done + 1, step)
+                    try:
+                        from jarvis import channels as _ch
+                        _ch.tell(f"⏳ Still on it ({len(used)} steps done so far); carrying on with the rest.")
+                    except Exception:
+                        pass
+                    messages.append({"role": "user", "content": (
+                        "(System note, not from the user: you've used this round's steps but the job isn't finished. "
+                        f"You have {more} more steps. Carry on with what's LEFT: don't redo anything that already "
+                        "succeeded, and do nothing the user didn't ask. When everything is done, answer with a short "
+                        "summary of what you did. If you're stuck or blocked, stop and say plainly what's in the way.)")})
+                else:
+                    activity.info("turn: steps ran out and the last round made no headway: not carrying on")
+                    rounds_left = 0
+                round_ok = 0
 
         if answer is None:  # out of steps: force a final answer without tools
             messages.append({"role": "user", "content": (
@@ -1431,7 +1466,7 @@ class Agent:
             except Exception:
                 pass
         try:
-            result = str(skill.run(**args))
+            result = str(self._run_skill(skill, name, args))
             ok = True
         except SkillError as e:
             result, ok = f"ERROR: {e}", False
@@ -1467,6 +1502,29 @@ class Agent:
         activity.info("tool %s: %s", name, "ok" if ok else " ".join(result.split())[:400])
         self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})
         return result
+
+    tool_note_after: float = 0          # seconds; set from config (agent.tool_note_after / tool_give_up_after)
+    tool_give_up_after: float = 0       # 0 = no watchdog (the default for an Agent built without a config)
+
+    def _run_skill(self, skill, name: str, args: dict) -> Any:
+        """Run one tool, watched for hanging (see watchdog.py) when the watchdog is on."""
+        if not (self.tool_note_after or self.tool_give_up_after):
+            return skill.run(**args)
+        from .watchdog import NO_TIME_LIMIT, run_watched
+        try:
+            risky = bool(skill.is_risky(args))
+        except Exception:
+            risky = True
+        try:
+            from .progress import describe
+            what = describe(name, args)
+        except Exception:
+            what = name
+        return run_watched(lambda: skill.run(**args), name, note_after=self.tool_note_after,
+                           give_up_after=self.tool_give_up_after,
+                           may_give_up=not risky and name not in NO_TIME_LIMIT
+                           and getattr(skill, "time_limit", None) != 0,
+                           progress=self.progress, stop=getattr(self, "stop_flag", None), what=what)
 
     def _tools_like(self, name: str, n: int = 3) -> list[str]:
         """Real tools whose name or description is closest to a tool name the model made up."""

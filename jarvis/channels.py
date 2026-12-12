@@ -18,13 +18,42 @@ def use(channel: Channel | None) -> None:
     _current.set(channel)
 
 
+class WaitClock:
+    """How many questions to the user are open right now in one tool call (the stuck-tool watchdog doesn't count
+    that time: see agent/watchdog.py)."""
+    def __init__(self) -> None:
+        self.waiting = 0
+
+
+_clock: contextvars.ContextVar[WaitClock | None] = contextvars.ContextVar("jarvis_wait_clock", default=None)
+
+
+def use_clock(clock: WaitClock | None) -> None:
+    _clock.set(clock)
+
+
+class waiting_on_user:
+    """`with waiting_on_user():` around anything that waits for the user's answer."""
+    def __enter__(self):
+        self.c = _clock.get()
+        if self.c is not None:
+            self.c.waiting += 1
+        return self
+
+    def __exit__(self, *exc):
+        if self.c is not None:
+            self.c.waiting -= 1
+        return False
+
+
 def current() -> Channel | None:
     return _current.get()
 
 
 def confirm(desc: str) -> bool:
     ch = _current.get()
-    return bool(ch and ch.confirm(desc))
+    with waiting_on_user():
+        return bool(ch and ch.confirm(desc))
 
 
 def confirm_timed(desc: str, seconds: float, ring: bool = True) -> bool | None:
@@ -35,9 +64,10 @@ def confirm_timed(desc: str, seconds: float, ring: bool = True) -> bool | None:
     if ch is None:
         return False
     fn = getattr(ch, "confirm_timed", None)
-    if fn is None:
-        return bool(ch.confirm(desc))
-    return fn(desc, seconds, ring)
+    with waiting_on_user():
+        if fn is None:
+            return bool(ch.confirm(desc))
+        return fn(desc, seconds, ring)
 
 
 def ask_timed(question: str, options: list[str], seconds: float) -> str | None:
@@ -46,7 +76,8 @@ def ask_timed(question: str, options: list[str], seconds: float) -> str | None:
     if ch is None:
         return None
     fn = getattr(ch, "ask_timed", None)
-    return fn(question, options, seconds) if fn else ch.ask(question, options)
+    with waiting_on_user():
+        return fn(question, options, seconds) if fn else ch.ask(question, options)
 
 
 def ask_secret(question: str, seconds: float = 300) -> str | None:
@@ -55,7 +86,8 @@ def ask_secret(question: str, seconds: float = 300) -> str | None:
     deletes the message it came in; the dashboard uses a password box); others -> None."""
     ch = _current.get()
     fn = getattr(ch, "ask_secret", None) if ch else None
-    return fn(question, seconds) if fn else None
+    with waiting_on_user():
+        return fn(question, seconds) if fn else None
 
 
 def tell(text: str) -> bool:
@@ -74,7 +106,8 @@ def tell(text: str) -> bool:
 
 def ask(question: str, options: list[str]) -> str | None:
     ch = _current.get()
-    return ch.ask(question, options) if ch else None
+    with waiting_on_user():
+        return ch.ask(question, options) if ch else None
 
 
 _fallback = None    # set by the runtime: how a BACKGROUND job (no conversation of its own) gets a file to the user

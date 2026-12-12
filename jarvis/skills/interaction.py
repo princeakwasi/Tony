@@ -23,7 +23,9 @@ class AskUser(Skill):
     def run(self, question: str, options: list[str] | None = None) -> str:
         if self.ctx.ask is None:
             return "The user isn't available to answer right now. Make the most reasonable assumption, say what you assumed, and continue."
-        answer = (self.ctx.ask(question, options or []) or "").strip()
+        from jarvis.channels import waiting_on_user
+        with waiting_on_user():                         # the stuck-tool watchdog doesn't count this wait
+            answer = (self.ctx.ask(question, options or []) or "").strip()
         if not answer:
             return "The user didn't answer. Make a reasonable assumption, state it, and continue."
         return f"The user answered: {answer}"
