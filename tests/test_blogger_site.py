@@ -180,3 +180,58 @@ def test_section_urls():
     assert not bm.is_section_url(f"https://www.blogger.com/blog/post/create/{BID}", BID)
     assert not bm.is_section_url("https://www.blogger.com/blog/posts/999", BID)
     assert bm.landed_ok(f"https://www.blogger.com/blog/stats/week/{BID}", f"https://www.blogger.com/blog/stats/month/{BID}")
+
+
+# ---------- "The Blogger page opened was about:blank" ----------
+class ReconnectingBrowser(FakeBrowser):
+    """Opens the page fine, but the connection to Edge drops before the read: the read lands on a blank tab."""
+    def __init__(self, blank_opens=0):
+        super().__init__()
+        self.blank_opens, self.tab_reads, self.tab_shots = blank_opens, [], []
+
+    def goto(self, url):
+        if self.blank_opens > 0:
+            self.blank_opens -= 1
+            self.visits.append(url)
+            self.cur = {"url": "about:blank", "title": "", "text": "", "elements": []}
+            return self.cur
+        r = super().goto(url)
+        self.real = r
+        self.cur = {"url": "about:blank", "title": "", "text": "", "elements": []}   # what a plain read() now sees
+        return r
+
+    def read_tab(self, prefix):
+        self.tab_reads.append(prefix)
+        assert self.real["url"].startswith(prefix)
+        self.cur = self.real
+        return self.real
+
+    def screenshot_tab(self, prefix, path):
+        open(path, "wb").write(PNG)
+        self.tab_shots.append(prefix)
+        return path
+
+
+def test_a_read_that_lands_on_a_blank_tab_reads_the_opened_tab_instead(setup):
+    ctx, sent = setup
+    ctx._browser = ReconnectingBrowser()
+    out = BloggerPage(ctx).run(page="stats")
+    assert ctx._browser.tab_reads == [f"https://www.blogger.com/blog/stats/week/{BID}"]
+    assert "Today 12 Yesterday 30" in out and "about:blank" not in out
+    assert ctx._browser.tab_shots == [f"https://www.blogger.com/blog/stats/week/{BID}"]    # the picture of THAT tab
+    assert sent
+
+
+def test_a_tab_that_stays_blank_is_opened_once_more(setup):
+    ctx, sent = setup
+    ctx._browser = ReconnectingBrowser(blank_opens=1)
+    out = BloggerPage(ctx).run(page="stats")
+    assert len(ctx._browser.visits) == 2 and "Today 12" in out
+
+
+def test_a_tab_that_never_loads_is_said_plainly(setup):
+    ctx, sent = setup
+    ctx._browser = ReconnectingBrowser(blank_opens=5)
+    with pytest.raises(SkillError, match="stayed empty"):
+        BloggerPage(ctx).run(page="stats")
+    assert not sent

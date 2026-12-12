@@ -2358,6 +2358,8 @@ def dashboard_stats(ctx, browser=None) -> dict:
     if "today" not in numbers:   # the stats page draws its numbers after it loads: give it longer and read it again
         try:
             again = browser.read()
+            if "blogger.com" not in (again.get("url") or "blogger.com") and hasattr(browser, "read_tab"):
+                again = browser.read_tab((r.get("url") or "").split("?")[0] or "https://www.blogger.com/blog/stats")
             if again.get("login"):
                 return {"login": True}
             more = ((again.get("structured") or "") + "\n" + (again.get("text") or ""))[:12000]

@@ -1285,6 +1285,7 @@ class Browser:
     def _loop(self, q: "queue.Queue", ready: threading.Event, gen: int) -> None:
         """The browser thread. Everything it owns is local, so an abandoned thread can't touch a newer one's state."""
         pw = ctx = cdp = None
+        relaunched = False
         try:
             from playwright.sync_api import sync_playwright
 
@@ -1333,6 +1334,8 @@ class Browser:
                 pass
             return
         if gen == self._gen:
+            if gen > 0 and not (self.mode == "edge" and relaunched):   # reconnected to the same Edge: the tab Tony
+                page = self._best_page(list(ctx.pages)) or page        # was on, not whichever tab is last
             self._ctx, self._page = ctx, page
             if self.mode == "edge":
                 self._adopt(ctx)
@@ -1348,8 +1351,8 @@ class Browser:
                     raise BrowserError("the browser has been disconnected")
                 pages = ctx.pages
                 if self._page is None or self._page not in pages or self._page.is_closed():
-                    if lane == "main":
-                        self._page = pages[-1] if pages else ctx.new_page()   # only ever a page of THIS connection
+                    if lane == "main":                       # only ever a page of THIS connection
+                        self._page = self._best_page(list(pages)) or ctx.new_page()
                     else:                                    # a task's first browser step: a tab of its own
                         self._page = self._my_tab(list(pages)) or ctx.new_page()
                         self._own(self._page)
@@ -1404,6 +1407,37 @@ class Browser:
         if self._page is not None and any(self._page is p for p in ok):
             return self._page
         return ok[-1] if ok else None
+
+    def _best_page(self, pages: list):
+        """The tab to carry on in when Tony has lost track of his (after reconnecting to Edge): the one on the page he
+        was last on, else the last real page; a blank tab (about:blank, a new-tab page) only if there's nothing else.
+        (It used to be simply the last tab, so a read or screenshot right after a reconnect could land on a blank one.)"""
+        if not pages:
+            return None
+        def url(p) -> str:
+            try:
+                return p.url or ""
+            except Exception:
+                return ""
+        if self.last_url:
+            same = [p for p in pages if url(p) == self.last_url]
+            if same:
+                return same[-1]
+        real = [p for p in pages if url(p).startswith(("http://", "https://", "file:"))]
+        return (real or pages)[-1]
+
+    def read_tab(self, url_prefix: str) -> dict:
+        """Read the tab that's on `url_prefix` (Tony's own first) and carry on in it: for checking the page he just
+        opened even if the browser lost track of which tab is current."""
+        def go(ctx):
+            pages = list(ctx.pages)
+            mine = [p for p in self._mine if p in pages]
+            page = next((p for p in mine[::-1] + pages[::-1] if (p.url or "").startswith(url_prefix)), None)
+            if page is None:
+                raise BrowserError(f"no tab is on {url_prefix}")
+            self._page = page
+            return op_read(page)
+        return self._ctx_call(go)
 
     def _remember_url(self) -> None:
         try:

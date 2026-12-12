@@ -165,3 +165,24 @@ def test_letting_go_of_playwright_never_holds_up_the_error(monkeypatch, tmp_path
         assert time.monotonic() - t0 < 5
     finally:
         release.set()
+
+
+def test_after_a_reconnect_the_tab_tony_was_on_is_used_not_a_blank_one():
+    b = br.Browser("/tmp/x", mode="edge")
+    stats = Page("Stats", "https://www.blogger.com/blog/stats/week/1")
+    pages = [Page("Inbox - Gmail", "https://mail.google.com/"), stats, Page("", "about:blank")]
+    b.last_url = stats.url
+    assert b._best_page(pages) is stats
+    b.last_url = ""
+    assert b._best_page(pages).url == stats.url              # the last real page, never the blank tab
+    assert b._best_page([Page("", "about:blank")]).url == "about:blank"
+    assert b._best_page([]) is None
+
+
+def test_read_tab_reads_and_keeps_the_tab_on_that_page(monkeypatch):
+    b, ctx = edge_browser()
+    monkeypatch.setattr(br, "op_read", lambda p: {"url": p.url, "title": p.title()})
+    r = b.read_tab("https://youtube.com")
+    assert r["title"] == "YouTube" and b._page is ctx.pages[1]
+    with pytest.raises(br.BrowserError, match="no tab is on"):
+        b.read_tab("https://www.blogger.com/")

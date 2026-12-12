@@ -27,6 +27,29 @@ def _browser(ctx):
     return get_browser(ctx)
 
 
+def _blank(r) -> bool:
+    """A read of an empty tab (about:blank, a new-tab page): not the page that was asked for."""
+    url = (r or {}).get("url") or "" if isinstance(r, dict) else ""
+    return not url.startswith(("http://", "https://"))
+
+
+def _reread(b, opened: dict, url: str) -> dict:
+    """Read the tab that's on the page just opened; failing that, open it again and read that."""
+    prefix = ((opened.get("url") or url).split("#")[0]).split("?")[0]
+    read_tab = getattr(b, "read_tab", None)
+    if read_tab is not None:
+        try:
+            r = read_tab(prefix)
+            if not _blank(r):
+                return r
+        except Exception:
+            pass
+    r = bm.open_page(b, url, front=True)
+    _sleep(2.0)
+    again = b.read()
+    return again if not _blank(again) else r
+
+
 class LearnBlogger(Skill):
     name = "learn_blogger"
     description = ("Learn the user's Blogger site: visit EVERY page of their Blogger dashboard in Tony's Edge window "
@@ -99,13 +122,23 @@ class BloggerPage(Skill):
         b = _browser(self.ctx)
         try:
             r = bm.open_page(b, url, front=True)              # Tony's own Blogger tab, reused
+            if _blank(r):                                     # the tab didn't go anywhere: once more, in earnest
+                _sleep(2.0)
+                r = bm.open_page(b, url, front=True)
+            opened = r
             extra = 3.0 if "/stats/" in url else 0.0          # stat cards and charts fill in after the page loads
             if extra or wait_seconds:
                 _sleep(min(float(wait_seconds or 0), 30.0) + extra)
                 r = b.read()
+                if _blank(r) and not _blank(opened):          # read another tab (the browser reconnected meanwhile):
+                    r = _reread(b, opened, url)               # read the one that's on the page just opened
         except Exception as e:
             raise SkillError(f"couldn't open the Blogger {name} page in my Edge window: {e}. Try again: it reconnects "
                              "by itself") from e
+        if _blank(r):
+            raise SkillError(f"my Edge tab stayed empty (about:blank) when I opened the Blogger {name} page twice, so "
+                             "I couldn't see it. Tell the user exactly that, and that my connection to Edge may have "
+                             "dropped: closing the Edge window I opened and asking again usually fixes it.")
         if r.get("login"):
             raise SkillError("Blogger is asking to sign in in my Edge window, so I can't see the page. Sign in once there")
         landed = r.get("url") or url
@@ -178,7 +211,12 @@ class BloggerPage(Skill):
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / f"blogger-{dt.datetime.now():%Y%m%d-%H%M%S}.png"
             try:
-                b.screenshot(str(path))
+                shot_tab = getattr(b, "screenshot_tab", None)
+                here = (r.get("url") or "").split("#")[0]
+                if shot_tab is not None and here.startswith("https://"):
+                    shot_tab(here.split("?")[0], str(path))   # exactly the tab that's on this page, not "the current"
+                else:
+                    b.screenshot(str(path))
             except Exception as e:
                 raise SkillError(f"opened the page but couldn't take the picture: {e}") from e
             from .sharing import SendScreenshot
