@@ -31,6 +31,8 @@ class FakeAPI:
         if method == "getUpdates":
             ups, self.updates = self.updates, []
             return ups
+        if method == "editMessageText" and 0 < int(p.get("message_id") or 0) <= len(self.sent):
+            self.sent[p["message_id"] - 1] = {**self.sent[p["message_id"] - 1], "text": p["text"]}   # as the chat shows it
         return True
 
     def download(self, file_id):

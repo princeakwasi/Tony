@@ -345,6 +345,7 @@ telegram:                        # `jarvis telegram` or `jarvis --telegram`; tok
   allowed_user_ids: []           # optional; otherwise pair with /pair <code> printed at startup
   approve_by_text: true          # answer approvals by typing/saying yes or no (not only the buttons)
   voice_replies: false           # reply to a voice note with a spoken voice note (needs ffmpeg + an OS voice)
+  stream_replies: true           # the answer appears as Tony writes it (one message, updated about once a second)
   stale_minutes: 30              # a message that reaches Tony later than this (laptop asleep/off) isn't done
                                  #   blindly: he asks "do you still want it now?" first (0 = never ask)
   call:                          # Tony rings you on Telegram (via the free CallMeBot service; bots can't call)

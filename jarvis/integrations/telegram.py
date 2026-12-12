@@ -124,6 +124,72 @@ class _Pending:
         self.result: Any = None
 
 
+class LiveReply:
+    """Tony's answer appearing in Telegram as he writes it (like the user's Jarvis): one message, edited about once a
+    second while the text streams in, then set to the finished answer. Telegram limits how often a message may be
+    edited, so edits are spaced out; a long answer stops updating near Telegram's size limit and is sent in full,
+    split as usual, at the end."""
+    EVERY = 1.0          # seconds between edits
+    LIMIT = 3900         # Telegram allows 4096 characters per message
+
+    def __init__(self, api, chat_id: int, clock=time.monotonic):
+        self.api, self.chat_id, self.clock = api, chat_id, clock
+        self.text, self.shown, self.msg_id = "", "", None
+        self.full = False
+        self._last = -1e9
+        self._lock = threading.Lock()
+
+    def __call__(self, chunk: str) -> None:
+        with self._lock:
+            self.text += chunk or ""
+            if self.clock() - self._last >= self.EVERY:
+                self._show()
+
+    def _show(self) -> None:
+        if self.full:
+            return
+        now = self.text.strip()
+        if len(now) > self.LIMIT:
+            now, self.full = now[:self.LIMIT] + " …", True
+        if not now or now == self.shown:
+            return
+        self._last = self.clock()
+        try:
+            if self.msg_id is None:
+                self.msg_id = self.api.call("sendMessage", chat_id=self.chat_id, text=now,
+                                            link_preview_options={"is_disabled": True}).get("message_id")
+            else:
+                self.api.call("editMessageText", chat_id=self.chat_id, message_id=self.msg_id, text=now,
+                              link_preview_options={"is_disabled": True})
+            self.shown = now
+        except Exception:
+            log.debug("live reply update failed", exc_info=True)   # (too many edits, a network blip): next one
+
+    def finish(self, answer: str) -> bool:
+        """Set the message to the finished answer. -> False when the caller must send it the normal way (nothing was
+        shown yet, or it's too long for one message / the last edit failed: the partial message is removed)."""
+        with self._lock:
+            if self.msg_id is None:
+                return False
+            final = (answer or "").strip() or "(empty)"
+            if len(final) <= self.LIMIT:
+                if final == self.shown:
+                    return True
+                try:
+                    self.api.call("editMessageText", chat_id=self.chat_id, message_id=self.msg_id, text=final,
+                                  link_preview_options={"is_disabled": True})
+                    self.shown = final
+                    return True
+                except Exception:
+                    log.warning("couldn't finish the live reply; sending it as a new message", exc_info=True)
+            try:
+                self.api.call("deleteMessage", chat_id=self.chat_id, message_id=self.msg_id)
+            except Exception:
+                pass
+            self.msg_id = None
+            return False
+
+
 class TelegramChannel:
     """Confirmations and questions during a Telegram-originated turn, answered with buttons or a reply."""
 
@@ -696,6 +762,7 @@ class TelegramBot:
                 except Exception:
                     pass
 
+        live = LiveReply(self.api, chat_id) if (self.app.cfg.get("telegram") or {}).get("stream_replies", True) else None
         slow = threading.Timer(6, lambda: show("thinking"))   # no step yet after a few seconds: say he's on it anyway
         slow.daemon = True
         slow.start()
@@ -703,7 +770,7 @@ class TelegramBot:
             with self.app.lock:
                 self._busy_since = time.time()
                 try:
-                    answer = self.app.agent.run(text, progress=show)
+                    answer = self.app.agent.run(text, progress=show, stream=live)
                 finally:
                     self._busy_since = 0.0
         except AllProvidersFailed as e:
@@ -720,7 +787,8 @@ class TelegramBot:
                     self.api.call("deleteMessage", chat_id=chat_id, message_id=status["id"])
                 except Exception:
                     pass
-        self.send(chat_id, answer)
+        if live is None or not live.finish(answer):
+            self.send(chat_id, answer)
         if speak_reply and self.app.cfg.get("telegram", {}).get("voice_replies"):
             self._voice_reply(chat_id, answer)
 
