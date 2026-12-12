@@ -78,6 +78,9 @@ def classify(e: Exception) -> tuple[str, float | None]:
     if retry_after is None:  # Gemini puts it in the body: "retryDelay": "31s"
         m = re.search(r"retry[_ -]?(?:after|delay)\D{0,6}(\d+(?:\.\d+)?)", blob, re.I)
         retry_after = float(m.group(1)) if m else None
+    from .client import LocalMemoryError
+    if isinstance(e, LocalMemoryError):
+        return "bad_request", None   # retrying this second won't free memory; the next message tries again
     if status == 402 or re.search(r"more credits|insufficient (credits|balance|funds)|payment required", blob, re.I):
         return "disable", None   # out of paid credits: waiting a minute won't help
     if status == 429 or name == "RateLimitError" or re.search(r"rate.?limit|quota|resource.?exhausted|too many requests", blob, re.I):
@@ -324,6 +327,9 @@ class Router:
                     soonest = left if soonest is None else min(soonest, left)
             elif st.last_error and now - st.last_error_at < 300:   # tried just now and refused (no waiting helps)
                 detail = " ".join(st.last_error.split())
+                if self._provider(b) == "ollama" and "free memory" in detail:   # see LLMClient._make_room
+                    parts.append(f"{name}, my offline model: {detail.split(': ', 1)[-1]}")
+                    continue
                 why = ("the request was too big for its free tier" if re.search(r"too large|413|tokens per minute|context length|maximum context", detail, re.I)
                        else "it refused the request")
                 parts.append(f"{name}: {why} [{detail[:110]}]")

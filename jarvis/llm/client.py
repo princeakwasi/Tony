@@ -165,6 +165,100 @@ def choose_local(wanted: str, models: list[dict], ram: int) -> tuple[str, str]:
     return best, f"{have} is too big for this computer's {ram / 2**30:.0f} GB memory"
 
 
+# Ollama refuses to load a model when the computer's FREE memory (not its total) is short right now, e.g.
+# "model requires more system memory (2.7 GiB) than is available (1.9 GiB)": browsers and other programs hold the rest.
+MEM_REFUSED = re.compile(r"requires more system memory|than is (currently )?available|not enough (system )?memory|"
+                         r"insufficient (system )?memory|unable to allocate|out of memory", re.I)
+MEM_NUMBERS = re.compile(r"memory\s*\(\s*([\d.]+)\s*([KMGT])i?B\s*\)\s*than is (?:currently )?available\s*\(\s*([\d.]+)\s*([KMGT])i?B",
+                         re.I)
+SMALL_LOCAL = [("qwen2.5:1.5b-instruct", 1.0), ("qwen2.5:0.5b-instruct", 0.4)]   # (model, download GB): small text
+                                                 # models that still use tools, for a laptop whose memory is busy
+FETCHING: dict[str, dict] = {}                   # model -> {"state": downloading|done|failed, "why", "at"}
+_FETCH_RETRY = 3600.0
+
+
+def _unit(n: str, u: str) -> int:
+    return int(float(n) * 1024 ** "BKMGT".index(u.upper()))
+
+
+def memory_refusal(text: str) -> tuple[int, int] | None:
+    """Ollama said there isn't enough free memory to load the model: -> (bytes it needs, bytes free), with 0 for a
+    number it didn't give. None if the error is something else."""
+    if not MEM_REFUSED.search(text or ""):
+        return None
+    m = MEM_NUMBERS.search(text)
+    if m:
+        return _unit(m.group(1), m.group(2)), _unit(m.group(3), m.group(4))
+    return 0, 0
+
+
+def free_memory_now() -> int:
+    try:
+        import psutil
+        return int(psutil.virtual_memory().available)
+    except Exception:
+        return 0
+
+
+def local_need(size: int) -> int:
+    """About how much free memory Ollama wants for a model file of this size (weights, a 4k-token context and
+    working space)."""
+    return int(size * 1.15 + 0.45 * 2**30)
+
+
+def fits_now(current: str, models: list[dict], free: int) -> str | None:
+    """The biggest installed model of the same kind, smaller than `current`, that fits the memory free right now."""
+    sizes = {m["name"]: m["size"] for m in models}
+    vision = any(v in current.lower() for v in VISION)
+    cap = sizes.get(current) or float("inf")
+    ok = [n for n, sz in sizes.items() if "embed" not in n.lower() and any(v in n.lower() for v in VISION) == vision
+          and n != current and 0 < sz < cap and local_need(sz) <= free]
+    return max(ok, key=lambda n: sizes[n]) if ok else None
+
+
+def fetch_small(base_url: str, free: int, post: Callable | None = None) -> tuple[str, float]:
+    """Download (in the background) the biggest small text model that fits `free` bytes, so the offline back-up works
+    even while the laptop's memory is busy. -> (model, GB), or ('', 0) if none fits; the download state is in
+    FETCHING. Not repeated within an hour of a failure, and never with too little disk space."""
+    import threading
+    pick = next(((n, gb) for n, gb in SMALL_LOCAL if local_need(int(gb * 2**30)) <= free), None)
+    if pick is None:
+        return "", 0.0
+    name, gb = pick
+    st = FETCHING.get(name)
+    if st and (st["state"] in ("downloading", "done") or time.time() - st["at"] < _FETCH_RETRY):
+        return name, gb
+    try:
+        from jarvis import local_ai
+        room = local_ai.disk_free_gb() >= local_ai.PULL_GB + gb
+    except Exception:
+        room = False
+    if not room:
+        FETCHING[name] = {"state": "failed", "why": "not enough free disk space", "at": time.time()}
+        return name, gb
+    FETCHING[name] = {"state": "downloading", "why": "", "at": time.time()}
+
+    def run() -> None:
+        import httpx
+        try:
+            r = (post or httpx.post)(f"{_ollama_root(base_url)}/api/pull", json={"model": name, "stream": False},
+                                     timeout=1800)
+            body = r.json() if hasattr(r, "json") else {}
+            if getattr(r, "status_code", 200) >= 400 or (body or {}).get("error"):
+                raise RuntimeError((body or {}).get("error") or f"HTTP {r.status_code}")
+            FETCHING[name] = {"state": "done", "why": "", "at": time.time()}
+            log.warning("downloaded the small offline model %s (it fits when memory is busy)", name)
+        except Exception as e:
+            FETCHING[name] = {"state": "failed", "why": str(e)[:120], "at": time.time()}
+            log.warning("couldn't download the small offline model %s: %s", name, e)
+    threading.Thread(target=run, daemon=True, name="small-local-model").start()
+    return name, gb
+
+
+class LocalMemoryError(RuntimeError):
+    """The offline model didn't fit the memory free right now (and no smaller one could stand in)."""
+
+
 def smaller_local(current: str, models: list[dict]) -> str | None:
     """The next smaller installed chat model (after the current one was too slow)."""
     sizes = {m["name"]: m["size"] for m in models}
@@ -292,6 +386,9 @@ class LLMClient:
                     self._checked = False
                     self._check_local()
                     return self._chat(messages, tools, stream_cb, temperature, json_mode)
+            if self.provider == "ollama" and memory_refusal(f"{detail} {e}") is not None:
+                return self._make_room(memory_refusal(f"{detail} {e}"), messages, tools, stream_cb, temperature,
+                                       json_mode)
             if self.provider == "ollama" and "timeout" in f"{type(e).__name__} {detail}".lower():
                 other = smaller_local(self.model, ollama_models(self.base_url))
                 if other:                                          # too slow on this computer: a smaller one
@@ -301,8 +398,53 @@ class LLMClient:
                     return self._chat(messages, tools, stream_cb, temperature, json_mode)
             raise
 
-    def _chat(self, messages, tools, stream_cb, temperature, json_mode) -> AssistantMessage:
-        kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "temperature": temperature}
+    def _make_room(self, refused: tuple[int, int], messages, tools, stream_cb, temperature, json_mode) -> AssistantMessage:
+        """Ollama won't load the model: too little memory is FREE right now (the total is fine). Let go of the other
+        local models Ollama holds and try again; else answer with an installed smaller model that fits; else
+        start downloading a small one that fits and say so in plain words."""
+        from jarvis.llm.router import ollama_loaded, ollama_unload
+        root = _ollama_root(self.base_url)
+        need, free = refused
+        held = [m["name"] for m in ollama_loaded(root)]
+        if held and all([ollama_unload(n, root) for n in held]):
+            log.warning("offline model %s didn't fit in free memory: unloaded %s and trying again", self.model,
+                        ", ".join(held))
+            try:
+                return self._chat(for_provider(self.provider, messages), tools, stream_cb, temperature, json_mode)
+            except Exception as e:
+                again = memory_refusal(f"{error_detail(e)} {e}")
+                if again is None:
+                    raise
+                need, free = again[0] or need, again[1] or free
+        free = free or free_memory_now()
+        other = fits_now(self.model, ollama_models(self.base_url), free) if free else None
+        if other:
+            log.warning("offline model %s needs more memory than is free (%.1f GB): answering with %s", self.model,
+                        free / 2**30, other)
+            try:   # this answer only: once memory frees up, the usual model is used again
+                return self._chat(for_provider(self.provider, messages), tools, stream_cb, temperature, json_mode,
+                                  model=other)
+            except Exception as e:
+                if memory_refusal(f"{error_detail(e)} {e}") is None:
+                    raise
+        small, gb = fetch_small(self.base_url, free) if free else ("", 0.0)
+        if small and (FETCHING.get(small) or {}).get("state") == "done":    # downloaded already: it answers now
+            try:
+                return self._chat(for_provider(self.provider, messages), tools, stream_cb, temperature, json_mode,
+                                  model=small)
+            except Exception as e:
+                if memory_refusal(f"{error_detail(e)} {e}") is None:
+                    raise
+        words = (f"needs {need / 2**30:.1f} GB free memory, only {free / 2**30:.1f} GB free now" if need and free else
+                 "didn't fit in the memory free right now")
+        if small and (FETCHING.get(small) or {}).get("state") == "downloading":
+            words += f"; downloading the smaller {small} (~{gb:.0f} GB) to use instead"
+        else:
+            words += "; closing some programs or browser tabs frees memory"
+        raise LocalMemoryError(words)
+
+    def _chat(self, messages, tools, stream_cb, temperature, json_mode, model: str | None = None) -> AssistantMessage:
+        kwargs: dict[str, Any] = {"model": model or self.model, "messages": messages, "temperature": temperature}
         if self.params:
             kwargs["extra_body"] = dict(self.params)
         if tools:
@@ -323,7 +465,7 @@ class LLMClient:
             )
         else:
             out = self._stream(kwargs, stream_cb)
-        out.provider, out.model = self.provider, self.model
+        out.provider, out.model = self.provider, kwargs["model"]
         log.info("llm %s %.2fs tools=%d", self.label, time.monotonic() - t0, len(out.tool_calls))
         return out
 
