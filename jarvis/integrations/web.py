@@ -92,6 +92,12 @@ class WebChannel:
     def ask_timed(self, question: str, options: list[str], seconds: float) -> str | None:
         return self._await({"kind": "ask", "text": question, "options": options}, timeout=seconds)
 
+    def ask_secret(self, question: str, seconds: float = 300) -> str | None:
+        """A password or code: the page shows a password box; the answer goes only to the tool that asked."""
+        got = self._await({"kind": "ask", "text": question, "options": [], "secret": True}, timeout=seconds)
+        self.turn.response = None                          # not left lying on the turn
+        return got if isinstance(got, str) else None
+
 
 class WebOutput:
     """Messages Tony starts himself (morning brief, reminders, deadline warnings, blog drafts), kept for the browser

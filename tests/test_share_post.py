@@ -59,7 +59,7 @@ def test_not_signed_in_and_failures_are_reported_plainly(setup):
     ctx, fb, new = setup
     fb.results = {"facebook": {"status": "login"}, "x": {"status": "failed", "detail": "pressed Post but the site didn't confirm it"}}
     out = blog.ShareBlogPost(ctx).run(draft_id=new)
-    assert "aren't signed in to Facebook in my Edge window" in out and "X: NOT posted yet (pressed Post" in out and "try again by myself" in out
+    assert "aren't signed in to Facebook in my browser window" in out and "X: NOT posted yet (pressed Post" in out and "try again by myself" in out
     assert json.loads(personal(ctx.memory).get_blog_post(new)["shares"] or "{}") == {}
 
 

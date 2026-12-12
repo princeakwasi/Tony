@@ -79,10 +79,15 @@ def test_the_quick_skill_answers_and_notes_the_reading(ctx, monkeypatch):
     blogger_total(monkeypatch, [1217])
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"login": True})
     out = blog.BlogViewsToday(ctx).run()
-    assert out.startswith("I couldn't read today's number from your Blogger Stats page (my Edge window isn't signed in")
+    assert out.startswith("I couldn't read today's number from your Blogger Stats page (my browser window isn't "
+                          "signed in")
     assert "so I counted it: Today so far: 37 views." in out and "All time: 1,217." in out
     assert "page views, not separate people" in out
     assert blog_views.readings(ctx.memory)[-1][1] == 1217
+    # what's left after Tony tried to sign in himself is passed on as it is
+    monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"login": True, "why": "Google is still waiting for you to "
+                                                                                 "approve on your phone (tap 47)"})
+    assert "(Google is still waiting for you to approve on your phone (tap 47))" in blog.BlogViewsToday(ctx).run()
 
 
 def test_the_stats_page_number_comes_first(ctx, monkeypatch):

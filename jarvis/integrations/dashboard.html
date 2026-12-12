@@ -222,7 +222,7 @@ function showDialog(pending, turnId){
   const wrap = document.createElement("div"); wrap.className = "dlg-wrap";
   const isAsk = pending.kind === "ask";
   wrap.innerHTML = `<div class="dlg"><h3>${isAsk ? "Tony asks" : "Allow this?"}</h3>
-    <pre>${esc(pending.text)}</pre>${isAsk ? '<input id="dlg-in" placeholder="Your answer…" autocomplete="off">' : ''}
+    <pre>${esc(pending.text)}</pre>${isAsk ? `<input id="dlg-in" ${pending.secret ? 'type="password" ' : ''}placeholder="Your answer…" autocomplete="off">` : ''}
     <div class="opts"></div></div>`;
   const opts = wrap.querySelector(".opts");
   const respond = v => { wrap.remove(); fetch("/api/respond",{method:"POST",headers:{'Content-Type':'application/json'},

@@ -58,11 +58,12 @@ How you talk:
 # AI call then carries ~1-2k fewer tokens: faster answers, and the free daily allowances last much longer).
 TOPICS: list[tuple[frozenset, str]] = [
     (frozenset({"browse_web", "browser_click", "browser_read", "browser_look", "browser_tabs", "browser_switch_tab",
-                "open_edge_window", "browser_type"}),
+                "open_edge_window", "browser_type", "site_sign_in"}),
      """- Browsing: browse_web, then use the NUMBERED list it shows: browser_click target='7', browser_type target='3',
   browser_back, browser_scroll. A site they're signed in to: browser_tabs + browser_switch_tab to THAT tab, then
-  browser_read/browser_look; if it needs a sign-in, open_edge_window and ask them to sign in there once. Never ask
-  for cookies or passwords; never describe what might be behind a login. If a browser step fails, call it again
+  browser_read/browser_look. Google/Blogger, Facebook or X needs a sign-in: site_sign_in (Tony signs in himself and
+  asks for the password privately); other sites: open_edge_window and ask them to sign in there once. Never ask for
+  cookies or passwords in chat; never describe what might be behind a login. If a browser step fails, call it again
   (it reconnects and reopens Edge). Tabs: browser_switch_tab ('my Gmail tab', 'the second tab') searches your
   browser and their own Chrome/Edge."""),
     (frozenset({"click_on_screen", "keyboard_input", "control_window", "open_app", "close_app"}),

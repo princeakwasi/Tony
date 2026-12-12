@@ -50,7 +50,8 @@ def test_the_ai_adds_the_top_posts(memory):
 
 
 def test_signed_out_is_said_plainly(memory):
-    assert blog.dashboard_stats(ctx(memory), browser=Edge(login=True)) == {"login": True}
+    d = blog.dashboard_stats(ctx(memory), browser=Edge(login=True))
+    assert d["login"] is True and "aren't signed in to Google (Blogger) in my browser window" in d["why"]
 
 
 def test_blog_stats_reports_today_and_explains_equal_totals(memory, monkeypatch):

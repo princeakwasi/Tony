@@ -155,10 +155,13 @@ class BloggerPage(Skill):
                              f"twice, so I couldn't see it. Tell the user exactly that, and that my connection to "
                              f"{_app(b)} may have dropped: closing the {_app(b)} window I opened and asking again "
                              "usually fixes it.")
-        if r.get("login"):
-            raise SkillError(f"Blogger is asking to sign in in my {_app(b)} window, so I can't see the page. Tell the "
-                             f"user: sign in to Blogger (their Google account) once in that {_app(b)} window, then ask "
-                             "again")
+        if r.get("login"):                              # Tony signs in himself (or goes back to Edge), then again
+            from jarvis.integrations.site_signin import past_sign_in
+            again, why = past_sign_in(self.ctx, b, "google", lambda: _open_and_read(b, url, wait)[1])
+            if again is None:
+                raise SkillError(f"Blogger is asking to sign in in my {_app(b)} window, and I couldn't get past it: "
+                                 f"{why}. Tell the user exactly that (it says what's left for them, if anything).")
+            r = again
         landed = r.get("url") or url
         if not bm.landed_ok(url, landed):
             alt = bm.via_menu(b, bid, name)                   # the usual address is wrong: use Blogger's own menu

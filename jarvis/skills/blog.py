@@ -2106,6 +2106,8 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
             r = browser.share(net, url, caption, title)
         except BrowserError as e:
             r = {"status": "failed", "detail": str(e)[:200]}
+        if r.get("status") == "login" and not retrying:     # Tony signs in himself, then shares again
+            r = _share_after_sign_in(ctx, browser, net, url, caption, title, r)
         if r.get("screenshot") and r["status"] != "posted" and not retrying:
             try:
                 from jarvis import channels
@@ -2117,8 +2119,9 @@ def share_from_own_accounts(ctx, url: str, text: str, networks: list[str], share
             shares[net] = "posted " + dt.datetime.now().astimezone().strftime("%d %b %H:%M")
             lines.append(f"{NETWORK_NAMES[net]}: posted on your own account ✅")
         elif r["status"] == "login":
-            lines.append(f"{NETWORK_NAMES[net]}: you aren't signed in to {NETWORK_NAMES[net]} in my Edge window. I left "
-                         "its page open there: sign in once (it's remembered), then ask me to share again")
+            lines.append(f"{NETWORK_NAMES[net]}: NOT posted: " + (r.get("why") or (
+                f"you aren't signed in to {NETWORK_NAMES[net]} in my {getattr(browser, 'app_name', 'browser')} window. "
+                "I left its page open there: sign in once (it's remembered), then ask me to share again")))
         elif r["status"] == "rejected":
             lines.append(f"{NETWORK_NAMES[net]}: NOT posted: {r['detail']}. Retrying won't change that: it's "
                          f"{NETWORK_NAMES[net]}'s decision about the link (it happens to newer blogs). You can ask "
@@ -2336,6 +2339,27 @@ def _num(s: str) -> int | None:
     return int(v * {"k": 1000, "m": 1_000_000}.get(m.group(2).lower(), 1))
 
 
+def _share_after_sign_in(ctx, browser, net: str, url: str, caption: str, title: str, r: dict) -> dict:
+    """A share landed on the network's sign-in page: sign in (or go back to Edge, where the sign-in is), then share
+    again. -> the new share result, or the first one with `why` (what happened / what's left for the user)."""
+    from jarvis.integrations.site_signin import past_sign_in, site_key
+    site = site_key(net)
+    if site is None:
+        return r
+    got: dict = {}
+
+    def again() -> dict:
+        got["r"] = browser.share(net, url, caption, title)
+        return {"login": got["r"].get("status") == "login", "url": "https://" + net}
+    try:
+        page, why = past_sign_in(ctx, browser, site, again)
+    except Exception as e:                                       # noqa: BLE001 - the first result still stands
+        return {**r, "why": f"signing in didn't work ({str(e)[:120]})"}
+    if page is not None and "r" in got:
+        return got["r"]
+    return {**r, "why": why}
+
+
 def dashboard_stats(ctx, browser=None) -> dict:
     """The numbers on the Blogger stats page in Tony's Edge window (today, yesterday, this month, top posts...).
     -> {"numbers": {...}, "top_posts": [...]} or {"error": "..."} / {"login": True}"""
@@ -2347,12 +2371,17 @@ def dashboard_stats(ctx, browser=None) -> dict:
         from jarvis.integrations.browser import get_browser
         school.use_edge(ctx)
         browser = get_browser(ctx)
+    stats_url = f"https://www.blogger.com/blog/stats/week/{blog_id}"
     try:
-        r = browser.goto(f"https://www.blogger.com/blog/stats/week/{blog_id}")
+        r = browser.goto(stats_url)
     except Exception as e:
         return {"error": f"couldn't open the Blogger stats page ({e})"}
-    if r.get("login"):
-        return {"login": True}
+    if r.get("login"):                    # Tony signs in himself (or goes back to Edge, where the sign-in is)
+        from jarvis.integrations.site_signin import past_sign_in
+        again, why = past_sign_in(ctx, browser, "google", lambda: browser.goto(stats_url))
+        if again is None:
+            return {"login": True, "why": why}
+        r = again
     text = ((r.get("structured") or "") + "\n" + (r.get("text") or ""))[:12000]
     numbers = read_stat_numbers(text)
     if "today" not in numbers:   # the stats page draws its numbers after it loads: give it longer and read it again
@@ -2361,7 +2390,8 @@ def dashboard_stats(ctx, browser=None) -> dict:
             if "blogger.com" not in (again.get("url") or "blogger.com") and hasattr(browser, "read_tab"):
                 again = browser.read_tab((r.get("url") or "").split("?")[0] or "https://www.blogger.com/blog/stats")
             if again.get("login"):
-                return {"login": True}
+                return {"login": True, "why": f"my {getattr(browser, 'app_name', '') or 'browser'} window went back to "
+                                              "the sign-in page"}
             more = ((again.get("structured") or "") + "\n" + (again.get("text") or ""))[:12000]
             if more.strip():
                 text = more
@@ -2460,7 +2490,7 @@ class BlogViewsToday(Skill):
             if all_time:
                 out += f" All time: {int(all_time):,}."
         else:
-            why = ("my Edge window isn't signed in to Blogger (sign in there once)" if dash.get("login")
+            why = ((dash.get("why") or "my browser window isn't signed in to Blogger") if dash.get("login")
                    else dash.get("error") or "it didn't show a number for today")
             out = f"I couldn't read today's number from your Blogger Stats page ({why}), so I counted it: {text}"
         return out + " (Blogger counts page views, not separate people.)"

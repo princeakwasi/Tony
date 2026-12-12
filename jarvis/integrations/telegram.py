@@ -118,8 +118,9 @@ def split_message(text: str, limit: int = MAX_LEN) -> list[str]:
 
 
 class _Pending:
-    def __init__(self, chat_id: int, kind: str, options: list[str] | None = None):
+    def __init__(self, chat_id: int, kind: str, options: list[str] | None = None, secret: bool = False):
         self.chat_id, self.kind, self.options = chat_id, kind, options or []
+        self.secret = secret              # a password/code: the reply is deleted from the chat and never echoed
         self.event = threading.Event()
         self.result: Any = None
 
@@ -258,6 +259,17 @@ class TelegramChannel:
             if timer is not None:
                 timer.cancel()
 
+
+    def ask_secret(self, question: str, seconds: float = 300) -> str | None:
+        """A password or code: typed by the user, handed straight to the tool that asked, and deleted from the chat."""
+        token = self.bot.new_pending(self.chat_id, "ask", secret=True)
+        self.bot.send(self.chat_id, f"🔐 {question}\n(Type it as a message. I delete your message right away; it goes "
+                                    "only to this laptop, never to an AI model or my memory. Voice notes don't work for "
+                                    "this.)")
+        return self.bot.wait(token, default=None, timeout=seconds)
+
+    def tell(self, text: str) -> None:
+        self.bot.send(self.chat_id, text)
 
     def ask_timed(self, question: str, options: list[str], seconds: float) -> str | None:
         token = self.bot.new_pending(self.chat_id, "ask", options)
@@ -445,9 +457,9 @@ class TelegramBot:
             self.send(chat, text, buttons=[[("✅ Publish + share", f"b:{draft_id}:pub"), ("⏭ Skip", f"b:{draft_id}:skip")]])
 
     # ---- waiting for the user ----------------------------------------------------------------
-    def new_pending(self, chat_id: int, kind: str, options: list[str] | None = None) -> str:
+    def new_pending(self, chat_id: int, kind: str, options: list[str] | None = None, secret: bool = False) -> str:
         token = secrets.token_hex(4)
-        self.pending[token] = _Pending(chat_id, kind, options)
+        self.pending[token] = _Pending(chat_id, kind, options, secret=secret)
         return token
 
     def wait(self, token: str, default: Any, timeout: float | None = None) -> Any:
@@ -544,6 +556,19 @@ class TelegramBot:
             self.jobs.put((chat_id, lambda: self._location_in(chat_id, loc, sent)))
             return
         if not text.startswith("/") and self._stale(chat_id, msg, text):
+            return
+        waiting = self._pending_ask_for(chat_id)
+        if waiting is not None and waiting.secret:          # a password/code is wanted: typed only, then deleted
+            if "voice" in msg or "audio" in msg or not text:
+                self.send(chat_id, "Please TYPE it as a message (I don't take passwords or codes by voice note).")
+                return
+            try:
+                self.api.call("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))
+            except Exception:
+                log.warning("telegram: couldn't delete a message with a password/code in it")
+            waiting.result = text
+            waiting.event.set()
+            self.send(chat_id, "🔐 Got it (your message is deleted).")
             return
         if "voice" in msg or "audio" in msg:
             f = msg.get("voice") or msg.get("audio")

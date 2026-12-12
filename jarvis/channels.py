@@ -49,6 +49,29 @@ def ask_timed(question: str, options: list[str], seconds: float) -> str | None:
     return fn(question, options, seconds) if fn else ch.ask(question, options)
 
 
+def ask_secret(question: str, seconds: float = 300) -> str | None:
+    """Ask for a password or a sign-in code. The answer goes straight back to the tool that asked: never into the
+    conversation, the memory, the logs or an AI model. Only channels that can keep it out of sight take it (Telegram
+    deletes the message it came in; the dashboard uses a password box); others -> None."""
+    ch = _current.get()
+    fn = getattr(ch, "ask_secret", None) if ch else None
+    return fn(question, seconds) if fn else None
+
+
+def tell(text: str) -> bool:
+    """Tell the user something right now, mid-task (e.g. the number Google shows for the phone prompt). -> sent?"""
+    ch = _current.get()
+    fn = getattr(ch, "tell", None) if ch else None
+    if fn is None:
+        progress(text)
+        return False
+    try:
+        fn(text)
+        return True
+    except Exception:
+        return False
+
+
 def ask(question: str, options: list[str]) -> str | None:
     ch = _current.get()
     return ch.ask(question, options) if ch else None

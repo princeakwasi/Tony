@@ -412,12 +412,13 @@ class OpenEdgeWindow(Skill):
             changed.append(("browser.mode", "edge"))
         if app in ("edge", "chrome") and app != now:
             changed.append(("browser.app", app))
+            changed.append(("browser.chrome_auto", "false"))     # the user's own choice: not "because Edge failed"
         for key, value in changed:
             try:
                 set_user_setting(key, value)              # stays on after a restart
             except Exception:
                 pass
-            bc[key.split(".", 1)[1]] = value
+            bc[key.split(".", 1)[1]] = False if value == "false" else value
         if changed:
             old = getattr(self.ctx, "_browser", None)     # the old browser connection: replaced (a real browser
             if old is not None:                           # window stays open: only Tony's private one is closed)
@@ -452,6 +453,41 @@ class OpenEdgeWindow(Skill):
         return (f"Opened Tony's {name} window" + (f" at {url}" if url else "") + f".{switched} Tell the user: sign in "
                 "to the site in THAT window (once, it's remembered), then say 'done'; you then read it with "
                 "browser_tabs / browser_switch_tab. Don't ask them for passwords or cookies.")
+
+
+class SiteSignIn(Skill):
+    name = "site_sign_in"
+    description = ("Sign in to Google/Blogger, Facebook or X in Tony's browser window BY HIMSELF: he types the user's "
+                   "email and password into the page (the user gives the password privately to him, never to you), "
+                   "picks the account, passes on Google's 2-step check (what to tap to approve), and asks for any "
+                   "texted code. Use it whenever a page or tool says a sign-in is needed, or the user asks Tony "
+                   "to sign in. Do NOT tell the user to sign in by hand first; only if this reports something left, "
+                   "tell them exactly that.")
+    keywords = "sign in signin log in login logged out signed out blogger google gmail facebook x twitter account verify"
+    triggers = r"\b(sign(ed)? ?(in|out)|log(ged)? ?(in|out)|login|verify)\b"
+    parameters = {"type": "object", "properties": {
+        "site": {"type": "string", "enum": ["google", "facebook", "x"],
+                 "description": "google (also Blogger, Gmail, YouTube), facebook, or x (Twitter)"}},
+        "required": ["site"]}
+
+    def describe_call(self, args: dict) -> str:
+        return f"sign in to {args.get('site', 'the site')} in my browser window"
+
+    def run(self, site: str = "google") -> str:
+        from jarvis import school
+        from jarvis.integrations.site_signin import sign_in, site_key
+        key = site_key(site)
+        if key is None:
+            raise SkillError(f"I can sign in by myself to Google/Blogger, Facebook and X, not '{site}'")
+        school.use_edge(self.ctx)                     # sign-ins only last in Tony's real browser window
+        b = _browser(self.ctx)
+        back = getattr(b, "back_to_edge", None)       # on Chrome only because Edge failed: the sign-ins are in Edge
+        if back is not None:
+            back("your sign-ins are in Edge, not in Chrome")
+        res = sign_in(self.ctx, b, key)
+        if not res.ok:
+            raise SkillError(res.message + " (Tell the user exactly this.)")
+        return res.message + ". Now carry on with what the user asked."
 
 
 class BrowserDownload(Skill):

@@ -508,7 +508,7 @@ $("tasks").addEventListener("click",async e=>{const b=e.target.closest(".tbtn");
 function showDialog(p,turnId){
   const wrap=document.createElement("div");wrap.className="dlg-wrap";const isAsk=p.kind==="ask";
   wrap.innerHTML=`<div class="dlg"><h3>${isAsk?"TONY ASKS":"⚠ AUTHORIZE"}</h3><pre>${esc(p.text)}</pre>
-    ${isAsk?'<input id="dlg-in" placeholder="Response…" autocomplete="off">':''}<div class="opts"></div></div>`;
+    ${isAsk?`<input id="dlg-in" ${p.secret?'type="password" ':''}placeholder="Response…" autocomplete="off">`:''}<div class="opts"></div></div>`;
   const opts=wrap.querySelector(".opts");
   const respond=v=>{wrap.remove();fetch("/api/respond",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({turn_id:turnId,value:v})});};
   if(isAsk){(p.options||[]).forEach(o=>{const b=document.createElement("button");b.textContent=o;b.onclick=()=>respond(o);opts.appendChild(b);});

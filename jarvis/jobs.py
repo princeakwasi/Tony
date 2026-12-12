@@ -83,6 +83,15 @@ class JobChannel:
         fn = getattr(self.inner, "ask_timed", None)
         return fn(self._tag(question), options, seconds) if fn else self.ask(question, options)
 
+    def ask_secret(self, question: str, seconds: float = 300):
+        fn = getattr(self.inner, "ask_secret", None)
+        return fn(self._tag(question), seconds) if fn else None
+
+    def tell(self, text: str) -> None:
+        fn = getattr(self.inner, "tell", None)
+        if fn is not None:
+            fn(self._tag(text))
+
     def send_file(self, path: str, caption: str = ""):
         fn = getattr(self.inner, "send_file", None)
         if fn is not None:

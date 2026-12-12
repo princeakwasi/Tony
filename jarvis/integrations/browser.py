@@ -1159,6 +1159,9 @@ SWITCHED_MSG = ("Sir, Microsoft Edge kept failing ({why}), so I've switched to G
                 "Blogger (your Google account), Facebook and X, so I can keep reading your stats and sharing your "
                 "posts. Say “use Edge” any time to switch me back.")
 
+BACK_MSG = ("Sir, I've gone back to Microsoft Edge ({why}): your sign-ins are there. If Edge fails again I'll move to "
+            "Chrome and sign in there myself.")
+
 # The connection to Edge itself broke (not merely a slow page): a reason to carry on in Chrome instead.
 EDGE_BROKE = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|"
                         r"refused|reset|lost)|econnrefused|browser closed|couldn't start the browser|crashed|"
@@ -1253,7 +1256,8 @@ def tab_id(page) -> str:
 class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
                  mode: str = "private", port: int = 9222, exe: str = "", app: str = "edge",
-                 alt: dict | None = None, fallback: bool = True, on_switch: Callable | None = None):
+                 alt: dict | None = None, fallback: bool = True, on_switch: Callable | None = None,
+                 home: dict | None = None, chrome_auto: bool = False):
         self._pages: dict[str, Any] = {}  # each lane's current tab (see LANE)
         self._lane = "main"
         self.profile_dir = str(Path(profile_dir).expanduser())
@@ -1265,6 +1269,9 @@ class Browser:
         self.fallback = fallback
         self.on_switch = on_switch        # get_browser: remembers the switch and tells the user
         self.switched = ""                # why Tony moved from Edge to Chrome (this session), "" if he didn't
+        self.home = home                  # Edge's port/profile/exe: where the user's sign-ins are
+        self.chrome_auto = chrome_auto    # on Chrome because Edge failed (not the user's choice)
+        self._edge_retried = False        # gone back to Edge once already this session
         self._fails = 0                   # Edge failing to start/connect in a row (kept across reset())
         self._page = page                 # tests inject a fake page
         self._direct = run                # tests inject a synchronous runner (bypass the thread/Playwright)
@@ -1302,6 +1309,7 @@ class Browser:
         self.exe = str(self.alt.get("exe") or "")
         self._fails = 0
         self.switched = why
+        self.chrome_auto = True
         if self.on_switch is not None:
             try:
                 self.on_switch("chrome", why)
@@ -1310,6 +1318,31 @@ class Browser:
         if reset:
             self.reset()
         return True
+
+    def back_to_edge(self, why: str) -> bool:
+        """On Chrome only because Edge failed, and a site wants a sign-in that's in Edge: go back to Edge (once per
+        session, so a still-broken Edge can't bounce Tony to and fro). -> False when that doesn't apply."""
+        if (self.mode != "edge" or self.app != "chrome" or not self.chrome_auto or self._edge_retried
+                or not self.home or not find_edge(str(self.home.get("exe") or ""))):
+            return False
+        self._edge_retried = True
+        log.warning("back to Edge (%s)", why)
+        self.app = "edge"
+        self.port = int(self.home.get("port") or 9222)
+        self.profile_dir = str(Path(str(self.home.get("profile") or "~/.jarvis/edge-profile")).expanduser())
+        self.exe = str(self.home.get("exe") or "")
+        self._fails = 0
+        if self.on_switch is not None:
+            try:
+                self.on_switch("edge", why)
+            except Exception:
+                log.exception("couldn't record the switch back to Edge")
+        self.reset()
+        return True
+
+    def on_page(self, fn: Callable[[Any], Any], retry: bool = False) -> Any:
+        """Run fn(page) on the current tab (for steps of their own, like signing in to a site)."""
+        return self._call(fn, retry=retry)
 
     def _start_real(self, pw):
         """Connect to Tony's real browser window, opening it if it isn't running. -> (cdp, relaunched)."""
@@ -1925,25 +1958,39 @@ def get_browser(ctx) -> Browser:
         prof = win["profile"] if mode == "edge" else expand(bc.get("profile_dir", "~/.jarvis/browser-profile"))
         b = Browser(prof, bool(bc.get("headless", True)), mode=mode, port=win["port"], exe=win["exe"],
                     app=win["app"], alt=chrome, fallback=bool(bc.get("chrome_fallback", True)),
-                    on_switch=lambda app, why: switched_to(ctx, app, why))
+                    on_switch=lambda app, why: switched_to(ctx, app, why),
+                    home=window_settings({**bc, "app": "edge"}), chrome_auto=_chrome_auto(bc))
         ctx._browser = b
     if getattr(b, "guard", "") is None:
         b.guard = landing_guard(ctx)
     return b
 
 
+def _chrome_auto(bc: dict) -> bool:
+    """Is Tony on Chrome only because Edge failed? Versions before browser.chrome_auto existed saved just
+    browser.app=chrome when Edge failed, so Chrome with no chrome_auto setting counts as automatic."""
+    val = bc.get("chrome_auto")
+    if val is None:
+        return str(bc.get("app") or "").lower() == "chrome"
+    return val is True or str(val).strip().lower() in ("true", "yes", "1")
+
+
 def switched_to(ctx, app: str, why: str = "") -> None:
     """Tony moved to another browser by himself (Edge kept failing): remember it (stays after a restart) and tell
     the user, once, that the sites must be signed in to again there."""
     cfg = ctx.config if ctx.config is not None else {}
-    cfg.setdefault("browser", {})["app"] = app
+    bc = cfg.setdefault("browser", {})
+    bc["app"], bc["chrome_auto"] = app, app == "chrome"
     try:
         from jarvis.config import set_user_setting
         set_user_setting("browser.app", app)
+        set_user_setting("browser.chrome_auto", "true" if app == "chrome" else "false")
     except Exception:
         log.exception("couldn't save browser.app")
     if app == "chrome":
         announce(SWITCHED_MSG.format(why=why or "it kept failing"))
+    else:
+        announce(BACK_MSG.format(why=why or "your sign-ins are there"))
 
 
 def landing_guard(ctx) -> Callable:
