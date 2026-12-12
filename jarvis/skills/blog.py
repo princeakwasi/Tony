@@ -2355,6 +2355,17 @@ def dashboard_stats(ctx, browser=None) -> dict:
         return {"login": True}
     text = ((r.get("structured") or "") + "\n" + (r.get("text") or ""))[:12000]
     numbers = read_stat_numbers(text)
+    if "today" not in numbers:   # the stats page draws its numbers after it loads: give it longer and read it again
+        try:
+            again = browser.read()
+            if again.get("login"):
+                return {"login": True}
+            more = ((again.get("structured") or "") + "\n" + (again.get("text") or ""))[:12000]
+            if more.strip():
+                text = more
+                numbers = {**read_stat_numbers(more), **numbers}
+        except Exception as e:  # noqa: BLE001 - what was read first still counts
+            log.info("blogger stats: reading the page again failed: %s", e)
     top: list[dict] = []
     router = getattr(ctx, "router", None)
     if router is not None and getattr(router, "chains", {}).get("utility"):   # also the top posts list
@@ -2369,6 +2380,9 @@ def dashboard_stats(ctx, browser=None) -> dict:
             top = [p for p in (d.get("top_posts") or []) if isinstance(p, dict) and p.get("title")][:5]
         except Exception:
             pass
+    if not numbers:
+        return {"error": "the stats page opened but I couldn't find any view numbers on it (it may not have finished "
+                         "loading, or Blogger changed its layout)"}
     return {"numbers": numbers, "top_posts": top}
 
 
@@ -2410,10 +2424,51 @@ DASH_WORDS = {"today": "today", "yesterday": "yesterday", "this_week": "this wee
               "all_time": "total"}
 
 
+class BlogViewsToday(Skill):
+    name = "blog_views_today"
+    description = ("How many views (viewers) the blog has had today so far, plus yesterday and all time: read from the "
+                   "Blogger Stats page, else counted from Blogger's total. Use for 'how many viewers/views/visitors today'.")
+    keywords = "views viewers visitors readers traffic today so far blog how many hits"
+    parameters = {"type": "object", "properties": {}}
+    direct = (r"^(?!.*\b(?:youtube|channel|videos?|facebook|tiktok|instagram|twitter|reels?|shorts|write|post about)\b)"
+              r"(?=.*\b(?:today|so far|this (?:morning|afternoon|evening)|tonight)\b)"
+              r"(?=.*\b(?:views?|viewers?|visitors?|readers?|traffic|hits)\b)"
+              r"(?=.*(?:\bhow many\b|\bhow much\b|\bany\b|\bwhat(?:'s| is| are)?\b|\?\s*$))")
+
+    def run(self) -> str:
+        from jarvis import blog_views, channels
+        channels.progress("reading your Blogger Stats page")
+        try:                                  # first Blogger's own Stats page: the number the user sees there
+            dash = dashboard_stats(self.ctx)
+        except Exception as e:  # noqa: BLE001
+            dash = {"error": str(e)}
+        n = dash.get("numbers") or {}
+        try:
+            text, _, total = blog_views.report(self.ctx)      # also keeps the count going
+        except SkillError as e:
+            if "today" not in n:
+                raise
+            text, total = "", n.get("all_time")
+            log.info("blog views: Blogger's total unavailable: %s", e)
+        if "today" in n:
+            out = f"Today so far: {n['today']:,} views (from your Blogger Stats page)."
+            if "yesterday" in n:
+                out += f" Yesterday: {n['yesterday']:,}."
+            all_time = n.get("all_time") or total
+            if all_time:
+                out += f" All time: {int(all_time):,}."
+        else:
+            why = ("my Edge window isn't signed in to Blogger (sign in there once)" if dash.get("login")
+                   else dash.get("error") or "it didn't show a number for today")
+            out = f"I couldn't read today's number from your Blogger Stats page ({why}), so I counted it: {text}"
+        return out + " (Blogger counts page views, not separate people.)"
+
+
 class BlogStats(Skill):
     name = "blog_stats"
-    description = ("Blog performance report, read live from Blogger: views TODAY, yesterday, this week/month, all time and "
-                   "the top posts (from the Blogger stats page in Tony's Edge window), Blogger's 7/30-day/all-time totals, "
+    description = ("Blog performance report, read live from Blogger: views TODAY (counted by me from Blogger's total, and "
+                   "from the Blogger stats page in Tony's Edge window), yesterday, this week/month, all time and the top "
+                   "posts, Blogger's 7/30-day/all-time totals, "
                    "posts published in the last 7 days and in total, and AdSense if set up. Use it for any question "
                    "about views, viewers or traffic, and to re-check whenever the user doubts a number.")
     keywords = ("blog stats views viewers traffic visitors readers report performance blogger how many posts published "
@@ -2429,6 +2484,8 @@ class BlogStats(Skill):
             n = dash["numbers"]
             lines.append("Blogger dashboard: " + ", ".join(f"{DASH_WORDS.get(k, k)} {v:,}" for k, v in n.items()
                                                            if k in DASH_WORDS) + " [read from the Blogger stats page]")
+            if "today" not in n:
+                lines.append("(The stats page didn't show a number for today: use the count below.)")
             if dash.get("top_posts"):
                 lines.append("Top posts: " + "; ".join(f"{p['title']} ({int(p.get('views') or 0):,})"
                                                      for p in dash["top_posts"]))
@@ -2442,6 +2499,9 @@ class BlogStats(Skill):
             label = {"SEVEN_DAYS": "7 days", "THIRTY_DAYS": "30 days", "ALL_TIME": "all time"}
             counts = {c["timeRange"]: int(c["count"]) for c in pv.get("counts", [])}
             lines.append("Blogger's totals: " + ", ".join(f"{label.get(k, k)} {v:,}" for k, v in counts.items()))
+            if "ALL_TIME" in counts:   # today's views even when the stats page can't be read
+                from jarvis import blog_views
+                lines.insert(0, blog_views.counted_line(self.ctx, counts["ALL_TIME"]))
             if len(counts) == 3 and len(set(counts.values())) == 1:
                 lines.append("(All three totals are the same because every view Blogger has counted came in the last 7 "
                              "days: the blog is new. That's real, not an error.)")

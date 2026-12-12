@@ -84,6 +84,7 @@ class Runtime:
             self._stoppers.append(job.stop)
         if self.app.cfg.get("blog", {}).get("auto_sync", True):
             self._start_blog_drip()
+        self._start_view_counter()
         self._start_publish_plan()
         self._start_school_watch()
         self._start_share_retries()
@@ -246,6 +247,20 @@ class Runtime:
         self._school_tick = tick
         threading.Thread(target=loop, daemon=True, name="school-watch").start()
         self._stoppers.append(stop.set)
+
+    def _start_view_counter(self) -> None:
+        """Notes the blog's all-time view total every 20 minutes and just after midnight, so 'how many views today'
+        has an answer even when the Blogger stats page can't be read (Blogger's API has no 'today')."""
+        from jarvis.blog_views import Counter
+        from jarvis.skills.base import SkillContext
+
+        def ctx():
+            skills = getattr(getattr(self.app, "registry", None), "skills", {}) or {}
+            return getattr(next(iter(skills.values()), None), "ctx", None) or SkillContext(
+                config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+        c = Counter(ctx)
+        c.start()
+        self._stoppers.append(c.stop)
 
     def _start_share_retries(self, interval: float = 60) -> None:
         """Facebook/X shares that failed for a passing reason are tried again by themselves; the user hears the result."""

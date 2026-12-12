@@ -92,3 +92,32 @@ def test_the_users_own_blogger_wording():
     assert read_stat_numbers("87\nToday's viewers\n143\nYesterday viewer\n1,250\nTotal") == want
     got = read_stat_numbers("Today Viewers 87\nYesterday Viewer 143\nTotal Viewers 1,250\nTotal posts 40")
     assert got == want                                    # 'Total posts' isn't mistaken for viewers
+
+
+class SlowEdge(Edge):
+    """The Stats page draws its numbers a moment after it opens."""
+    def __init__(self, later):
+        super().__init__(text="Stats\nLoading...")
+        self.later, self.reads = later, 0
+
+    def read(self):
+        self.reads += 1
+        return {"text": self.later, "structured": "", "login": False}
+
+
+def test_numbers_drawn_after_the_page_opens_are_read_on_a_second_look(memory):
+    e = SlowEdge(PAGE)
+    d = blog.dashboard_stats(ctx(memory), browser=e)
+    assert e.reads == 1 and d["numbers"]["today"] == 87
+
+
+def test_a_page_with_no_numbers_says_so_instead_of_nothing(memory):
+    d = blog.dashboard_stats(ctx(memory), browser=SlowEdge("Stats\nSomething went wrong"))
+    assert "couldn't find any view numbers" in d["error"]
+
+
+def test_a_page_with_today_is_read_once(memory):
+    e = SlowEdge("unused")
+    e.text = PAGE
+    blog.dashboard_stats(ctx(memory), browser=e)
+    assert e.reads == 0
