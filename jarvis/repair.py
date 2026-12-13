@@ -265,7 +265,20 @@ def _browser(app, ctx) -> list[Problem]:
     win = br.window_settings(bc)                      # Edge, or Chrome once Tony has moved to it
     name, port = win["name"], win["port"]
     if br.debug_port_up(port):
-        return []
+        b = getattr(ctx, "_browser", None)
+        if b is None or not getattr(b, "stuck", ""):
+            return []
+
+        def restart() -> str:              # it answers on its port but won't let Tony connect: restart it
+            did = b.restart_window(force=True)
+            b.on_page(lambda page: page.url)
+            b.stuck = ""
+            return (did or "reconnected") + "; it answers again"
+
+        return [Problem("browser.stuck", "Browser", f"my {name} window is open but won't let me connect ({b.stuck[:140]})",
+                        fix=f"restart my own {name} window (only the one running my profile; your sign-ins and its "
+                            "tabs come back) and clear my stuck connections", apply=restart,
+                        still=lambda: bool(b.stuck), safe=True)]
 
     def apply() -> str:
         exe = br.browser_exe(win["app"], win["exe"])

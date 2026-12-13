@@ -1254,6 +1254,88 @@ def launch_edge(exe: str, port: int, profile_dir: str, url: str = "", name: str 
                        "was already open without it, close that window and try again.")
 
 
+CONNECT_MS = 30000          # Playwright's own wait for the browser to let it connect
+SLOW_CONNECT_MS = 75000     # after a connect timed out: a browser with many tabs can just be slow to answer
+RESTART_GAP = 600           # Tony restarts his stuck browser window at most once per 10 minutes by himself
+_STOCK_PROFILE = re.compile(r"[\\/](Microsoft[\\/]Edge|Google[\\/]Chrome|chromium)[\\/]User Data\b|"
+                            r"[\\/]\.config[\\/](google-chrome|microsoft-edge|chromium)\b", re.I)
+
+
+def own_profile(profile_dir: str) -> bool:
+    """Is this a profile folder of Tony's own (not the browser's normal one, where the user's own windows run)?"""
+    return bool(profile_dir) and not _STOCK_PROFILE.search(str(profile_dir))
+
+
+def _same_dir(a: str, b: str) -> bool:
+    import os
+    norm = lambda x: os.path.normcase(os.path.abspath(os.path.expanduser(x.strip().strip('"'))))
+    return norm(a) == norm(b)
+
+
+def own_browser_processes(profile_dir: str) -> list:
+    """The browser processes running Tony's own profile folder (started with --user-data-dir=<it>): never the
+    user's own browser, which runs without that switch or with its normal profile."""
+    if not own_profile(profile_dir):
+        return []
+    try:
+        import psutil
+    except ImportError:
+        return []
+    out = []
+    for p in psutil.process_iter(["pid", "cmdline"]):
+        try:
+            args = p.info.get("cmdline") or []
+            if any(a.startswith("--user-data-dir=") and _same_dir(a.split("=", 1)[1], profile_dir) for a in args):
+                out.append(p)
+        except Exception:
+            continue
+    return out
+
+
+def stop_processes(procs: list, grace: float = 8.0) -> int:
+    """Close them, politely first (the browser saves its tabs), then for good. -> how many were running."""
+    import subprocess
+    import sys
+    if not procs:
+        return 0
+    try:
+        import psutil
+    except ImportError:
+        return 0
+    main = [p for p in procs if not any(str(a).startswith("--type=") for a in (p.info.get("cmdline") or []))] \
+        if all(hasattr(p, "info") for p in procs) else procs
+    for p in main or procs:
+        try:
+            if sys.platform == "win32":     # WM_CLOSE: like clicking X, so the tabs come back next time
+                subprocess.run(["taskkill", "/PID", str(p.pid)], capture_output=True, timeout=15)
+            else:
+                p.terminate()
+        except Exception:
+            pass
+    _, alive = psutil.wait_procs(procs, timeout=grace)
+    for p in alive:
+        try:
+            p.kill()
+        except Exception:
+            pass
+    psutil.wait_procs(alive, timeout=5)
+    return len(procs)
+
+
+def stop_stray_drivers() -> int:
+    """Playwright helper processes of Tony's own (children of this program) left behind by connections that hung and
+    were abandoned: each holds a dead connection and memory. Only run when no connection is in use."""
+    import time as _t
+    try:
+        import psutil
+        me = psutil.Process()
+        kids = [k for k in me.children(recursive=True) if "run-driver" in " ".join(k.cmdline() or [])
+                and _t.time() - k.create_time() > 90]     # a fresh one may be another job's, in use right now
+    except Exception:
+        return 0
+    return stop_processes(kids, grace=3.0) if kids else 0
+
+
 LOST = re.compile(r"has been closed|disconnected|target (page, context or browser )?closed|connection (closed|refused|"
                   r"reset|lost)|econnrefused|websocket|browser unavailable|took too long to answer|pipe (closed|broken)|"
                   r"not connected|browser closed|couldn't start the browser|crashed|timeout \d+ ?ms exceeded|"
@@ -1326,6 +1408,10 @@ class Browser:
         # the guard on the next browser step (a restored New post editor saves an empty draft as it loads)
         self._restored: list = []
         self._restored_lock = threading.Lock()
+        self._connect_ms = CONNECT_MS
+        self._restarted_at = 0.0
+        self._restart_note = ""           # what the last restart did (for the error, if it didn't help)
+        self.stuck = ""                   # why the browser couldn't be reached at the last try ('' once it works)
 
     @property
     def app_name(self) -> str:
@@ -1391,7 +1477,37 @@ class Browser:
                                    + f" isn't installed where I can find it; set browser.{self.app}_path")
             launch_edge(exe, self.port, self.profile_dir, name=self.app_name)
             relaunched = True
-        return pw.chromium.connect_over_cdp(f"http://127.0.0.1:{self.port}"), relaunched
+        url = f"http://127.0.0.1:{self.port}"
+        if self._connect_ms != CONNECT_MS:           # (Playwright's own default otherwise)
+            return pw.chromium.connect_over_cdp(url, timeout=self._connect_ms), relaunched
+        return pw.chromium.connect_over_cdp(url), relaunched
+
+    def restart_window(self, force: bool = False) -> str:
+        """Tony's own browser window answers on its port but won't let him connect (a tab hung, too many tabs, a
+        half-closed browser): close it and let the next step start it again, same profile, so sign-ins and tabs come
+        back. Only processes running Tony's own profile folder are touched. -> what was done ('' = nothing)."""
+        import time as _t
+        if self.mode != "edge" or self._direct is not None or not own_profile(self.profile_dir):
+            return ""
+        if not force and _t.time() - self._restarted_at < RESTART_GAP:
+            return ""
+        self._restarted_at = _t.time()
+        self.reset()
+        drivers = stop_stray_drivers()
+        procs = own_browser_processes(self.profile_dir)
+        stop_processes(procs)
+        for _ in range(20):
+            if not debug_port_up(self.port):
+                break
+            self._sleep(0.5)
+        log.warning("restarted my %s window (%d processes, %d stray Playwright helpers)", self.app_name, len(procs),
+                    drivers)
+        if not procs:
+            did = f"cleared {drivers} stuck connection helper(s) of mine" if drivers else ""
+        else:
+            did = f"restarted my {self.app_name} window, which had stopped answering (same sign-ins; its tabs come back)"
+        self._restart_note = did
+        return did
 
     @property
     def _page(self):
@@ -1420,12 +1536,16 @@ class Browser:
             self._lane = LANE.get()
             return self._direct(lambda: fn(self._page))
         try:
-            return self._call_once(fn, timeout)
+            result = self._call_once(fn, timeout)
+            self.stuck = ""
+            return result
         except BrowserError as e:
             if not lost_connection(e):
                 raise
             first = e
         log.warning("browser connection lost (%s); reconnecting", str(first)[:200])
+        if re.search(r"connect_over_cdp.*timeout|timeout.*connect_over_cdp", str(first), re.I | re.S):
+            self._connect_ms = SLOW_CONNECT_MS     # it answers on its port but slowly: give it longer
         self.reset()
         if not retry:
             raise BrowserError(f"the browser connection broke ({str(first)[:160]}). I've reconnected now, but that step "
@@ -1435,7 +1555,7 @@ class Browser:
         for pause in (1.0, 3.0, 6.0):          # Edge can take several seconds to come back up and re-expose CDP
             try:
                 result = self._call_once(fn, timeout)
-                self.reconnected = True
+                self.reconnected, self.stuck, self._connect_ms = True, "", CONNECT_MS
                 return result
             except BrowserError as e:
                 last = e
@@ -1443,6 +1563,16 @@ class Browser:
                     raise
                 self._sleep(pause)
                 self.reset()
+        restarted = self.restart_window()     # still no way in: restart Tony's own window (once per 10 minutes)
+        if restarted:
+            try:
+                result = self._call_once(fn, timeout)
+                self.reconnected, self.stuck, self._connect_ms = True, "", CONNECT_MS
+                announce(f"Sir, my {self.app_name} window had stopped answering, so I {restarted.split(', which')[0]}"
+                         ". It's working again.")
+                return result
+            except BrowserError as e:
+                last = e
         if self.app == "edge" and EDGE_BROKE.search(f"{first} {last}") and \
                 self.use_chrome("my connection to it kept breaking: " + " ".join(str(last).split())[:120]):
             try:                                   # Edge itself is the problem: the same step, once, in Chrome
@@ -1451,10 +1581,16 @@ class Browser:
                 return result
             except BrowserError as e:
                 last = e
+        self.stuck = " ".join(str(last).split())[:200]
+        import time as _t
+        recent = self._restart_note and _t.time() - self._restarted_at < RESTART_GAP
+        done = (f" I already {restarted}, and it still wouldn't connect." if restarted else
+                f" I {self._restart_note.split(', which')[0]} a few minutes ago, so I haven't done it again yet."
+                if recent else "")
         raise BrowserError(f"the browser connection broke and reconnecting didn't fix it after several tries: "
-                           f"{str(last)[:160]}. Fix: close every {self.app_name} window Tony opened (or restart "
-                           f"{self.app_name}), then ask me again — I reopen it myself; if it keeps happening, restart "
-                           "me") from last
+                           f"{str(last)[:160]}.{done} This is mine to fix: run fix_problems (action='fix'), which "
+                           f"restarts my own {self.app_name} window and clears stuck connections, then try this again. "
+                           "Don't ask the user to close windows") from last
 
     def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()

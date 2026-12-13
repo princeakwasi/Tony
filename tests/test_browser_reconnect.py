@@ -86,7 +86,7 @@ def test_page_problems_are_not_mistaken_for_a_broken_connection(tmp_path):
 
 def test_if_reconnecting_doesnt_help_it_says_what_to_do(tmp_path):
     b = FakeThreadBrowser(tmp_path, ["closed", "closed"])
-    with pytest.raises(BrowserError, match="reconnecting didn't fix it.*Fix:"):
+    with pytest.raises(BrowserError, match="reconnecting didn't fix it.*run fix_problems"):
         b._call(lambda page: page)
 
 

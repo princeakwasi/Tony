@@ -151,7 +151,8 @@ def test_reconnect_gives_up_with_a_clear_message(tmp_path):
 
     with _pytest.raises(BrowserError) as e:
         B()._call(lambda p: p)
-    assert "didn't fix it after several tries" in str(e.value) and "restart Edge" in str(e.value)
+    assert "didn't fix it after several tries" in str(e.value) and "restarts my own Edge window" in str(e.value)
+    assert "close every" not in str(e.value)                 # Tony's to fix, never handed to the user
 
 
 # ---- 'clicking New post by mistake' — a target with 'post' must not hit the New-post button --------------------------
