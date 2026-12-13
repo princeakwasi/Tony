@@ -272,3 +272,48 @@ def test_a_blank_tab_in_chrome_too_is_said_with_the_right_browser_name(setup):
     with pytest.raises(SkillError, match="my Chrome tab stayed empty"):
         BloggerPage(ctx).run(page="stats")
     assert not sent
+
+
+# ---- "Edge kept giving me an empty tab ... so I've switched to Google Chrome ... please sign in" ----------------------
+# A blank tab is mended in Edge first (reconnect + fresh tab, then Tony's own window restarted); Chrome only after that.
+
+class MendableEdge(EdgeKeepsBlank):
+    def __init__(self, fixed_by):
+        super().__init__()
+        self.fixed_by, self.steps, self.blank_opens = fixed_by, [], 50
+
+    def reset(self):
+        self.steps.append("reset")
+        if self.fixed_by == "reset":
+            self.blank_opens = 0
+
+    def restart_window(self, force=False):
+        self.steps.append("restart")
+        if self.fixed_by == "restart":
+            self.blank_opens = 0
+        return "restarted my Edge window"
+
+
+@pytest.mark.parametrize("fixed_by", ["reset", "restart"])
+def test_a_blank_tab_is_mended_in_edge_before_moving_to_chrome(setup, fixed_by):
+    ctx, sent = setup
+    ctx._browser = MendableEdge(fixed_by)
+    out = BloggerPage(ctx).run(page="stats")
+    assert "Today 12" in out and ctx._browser.switched == []
+    assert ctx._browser.steps == (["reset"] if fixed_by == "reset" else ["reset", "restart"])
+
+
+def test_chrome_only_when_mending_edge_didnt_help(setup):
+    ctx, sent = setup
+    ctx._browser = MendableEdge(fixed_by="nothing")
+    out = BloggerPage(ctx).run(page="stats")
+    assert ctx._browser.steps == ["reset", "restart"] and len(ctx._browser.switched) == 1
+    assert "restarted my Edge window" in ctx._browser.switched[0] and "Today 12" in out
+
+
+def test_a_tab_that_never_loads_doesnt_hand_work_to_the_user(setup):
+    ctx, sent = setup
+    ctx._browser = ReconnectingBrowser(blank_opens=50)
+    with pytest.raises(SkillError) as e:
+        BloggerPage(ctx).run(page="stats")
+    assert "nothing is needed from them" in str(e.value) and "closing" not in str(e.value)

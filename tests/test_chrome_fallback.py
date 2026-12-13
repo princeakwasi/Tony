@@ -265,3 +265,36 @@ def test_tonys_instructions_say_chrome_once_he_works_there():
     off = SkillContext(config={"browser": {"mode": "edge"}}, memory=None, router=None)
     assert _chrome_line([type("S", (), {"ctx": on})()]) == CHROME_LINE
     assert _chrome_line([type("S", (), {"ctx": off})()]) == ""
+
+
+# ---- "please sign in once in that Chrome window": no. Tony signs in himself, and tries Edge again at each start ------
+
+def test_the_switch_notice_asks_nothing_of_the_user():
+    msg = br.SWITCHED_MSG.format(why="x")
+    assert "Nothing is needed from you" in msg and "please sign in" not in msg.lower() and "try Edge again" in msg
+
+
+def test_on_chrome_because_edge_failed_the_next_start_tries_edge_and_goes_back(world, tmp_path):
+    st, ctx, browser, tmp = world
+    ctx.config["browser"].update({"app": "chrome", "chrome_auto": True})
+    b = browser()
+    assert b._call(lambda p: p.url) == "https://www.google.com/"
+    assert st["connects"] == ["http://127.0.0.1:9222"] and b.app == "edge"          # Edge, where the sign-ins are
+    assert ctx.config["browser"]["app"] == "edge" and ctx.config["browser"]["chrome_auto"] is False
+    assert saved_settings(tmp)["browser"]["app"] == "edge"
+    assert "gone back to Microsoft Edge" in br.take_notice()
+
+
+def test_edge_still_failing_at_the_next_start_moves_back_to_chrome_quietly(world):
+    st, ctx, browser, tmp = world
+    ctx.config["browser"].update({"app": "chrome", "chrome_auto": True})
+
+    def refuse():
+        raise RuntimeError("connect ECONNREFUSED 127.0.0.1:9222")
+    st["edge"] = refuse
+    br.take_notice()
+    b = browser()
+    assert b._call(lambda p: p.url) == "https://www.google.com/"                    # the step done, in Chrome
+    assert b.app == "chrome" and ctx.config["browser"]["app"] == "chrome"
+    assert [n for n, *_ in st["launched"]] == ["Edge", "Chrome"]                     # one try at Edge, no more
+    assert br.take_notice() == ""                                                   # told already, not again

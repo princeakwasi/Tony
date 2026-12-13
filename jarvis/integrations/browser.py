@@ -1252,10 +1252,10 @@ def take_notice() -> str:
     return text
 
 
-SWITCHED_MSG = ("Sir, Microsoft Edge kept failing ({why}), so I've switched to Google Chrome and work in my own Chrome "
-                "window now. Your sign-ins are in Edge, not in Chrome: please sign in once in that Chrome window to "
-                "Blogger (your Google account), Facebook and X, so I can keep reading your stats and sharing your "
-                "posts. Say “use Edge” any time to switch me back.")
+SWITCHED_MSG = ("Sir, Microsoft Edge kept failing ({why}), so I'm working in my own Google Chrome window for now. "
+                "Nothing is needed from you: when Blogger, Facebook or X asks me to sign in there, I sign in myself, "
+                "and the next time I start I try Edge again first and go back to it if it works. Say “use Edge” to "
+                "switch me back right away.")
 
 BACK_MSG = ("Sir, I've gone back to Microsoft Edge ({why}): your sign-ins are there. If Edge fails again I'll move to "
             "Chrome and sign in there myself.")
@@ -1470,7 +1470,7 @@ class Browser:
     def __init__(self, profile_dir: str | Path, headless: bool = True, page: Any = None, run: Callable | None = None,
                  mode: str = "private", port: int = 9222, exe: str = "", app: str = "edge",
                  alt: dict | None = None, fallback: bool = True, on_switch: Callable | None = None,
-                 home: dict | None = None, chrome_auto: bool = False):
+                 home: dict | None = None, chrome_auto: bool = False, edge_trial: bool = False):
         self._pages: dict[str, Any] = {}  # each lane's current tab (see LANE)
         self._lane = "main"
         self.profile_dir = str(Path(profile_dir).expanduser())
@@ -1484,6 +1484,7 @@ class Browser:
         self.switched = ""                # why Tony moved from Edge to Chrome (this session), "" if he didn't
         self.home = home                  # Edge's port/profile/exe: where the user's sign-ins are
         self.chrome_auto = chrome_auto    # on Chrome because Edge failed (not the user's choice)
+        self.edge_trial = edge_trial      # was on Chrome because Edge failed: trying Edge again at this start
         self._edge_retried = False        # gone back to Edge once already this session
         self._fails = 0                   # Edge failing to start/connect in a row (kept across reset())
         self._page = page                 # tests inject a fake page
@@ -1531,9 +1532,10 @@ class Browser:
         self._fails = 0
         self.switched = why
         self.chrome_auto = True
+        trial, self.edge_trial = self.edge_trial, False
         if self.on_switch is not None:
-            try:
-                self.on_switch("chrome", why)
+            try:                               # Edge still failing at a fresh try: the user was told already
+                self.on_switch("chrome", why, quiet=True) if trial else self.on_switch("chrome", why)
             except Exception:
                 log.exception("couldn't record the switch to Chrome")
         if reset:
@@ -1761,10 +1763,17 @@ class Browser:
                     missing = not find_edge(self.exe)  # carry on in Chrome (the user is told)
                     why = ("Edge isn't installed" if missing else
                            "it wouldn't start or let me connect: " + " ".join(str(e).split())[:120])
-                    if not (missing or self._fails >= 2) or not self.use_chrome(why, reset=False):
+                    if not (missing or self._fails >= 2 or self.edge_trial) or not self.use_chrome(why, reset=False):
                         raise
                     cdp, relaunched = self._start_real(pw)
                 self._fails = 0
+                if self.edge_trial and self.app == "edge" and gen == self._gen:
+                    self.edge_trial = False            # Edge works again: back on it for good (and the user is told)
+                    if self.on_switch is not None:
+                        try:
+                            self.on_switch("edge", "it works again")
+                        except Exception:
+                            log.exception("couldn't record the switch back to Edge")
                 ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
                 page = ctx.pages[-1] if ctx.pages else ctx.new_page()
                 if relaunched and self.last_url and gen > 0 and not never_reopen(self.last_url):
@@ -2280,11 +2289,17 @@ def get_browser(ctx) -> Browser:
         mode = str(bc.get("mode", "private"))
         win = window_settings(bc)
         chrome = window_settings({**bc, "app": "chrome"})
+        home = window_settings({**bc, "app": "edge"})
+        auto = _chrome_auto(bc)
+        # on Chrome only because Edge failed (maybe days ago): each start tries Edge first, where the sign-ins are
+        trial = mode == "edge" and auto and win["app"] == "chrome" and bool(find_edge(str(home.get("exe") or "")))
+        if trial:
+            win, auto = home, False
         prof = win["profile"] if mode == "edge" else expand(bc.get("profile_dir", "~/.jarvis/browser-profile"))
         b = Browser(prof, bool(bc.get("headless", True)), mode=mode, port=win["port"], exe=win["exe"],
                     app=win["app"], alt=chrome, fallback=bool(bc.get("chrome_fallback", True)),
-                    on_switch=lambda app, why: switched_to(ctx, app, why),
-                    home=window_settings({**bc, "app": "edge"}), chrome_auto=_chrome_auto(bc))
+                    on_switch=lambda app, why, quiet=False: switched_to(ctx, app, why, quiet=quiet),
+                    home=home, chrome_auto=auto, edge_trial=trial)
         ctx._browser = b
     if getattr(b, "guard", "") is None:
         b.guard = landing_guard(ctx)
@@ -2300,7 +2315,7 @@ def _chrome_auto(bc: dict) -> bool:
     return val is True or str(val).strip().lower() in ("true", "yes", "1")
 
 
-def switched_to(ctx, app: str, why: str = "") -> None:
+def switched_to(ctx, app: str, why: str = "", quiet: bool = False) -> None:
     """Tony moved to another browser by himself (Edge kept failing): remember it (stays after a restart) and tell
     the user, once, that the sites must be signed in to again there."""
     cfg = ctx.config if ctx.config is not None else {}
@@ -2312,6 +2327,8 @@ def switched_to(ctx, app: str, why: str = "") -> None:
         set_user_setting("browser.chrome_auto", "true" if app == "chrome" else "false")
     except Exception:
         log.exception("couldn't save browser.app")
+    if quiet:
+        return
     if app == "chrome":
         announce(SWITCHED_MSG.format(why=why or "it kept failing"))
     else:

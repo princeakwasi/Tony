@@ -3,6 +3,7 @@ that is really there (by its exact label), read what the page actually shows, an
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 import time
 
@@ -12,6 +13,7 @@ from jarvis.config import expand
 from .base import Skill, SkillError, report
 
 _sleep = time.sleep
+log = logging.getLogger(__name__)
 # an AdSense/earnings request: Blogger has no reliable earnings tab (it redirects to the editor), so route to the API
 EARNINGS = re.compile(r"\b(earnings?|adsense|ad ?sense|monet[is]\w*|revenue|income|payout|payments?)\b", re.I)
 ADSENSE_MSG = ("Blogger doesn't have a working earnings tab in the dashboard — that link redirects into the post "
@@ -50,6 +52,26 @@ def _open_and_read(b, url: str, wait: float) -> tuple[dict, dict]:
         if _blank(r) and not _blank(opened):          # read another tab (the browser reconnected meanwhile):
             r = _reread(b, opened, url)               # read the one that's on the page just opened
     return opened, r
+
+
+def _mend_blank(b, url: str, wait: float, got: tuple[dict, dict]) -> tuple[dict, dict]:
+    """The tab stayed empty: a stale connection or a dead tab, not a reason to leave Edge. Reconnect and use a fresh
+    tab of his own; then restart his own window (never the user's). -> (opened, read)"""
+    for fix in ("reset", "restart_window"):
+        step = getattr(b, fix, None)
+        if step is None:
+            continue
+        try:
+            did = step()
+        except Exception:
+            log.info("blank tab: %s failed", fix, exc_info=True)
+            continue
+        if fix == "restart_window" and not did:
+            continue                                         # restarted a few minutes ago already
+        got = _open_and_read(b, url, wait)
+        if not _blank(got[1]):
+            return got
+    return got
 
 
 def _reread(b, opened: dict, url: str) -> dict:
@@ -143,18 +165,21 @@ class BloggerPage(Skill):
         wait = min(float(wait_seconds or 0), 30.0) + (3.0 if "/stats/" in url else 0.0)   # stat cards fill in late
         try:
             opened, r = _open_and_read(b, url, wait)
+            if _blank(r):                                      # mend it in this browser first, by himself
+                opened, r = _mend_blank(b, url, wait, (opened, r))
             use_chrome = getattr(b, "use_chrome", None)
             if _blank(r) and use_chrome is not None and use_chrome("it kept giving me an empty tab (about:blank) "
-                                                                   f"for the Blogger {name} page"):
+                                                                   f"for the Blogger {name} page, even after I "
+                                                                   "reconnected and restarted my Edge window"):
                 opened, r = _open_and_read(b, url, wait)       # Edge is the problem: the same page in Chrome
         except Exception as e:
             raise SkillError(f"couldn't open the Blogger {name} page in my {_app(b)} window: {e}. Try again: it "
                              "reconnects by itself") from e
         if _blank(r):
-            raise SkillError(f"my {_app(b)} tab stayed empty (about:blank) when I opened the Blogger {name} page "
-                             f"twice, so I couldn't see it. Tell the user exactly that, and that my connection to "
-                             f"{_app(b)} may have dropped: closing the {_app(b)} window I opened and asking again "
-                             "usually fixes it.")
+            raise SkillError(f"my {_app(b)} tab stayed empty (about:blank) when I opened the Blogger {name} page, "
+                             "even after I reconnected, used a fresh tab and restarted my own window, so I couldn't "
+                             "see it. Tell the user exactly that; nothing is needed from them, and I'll try again "
+                             "when asked.")
         if r.get("login"):                              # Tony signs in himself (or goes back to Edge), then again
             from jarvis.integrations.site_signin import past_sign_in
             again, why = past_sign_in(self.ctx, b, "google", lambda: _open_and_read(b, url, wait)[1])
