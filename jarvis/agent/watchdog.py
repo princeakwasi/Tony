@@ -13,6 +13,7 @@ itself later; the model is told not to start it again.
 from __future__ import annotations
 
 import contextvars
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -26,6 +27,17 @@ NO_TIME_LIMIT = frozenset({
     "download_file", "kali_tools", "install_security_tool", "download_free_music", "update_yourself", "make_video",
     "run_shell", "deep_research", "start_tasks",
 })
+
+
+# errors a library gives when it's used from a thread other than the one it expects (Windows COM objects, asyncio,
+# signal handlers, Playwright's sync API): the call didn't happen, so it's simply run again on the agent's thread
+THREAD_TROUBLE = re.compile(
+    r"\bthread\b|CoInitiali[sz]e|apartment|marshall?ed for a different|greenlet|event loop|-2147221008|-2147417842"
+    r"|0x800401F0|0x8001010E|signal only works in main", re.I)
+
+
+def thread_trouble(e: BaseException) -> bool:
+    return not isinstance(e, SkillError) and bool(THREAD_TROUBLE.search(f"{type(e).__name__}: {e}"))
 
 
 class Stuck(SkillError):

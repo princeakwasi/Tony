@@ -728,6 +728,7 @@ class Agent:
         rounds_left = 0 if (local_only or quick) else max(0, int(getattr(self, "long_job_rounds", 0) or 0))
         rounds_done = 0
         round_ok = 0                                     # tool calls that worked in this round
+        msg = None
         while step < limit:
             if stop is not None and stop.is_set():       # the user said stop: no further step
                 activity.info("turn: stopped by the user after %d step(s)", step)
@@ -1030,7 +1031,7 @@ class Agent:
             if step >= limit and rounds_left > 0 and not (stop is not None and stop.is_set()):
                 last_ok = any(not str(m.get("content") or "").startswith("ERROR")
                               for m in messages[-len(calls):] if m.get("role") == "tool")
-                if round_ok >= 2 and last_ok:            # still getting somewhere: another round
+                if round_ok >= 2 and last_ok and self._cloud_left(role, msg):   # getting somewhere: another round
                     rounds_left -= 1
                     rounds_done += 1
                     more = self.max_steps
@@ -1068,6 +1069,8 @@ class Agent:
 
         if not (answer or "").strip() and not reports:
             answer = self._empty_fallback(messages)
+        if not reports:
+            answer = self._local_fallback_note(answer or "", msg, ok_used, stream, gate)
         if self.went_ahead:                              # the user must know what was done without their yes
             note = ("⏰ You didn't answer, so I went ahead (as you allowed) with: " + "; ".join(self.went_ahead)
                     + ". Say “always wait for me” if you'd rather I didn't.")
@@ -1503,6 +1506,47 @@ class Agent:
         self.on_event("tool_end", {"tool": name, "ok": ok, "preview": result[:200]})
         return result
 
+    def _cloud_left(self, role: str, msg) -> bool:
+        """An online model is still answering this turn (a long job's extra rounds would otherwise go to the small
+        laptop model, or use up the last of the free allowance)."""
+        if getattr(msg, "provider", "") == "ollama" or getattr(self.router, "mode", "online") == "offline":
+            return False
+        try:
+            return not self.router.only_local_left(role)
+        except Exception:
+            return True
+
+    def _local_fallback_note(self, answer: str, msg, ok_used: set, stream, gate) -> str:
+        """Every online model was out, so the small laptop model answered (Tony wasn't switched to offline mode):
+        say so and why, instead of letting it claim Tony 'can't run tools'. A refusal is replaced outright."""
+        if getattr(msg, "provider", "") != "ollama" or getattr(self.router, "mode", "online") == "offline":
+            return answer
+        try:
+            why = self.router.why_unavailable("chat")
+        except Exception:
+            why = ""
+        why = why.replace("All my AI models are unavailable right now. ", "")
+        if why.startswith("None of my AI models"):
+            why = ""
+        refused = says_cant(answer) or lacks_tool(answer) or re.search(
+            r"\b(?:can'?t|cannot|unable to|not able to) (?:run|use|call|access) (?:any |my |the )?tools?\b", answer, re.I)
+        activity.info("turn: answered by the laptop model because the online models are out%s",
+                      " (its refusal replaced)" if refused else "")
+        if refused or not ok_used:
+            head = ("⚠️ My online AI models are all out right now, so only my small laptop model was left, and it "
+                    "can't use my tools properly. " + (f"{why} " if why else "")
+                    + "Nothing is broken: ask me again once one is back"
+                    + (", or add another free key (jarvis secret MISTRAL_API_KEY or NVIDIA_API_KEY) so I have more "
+                       "to fall back on." if "Mistral" not in why and "Nvidia" not in why else "."))
+            if refused:
+                if stream and gate is not None and getattr(gate, "emitted", False):
+                    stream("\n\n" + head)
+                return head
+            if stream and gate is not None and getattr(gate, "emitted", False):
+                stream("\n\n" + head)
+            return head + ("\n\n" + answer if answer else "")
+        return answer
+
     tool_note_after: float = 0          # seconds; set from config (agent.tool_note_after / tool_give_up_after)
     tool_give_up_after: float = 0       # 0 = no watchdog (the default for an Agent built without a config)
 
@@ -1520,11 +1564,24 @@ class Agent:
             what = describe(name, args)
         except Exception:
             what = name
-        return run_watched(lambda: skill.run(**args), name, note_after=self.tool_note_after,
-                           give_up_after=self.tool_give_up_after,
-                           may_give_up=not risky and name not in NO_TIME_LIMIT
-                           and getattr(skill, "time_limit", None) != 0,
-                           progress=self.progress, stop=getattr(self, "stop_flag", None), what=what)
+        direct = Agent._thread_shy                       # tools seen breaking in their own thread
+        if name in direct:
+            return skill.run(**args)
+        try:
+            return run_watched(lambda: skill.run(**args), name, note_after=self.tool_note_after,
+                               give_up_after=self.tool_give_up_after,
+                               may_give_up=not risky and name not in NO_TIME_LIMIT
+                               and getattr(skill, "time_limit", None) != 0,
+                               progress=self.progress, stop=getattr(self, "stop_flag", None), what=what)
+        except Exception as e:
+            from .watchdog import Stuck, thread_trouble
+            if isinstance(e, Stuck) or not thread_trouble(e):
+                raise
+            log.warning("tool %s can't run in its own thread (%s): running it directly from now on", name, e)
+            direct.add(name)
+            return skill.run(**args)
+
+    _thread_shy: set = set()
 
     def _tools_like(self, name: str, n: int = 3) -> list[str]:
         """Real tools whose name or description is closest to a tool name the model made up."""

@@ -91,6 +91,10 @@ def test_the_quick_skill_answers_and_notes_the_reading(ctx, monkeypatch):
 
 
 def test_the_stats_page_number_comes_first(ctx, monkeypatch):
+    import datetime as dt
+    import time
+    noon = dt.datetime.combine(dt.date.today(), dt.time(12, 0)).timestamp()
+    monkeypatch.setattr(time, "time", lambda: noon)      # just after midnight the first reading IS today's start
     blogger_total(monkeypatch, [900])
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"numbers": {"today": 41, "yesterday": 77, "all_time": 905}})
     assert blog.BlogViewsToday(ctx).run().startswith(
