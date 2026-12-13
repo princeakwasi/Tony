@@ -162,10 +162,13 @@ def test_a_server_answering_with_an_error_is_caught(cfg):
 def test_change_an_existing_project(cfg, tmp_path):
     build(cfg, [site()])
     changed = site(js="function share(total, n) { return (total * 1.1) / n; }\n")
-    del changed["files"]["style.css"]
-    changed["files"]["index.html"] = changed["files"]["index.html"].replace("<link rel='stylesheet' href='style.css'>", "")
-    res, model, said = build(cfg, [changed], description="", change="add a 10% service charge")
-    assert res["ok"] and "add a 10% service charge" in model.prompts[0] and "--- app.js ---" in model.prompts[0]
+    html = changed["files"]["index.html"].replace("<link rel='stylesheet' href='style.css'>", "")
+    # only the changed files come back (plain-text blocks), and a removed file says so
+    answer = ("KIND: website\nENTRY: index.html\nREQUIREMENTS: none\n"
+              f"=== FILE: app.js ===\n{changed['files']['app.js']}=== END FILE ===\n"
+              f"=== FILE: index.html ===\n{html}\n=== END FILE ===\n=== DELETE FILE: style.css ===\n")
+    res, model, said = build(cfg, [answer], description="", change="add a 10% service charge")
+    assert res["ok"] and "add a 10% service charge" in model.prompts[0] and "=== FILE: app.js ===" in model.prompts[0]
     root = tmp_path / "projects" / "Tip-Calc"
     assert "1.1" in (root / "app.js").read_text() and not (root / "style.css").exists()      # stale file removed
 

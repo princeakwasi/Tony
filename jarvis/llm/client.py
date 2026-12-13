@@ -29,6 +29,7 @@ class AssistantMessage:
     tool_calls: list[ToolCall] = field(default_factory=list)
     provider: str = ""
     model: str = ""
+    finish_reason: str = ""     # "length" = cut off at the output limit (the provider's own word for it)
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"role": "assistant", "content": self.content or ""}
@@ -462,6 +463,7 @@ class LLMClient:
                     ToolCall(c.id or f"call_{i}", c.function.name, c.function.arguments or "{}", _extra(c))
                     for i, c in enumerate(m.tool_calls or [])
                 ],
+                finish_reason=str(getattr(resp.choices[0], "finish_reason", "") or ""),
             )
         else:
             out = self._stream(kwargs, stream_cb)
@@ -472,9 +474,11 @@ class LLMClient:
     def _stream(self, kwargs: dict[str, Any], stream_cb: StreamCallback) -> AssistantMessage:
         content: list[str] = []
         calls: dict[int, dict[str, str]] = {}
+        finish = ""
         for chunk in self._client.chat.completions.create(stream=True, **kwargs):
             if not chunk.choices:
                 continue
+            finish = str(getattr(chunk.choices[0], "finish_reason", "") or "") or finish
             delta = chunk.choices[0].delta
             if delta.content:
                 content.append(delta.content)
@@ -495,6 +499,7 @@ class LLMClient:
             tool_calls=[
                 ToolCall(s["id"] or f"call_{i}", s["name"], s["args"] or "{}", s["extra"]) for i, s in sorted(calls.items())
             ],
+            finish_reason=finish,
         )
 
     def embed(self, texts: list[str]) -> list[list[float]]:

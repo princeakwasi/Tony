@@ -287,6 +287,19 @@ def asks_which_first(text: str) -> bool:
     return bool(_WHICH_FIRST.search(text or ""))
 
 
+_ASKS_FOR_CODE = re.compile(
+    r"\b(need|provide|send|give|share|paste|supply|have)\b[^.?!\n]{0,40}\b(code snippets?|snippets? of (the )?code|"
+    r"(sample|example|source|starter|working|proper) code|(dart|flutter|python|javascript|java|kotlin|html|css) code)\b"
+    r"|\b(need|provide|send|give|share|supply|have)\b[^.?!\n]{0,40}\b(clearer|more detailed|more specific|better|"
+    r"proper|fuller|complete|detailed) spec(ification)?s?\b", re.I)
+
+
+def asks_for_code(text: str) -> bool:
+    """'I'll need a proper code snippet or a clearer specification to continue': the user asked to write the code
+    they asked Tony to write (a failed build_app/build_project is Tony's to restart, not the user's to code)."""
+    return bool(_ASKS_FOR_CODE.search(text or ""))
+
+
 _OFFER = re.compile(r"\b(if you'?d like|would you like me to|shall i|do you want me to|want me to|just (let me know|say "
                     r"the word|tell me)|let me know (if|and|when)|i can (do|set|run|save) (that|it|this) (now|for you))\b",
                     re.I)
@@ -886,6 +899,27 @@ class Agent:
                     answer = None
                     step += 1
                     limit = max(limit, step + 6)              # several items: room to do each
+                    continue
+                if not nudged and asks_for_code(answer):
+                    nudged = True
+                    for name in ("build_app", "build_project", "my_projects"):
+                        sk = self.registry.get(name)
+                        if sk is not None and name not in known:
+                            tools.append(sk.schema())
+                            known.add(name)
+                    activity.info("turn: reply asked the user for code or a better spec; writing code is Tony's job")
+                    messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
+                        "(System note, not from the user: don't ask the user for code, a code snippet or a clearer "
+                        "specification: writing the code is YOUR job. build_app and build_project write, check and "
+                        "repair the code themselves, asking several AI models in turn, and when no model can write it "
+                        "they try again by themselves later. If a build failed: say in plain words what failed (the "
+                        "exact error) and what you're doing about it; if it isn't already being retried, start it "
+                        "again now with the same name (description left empty carries on). Don't invent a cause the "
+                        "error doesn't show.)")}]
+                    if gate and gate.emitted:
+                        stream("\n\n…that's my job, not yours. Sorting it out.\n\n")
+                    answer = None
+                    step += 1
                     continue
                 if used and not hunted and lacks_tool(answer):
                     # part of the request done, the rest refused for want of a tool: it just wasn't offered. Offer many

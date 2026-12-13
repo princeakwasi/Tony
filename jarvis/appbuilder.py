@@ -5,9 +5,11 @@
 
 How a build goes (a fixed harness; the AI only writes and repairs Dart code):
   1. `flutter create` makes a standard, known-good Android project (the AI never writes Gradle/manifest boilerplate).
-  2. The model returns JSON: the Dart files under lib/ and the pub packages it needs. Packages are added with
+  2. The model writes the Dart files under lib/ and the pub packages it needs, as plain-text file blocks (codegen:
+     a cut-off answer is continued, an unusable one goes to another model, then a smaller one-file version is asked
+     for; when no model can write it, start_job tries again by itself later). Packages are added with
      `flutter pub add`, so versions always resolve.
-  3. `flutter analyze` (seconds) finds code errors; the model repairs them, a few rounds at most.
+  3. `flutter analyze` (seconds) finds code errors; the model returns just the files it changes, a few rounds at most.
   4. `flutter build apk` (minutes). A failure is DIAGNOSED from Gradle's "What went wrong" block: build-environment
      problems get their known fix (memory limit, Java 17, SDK levels, licences, locks, caches, downloads, lint, an
      outdated package) and the build runs again; Dart errors go back to the model; anything else goes to the model
@@ -33,6 +35,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import httpx
+
+from jarvis import codegen
 
 log = logging.getLogger(__name__)
 
@@ -294,20 +298,28 @@ def setup(cfg: dict, say: Callable[[str], None] = print) -> bool:
 
 # ---- the AI's part: write and repair Dart code -----------------------------------------------------
 
+DEPS_HEADER = "DEPENDENCIES: <pub packages you import besides flutter, comma-separated, or: none>\n"
+
 WRITE_PROMPT = """You are writing a complete Flutter app (Android) in Dart. It will be compiled exactly as you write it.
 
 The app: {description}
 
 Rules:
-- Return JSON only: {{"dependencies": ["pub package names you import, besides flutter"],
-                      "files": {{"lib/main.dart": "full Dart source", "lib/other.dart": "..."}}}}
 - lib/main.dart must exist and contain main() and a MaterialApp. Use Material 3, clean simple screens.
 - Complete, working code: no TODOs, no placeholders, no "..." and no pseudo-code. Null-safe modern Dart.
 - Keep it small and solid: prefer zero or few packages. Only well-known pub.dev packages (e.g. shared_preferences,
   http, url_launcher, image_picker, share_plus, path_provider, intl). Don't use packages needing API keys or paid
   services, and don't invent package names.
 - No platform (Kotlin/Swift) code, no native channels, no Firebase. Dart files under lib/ only.
-- Store data on the device (shared_preferences) if the app needs to remember things."""
+- Store data on the device (shared_preferences) if the app needs to remember things.
+
+""" + codegen.FORMAT.format(header=DEPS_HEADER)
+
+# asked when no model managed the full app (too long for one answer, or broken): a smaller app is better than none
+SMALLER = """
+
+This time keep it SMALL: ONE file, lib/main.dart, under about 400 lines. Build the core features first and leave
+extras out (they can be added later)."""
 
 FIX_PROMPT = """This Flutter app does not compile. Fix it.
 
@@ -319,51 +331,63 @@ Current files:
 Errors from `{stage}`:
 {errors}
 
-Return JSON only, in the same shape as before, containing EVERY file under lib/ in full (not just the changed ones):
-{{"dependencies": ["all pub packages imported"], "files": {{"lib/main.dart": "full corrected source", ...}}}}
+Return ONLY the files you change, each one complete from its first line to its last (never part of a file), and the
+DEPENDENCIES line listing ALL pub packages the app imports after your fix. To remove a file, write a line
+=== DELETE FILE: lib/the_file.dart ===
 Fix the reported errors properly (don't delete features to hide them). If a package is the problem, replace it with
-plain Flutter code or a well-known package.{avoid}"""
+plain Flutter code or a well-known package.{avoid}
+
+""" + codegen.FORMAT.format(header=DEPS_HEADER)
+
+
+class CodeNotWritten(AppBuildError):
+    """None of the AI models produced usable code just now (busy, over their limits, or broken answers). Usually
+    passes: start_job tries again by itself later."""
+
+
+_NOT_DEPS = ("flutter", "flutter_test", "cupertino_icons")
+
+
+def _dart_path(path: str) -> str:
+    p = str(path).strip().replace("\\", "/").lstrip("/")
+    return p if p.startswith("lib/") and p.endswith(".dart") and ".." not in p.split("/") else ""
+
+
+def _accept_app(parsed: codegen.Parsed, base: dict | None = None) -> dict | str:
+    """An answer -> {"files", "dependencies"}, or why it can't be used. With `base` (a repair), the answer's files
+    replace or add to the current ones and DELETE FILE lines remove them."""
+    got = {p: c for p, c in ((_dart_path(k), v) for k, v in parsed.files.items()) if p and isinstance(c, str)}
+    gone = [p for p in (_dart_path(x) for x in parsed.deleted) if p and p != "lib/main.dart"]
+    if not got and not gone:
+        return "no Dart files under lib/ in the answer"
+    files = dict(base["files"]) if base else {}
+    files.update(got)
+    for p in gone:
+        files.pop(p, None)
+    if not str(files.get("lib/main.dart", "")).strip():
+        return "no lib/main.dart in the answer"
+    raw = parsed.meta.get("dependencies")
+    if not isinstance(raw, list):
+        raw = list((base or {}).get("dependencies") or [])
+    deps = [str(x).strip() for x in raw if re.fullmatch(r"[a-z0-9_]{2,40}", str(x).strip())]
+    return {"files": files, "dependencies": [x for x in dict.fromkeys(deps) if x not in _NOT_DEPS]}
 
 
 def parse_code(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return None
+    got = _accept_app(codegen.parse(text or "", default_path="lib/main.dart"))
+    return None if isinstance(got, str) else got
+
+
+def ask_code(router, prompt: str, base: dict | None = None, fallback: str = "",
+             say: Callable[[str], None] | None = None) -> dict:
+    """The AI's code for `prompt` (whole app, or with `base` the changed files merged into it). Different models in
+    turn, then `fallback`; raises CodeNotWritten when none of them gave usable code."""
+    one_file = not base or list(base["files"]) == ["lib/main.dart"]
     try:
-        d = json.loads(m.group(0))
-    except ValueError:
-        return None
-    files = d.get("files")
-    if not isinstance(files, dict) or not str(files.get("lib/main.dart", "")).strip():
-        return None
-    clean = {}
-    for path, content in files.items():
-        p = str(path).replace("\\", "/").lstrip("/")
-        if not p.startswith("lib/") or not p.endswith(".dart") or ".." in p.split("/") or not isinstance(content, str):
-            continue
-        clean[p] = content
-    deps = [str(x).strip() for x in (d.get("dependencies") or []) if re.fullmatch(r"[a-z0-9_]{2,40}", str(x).strip())]
-    deps = [x for x in dict.fromkeys(deps) if x not in ("flutter", "flutter_test", "cupertino_icons")]
-    return {"files": clean, "dependencies": deps} if "lib/main.dart" in clean else None
-
-
-def ask_code(router, prompt: str) -> dict:
-    last = ""
-    for role in ("writer", "chat"):
-        if not getattr(router, "chains", {}).get(role):
-            continue
-        for _ in range(2):
-            try:
-                r = router.chat(role, [{"role": "user", "content": prompt}], json_mode=True, temperature=0.2, max_wait=120,
-                                skip_local=True)
-            except Exception as e:
-                last = str(e)
-                break
-            code = parse_code(r.content or "")
-            if code:
-                return code
-            last = "the model didn't return usable code"
-    raise AppBuildError(f"my AI couldn't write the code ({last[:200]})")
+        return codegen.ask(router, prompt, lambda p: _accept_app(p, base), fallback=fallback, say=say,
+                           default_path="lib/main.dart" if one_file else "")
+    except codegen.CodegenError as e:
+        raise CodeNotWritten(f"my AI couldn't write the code ({e})") from None
 
 
 def error_lines(output: str, limit: int = 60) -> str:
@@ -590,39 +614,37 @@ Errors from `flutter build apk`:
 The current Android build files:
 {files}
 
-Return JSON only: {{"android_files": {{"<path from the list above>": "the FULL new content", ...}},
-                    "remove_packages": ["pub packages to drop because they can't build, if any"]}}
-Only change what the errors need (versions, SDK levels, settings). Keep the Flutter plugin lines as they are. Don't add
-signing keys, repositories you're not sure exist, or anything that downloads scripts."""
+Return only the files from the list above that you change, each one complete. Only change what the errors need
+(versions, SDK levels, settings). Keep the Flutter plugin lines as they are. Don't add signing keys, repositories
+you're not sure exist, or anything that downloads scripts.
+
+""" + codegen.FORMAT.format(header="REMOVE_PACKAGES: <pub packages to drop because they can't build, "
+                                   "comma-separated, or: none>\n")
 
 
 def ask_android_fix(router, project: Path, description: str, deps: list[str], errors: str) -> dict:
-    files = []
+    files = {}
     for rel in ANDROID_EDITABLE:
         p = project / rel
         if p.is_file():
-            files.append(f"--- {rel} ---\n{p.read_text(encoding='utf-8', errors='replace')[:6000]}")
+            files[rel] = p.read_text(encoding="utf-8", errors="replace")
     prompt = FIX_ANDROID_PROMPT.format(description=description[:1500], deps=", ".join(deps) or "none",
-                                       errors=errors[:5000], files="\n\n".join(files)[:20000])
-    for role in ("writer", "chat"):
-        if not getattr(router, "chains", {}).get(role):
-            continue
-        try:
-            r = router.chat(role, [{"role": "user", "content": prompt}], json_mode=True, temperature=0.1, max_wait=120,
-                            skip_local=True)
-        except Exception:
-            continue
-        m = re.search(r"\{.*\}", r.content or "", re.S)
-        try:
-            d = json.loads(m.group(0)) if m else {}
-        except ValueError:
-            continue
-        out = {k: v for k, v in (d.get("android_files") or {}).items()
-               if str(k).replace("\\", "/") in ANDROID_EDITABLE and isinstance(v, str) and v.strip()}
-        drop = [x for x in (d.get("remove_packages") or []) if re.fullmatch(r"[a-z0-9_]{2,40}", str(x))]
-        if out or drop:
-            return {"files": out, "remove": drop}
-    return {"files": {}, "remove": []}
+                                       errors=errors[:5000], files=codegen.files_block(files, limit=20000, first=errors))
+
+    def accept(parsed: codegen.Parsed) -> dict | str:
+        out = {}
+        for k, v in parsed.files.items():
+            rel = str(k).strip().replace("\\", "/").lstrip("/")
+            if rel in ANDROID_EDITABLE and isinstance(v, str) and v.strip():
+                out[rel] = v
+        drop = [x for x in (parsed.meta.get("remove_packages") or []) if re.fullmatch(r"[a-z0-9_]{2,40}", str(x))]
+        return {"files": out, "remove": drop} if out or drop else "no change to the Android build files"
+
+    try:
+        return codegen.ask(router, prompt, accept, attempts=2, temperature=0.1)
+    except codegen.CodegenError as e:
+        log.info("no Android build fix from the AI: %s", e)
+        return {"files": {}, "remove": []}
 
 
 # ---- one build, start to finish -----------------------------------------------------------------
@@ -651,10 +673,29 @@ def previous_description(cfg: dict, name: str) -> str:
         return ""
 
 
+def _read_meta(project: Path) -> dict:
+    try:
+        d = json.loads((project / META).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def code_is_mine(project: Path) -> bool:
+    """Is lib/ code Tony wrote (not `flutter create`'s counter demo, left when writing the code failed)?"""
+    meta = _read_meta(project)
+    if "written" in meta:
+        return bool(meta["written"])
+    try:                                       # projects from before the flag: the demo has a telltale counter
+        return "_incrementCounter" not in (project / "lib" / "main.dart").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def existing_code(project: Path) -> dict | None:
     """The app's current Dart files and packages, if it was written before."""
     lib = project / "lib"
-    if not (lib / "main.dart").is_file():
+    if not (lib / "main.dart").is_file() or not code_is_mine(project):
         return None
     files = {str(p.relative_to(project)).replace("\\", "/"): p.read_text(encoding="utf-8", errors="replace")
              for p in lib.rglob("*.dart")}
@@ -672,7 +713,7 @@ def existing_code(project: Path) -> dict | None:
 
 def write_files(project: Path, code: dict) -> None:
     lib = project / "lib"
-    for old in lib.rglob("*.dart"):          # the model returns every file each time: stale ones must go
+    for old in lib.rglob("*.dart"):          # `code` holds every file (repairs are merged in): stale ones must go
         old.unlink()
     for rel, content in code["files"].items():
         target = project / rel
@@ -752,24 +793,31 @@ def build_app(name: str, description: str, router, cfg: dict, say: Callable[[str
         if code:
             raise AppBuildError("couldn't create the project: " + error_lines(out, 8))
     shutil.rmtree(project / "test", ignore_errors=True)     # the template's test refers to the template's app
-    try:
-        (project / META).write_text(json.dumps({"name": name, "description": description}), encoding="utf-8")
-    except OSError:
-        pass
+    same = bool(before) and before.strip() == description.strip()
+    code_ = existing_code(project) if same else None
 
-    code_ = existing_code(project) if before and before.strip() == description.strip() else None
+    def mark(written: bool) -> None:
+        try:
+            (project / META).write_text(json.dumps({"name": name, "description": description, "written": written}),
+                                        encoding="utf-8")
+        except OSError:
+            pass
+
+    mark(bool(code_))
     if code_:
         say("Carrying on with the code I wrote last time…")
     else:
         say("Writing the code…")
-        code_ = ask_code(router, WRITE_PROMPT.format(description=description))
+        whole = WRITE_PROMPT.format(description=description)
+        code_ = ask_code(router, whole, fallback=whole + SMALLER, say=say)
+        write_files(project, code_)
+        mark(True)
     rounds, note, banned = 0, "", set()
 
     def repair(stage: str, errors: str) -> dict:
-        files = "\n\n".join(f"--- {p} ---\n{c}" for p, c in code_["files"].items())[:24000]
         avoid = (f"\nDon't use these packages (they don't build here): {', '.join(sorted(banned))}." if banned else "")
-        fixed = ask_code(router, FIX_PROMPT.format(description=description, files=files, stage=stage,
-                                                   errors=errors[:5000], avoid=avoid))
+        fixed = ask_code(router, FIX_PROMPT.format(description=description, files=codegen.files_block(
+            code_["files"], first=errors), stage=stage, errors=errors[:5000], avoid=avoid), base=code_, say=say)
         fixed["dependencies"] = [d for d in fixed["dependencies"] if d not in banned]
         return fixed
 
@@ -951,7 +999,8 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
                 notify(f"📱 Installing the app-building tools first (one time, 5-8 GB, roughly 30-90 minutes), then "
                        f"I'll build '{name}'.")
                 setup(cfg, say=say)
-            res = build_app(name, description, router, cfg, say=say)
+            res = codegen.retrying(lambda: build_app(name, description, router, cfg, say=say), CodeNotWritten,
+                                   name, say, notify, "📱")
             job["result"], job["status"] = res, "done" if res["ok"] else "failed"
             ios_line = ("\n" + res["ios_note"]) if res.get("ios_note") else ""
             if res["ok"]:
@@ -961,6 +1010,9 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
                 notify(f"📱 I couldn't finish building '{name}': {res['note']}\nThe project is in {res['project']} "
                        f"and the full log is {res['log']}. Say 'build {name} again' and I'll carry on from there."
                        + ios_line)
+        except CodeNotWritten as e:
+            job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}
+            notify(codegen.gave_up_message(name, e, "📱"))
         except Exception as e:
             job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}
             notify(f"📱 The build of '{name}' stopped: {e}")

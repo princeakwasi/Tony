@@ -1,14 +1,17 @@
 """Tony builds websites, programs, games and tools himself, start to finish: no outside coding tool.
 
 A fixed harness around the AI, the same idea as appbuilder (phone apps):
-  1. The model returns the whole project as JSON (kind, files, pip packages, entry file, tests).
+  1. The model writes the whole project (kind, files, pip packages, entry file, tests) as plain-text file blocks
+     (codegen: cut-off answers are continued, unusable ones go to another model; when none can, start_job tries
+     again by itself later).
   2. Tony writes it to a project folder and VERIFIES it by really running it:
        website: every local file a page refers to exists, the JavaScript parses (node, when installed), and the page
                 loads in a real browser without script errors (when a browser can be started)
        python:  packages install into the project's own .venv, every file compiles, its tests pass (pytest), and the
                 program starts without crashing
        webapp:  as python, then the server is started and its pages are fetched (no 5xx, no crash)
-  3. Whatever fails goes back to the model with all the files; it returns corrected files; repeat (a few rounds).
+  3. Whatever fails goes back to the model with all the files; it returns just the files it changes; repeat (a few
+     rounds).
   4. Tony adds a double-click launcher and says where it is, what was checked, and honestly what wasn't.
 "Change X in <project>" uses the same loop on the existing files.
 """
@@ -27,6 +30,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from jarvis import codegen
+
 log = logging.getLogger(__name__)
 
 WIN = os.name == "nt"
@@ -43,6 +48,11 @@ class BuildError(RuntimeError):
     pass
 
 
+class CodeNotWritten(BuildError):
+    """None of the AI models produced a usable project just now (busy, over their limits, or broken answers).
+    Usually passes: start_job tries again by itself later."""
+
+
 def projects_dir(cfg: dict) -> Path:
     d = ((cfg.get("builder") or {}).get("projects_dir") or "").strip()
     return Path(d).expanduser() if d else Path.home() / "Documents" / "Tony Projects"
@@ -57,11 +67,14 @@ def folder_name(name: str) -> str:
 
 # ---- the AI's part ----------------------------------------------------------------------------------------------
 
-SHAPE = """Return JSON only:
-{{"kind": "website" | "python" | "webapp",
-  "entry": "the file to open or run (index.html, main.py or app.py)",
-  "requirements": ["pip packages needed, besides Python's standard library"],
-  "files": {{"path/inside/project.ext": "FULL content", ...}}}}"""
+SHAPE = codegen.FORMAT.format(header=(
+    "KIND: <website, python or webapp>\n"
+    "ENTRY: <the file to open or run: index.html, main.py or app.py>\n"
+    "REQUIREMENTS: <pip packages needed besides Python's standard library, comma-separated, or: none>\n"))
+
+ONLY_CHANGED = """Return ONLY the files you change or add, each one complete from its first line to its last (never part
+of a file); files you don't return stay as they are. Still write the KIND, ENTRY and REQUIREMENTS lines (ALL the
+requirements after your change). To remove a file, write a line  === DELETE FILE: path/of/the/file ==="""
 
 RULES = """Rules:
 - Pick the simplest kind that does the job:
@@ -95,9 +108,8 @@ Current files:
 Problems found when it was run and tested ({stage}):
 {errors}
 
-Fix the real cause (don't delete features or tests to hide a problem). Return EVERY file of the project in full, not
-only the changed ones.
-""" + RULES + "\n\n" + SHAPE
+Fix the real cause (don't delete features or tests to hide a problem).
+""" + ONLY_CHANGED + "\n\n" + RULES + "\n\n" + SHAPE
 
 CHANGE_PROMPT = """Change this existing, working project as asked. Keep everything else working.
 
@@ -108,67 +120,81 @@ The change wanted: {change}
 Current files:
 {files}
 
-Return EVERY file of the project in full (changed or not), updating the tests and README for the change.
-""" + RULES + "\n\n" + SHAPE
+Update the tests and README for the change too.
+""" + ONLY_CHANGED + "\n\n" + RULES + "\n\n" + SHAPE
+
+# asked when no model managed the whole project (too long for one answer, or broken): smaller beats nothing
+SMALLER = """
+
+This time keep it SMALL: as few files as will do (a single file if possible), the core features first and extras
+left out (they can be added later)."""
 
 
-def parse_project(text: str) -> dict | None:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
-        return None
-    try:
-        d = json.loads(m.group(0))
-    except ValueError:
-        return None
-    files = d.get("files")
-    if not isinstance(files, dict):
-        return None
-    clean: dict[str, str] = {}
-    for path, content in files.items():
-        p = str(path).replace("\\", "/").lstrip("/")
-        parts = p.split("/")
-        if (not p or ".." in parts or any(x.startswith(".") for x in parts) or not isinstance(content, str)
-                or Path(p).suffix.lower() not in TEXT_EXT or p in OWN):
-            continue
-        clean[p] = content
-    if not clean or len(clean) > MAX_FILES or sum(len(c) for c in clean.values()) > MAX_BYTES:
-        return None
-    kind = str(d.get("kind") or "").lower()
+def _clean_path(path: str) -> str:
+    p = str(path).strip().strip("`'\"").replace("\\", "/").lstrip("/")
+    parts = p.split("/")
+    if (not p or ".." in parts or any(x.startswith(".") for x in parts) or Path(p).suffix.lower() not in TEXT_EXT
+            or p in OWN):
+        return ""
+    return p
+
+
+def _accept_project(parsed: codegen.Parsed, base: dict | None = None) -> dict | str:
+    """An answer -> the project, or why it can't be used. With `base` (a fix or change), the answer's files replace
+    or add to the current ones and DELETE FILE lines remove them."""
+    got = {p: c for p, c in ((_clean_path(k), v) for k, v in parsed.files.items()) if p and isinstance(c, str)}
+    gone = [p for p in (_clean_path(x) for x in parsed.deleted) if p]
+    if not got and not gone:
+        return "no usable project files in the answer"
+    base = base or {}
+    clean = dict(base.get("files") or {})
+    clean.update(got)
+    for p in gone:
+        clean.pop(p, None)
+    if not clean:
+        return "no usable project files in the answer"
+    if len(clean) > MAX_FILES or sum(len(c) for c in clean.values()) > MAX_BYTES:
+        return f"too big (more than {MAX_FILES} files or {MAX_BYTES // 1000} kB)"
+    meta = parsed.meta
+    m = re.match(r"[a-z]+", str(meta.get("kind") or "").strip().strip("`'\"").lower())
+    kind = m.group(0) if m and m.group(0) in KINDS else str(base.get("kind") or "")
     if kind not in KINDS:
         kind = "website" if any(p.endswith(".html") for p in clean) and not any(p.endswith(".py") for p in clean) \
             else "python"
-    entry = str(d.get("entry") or "").replace("\\", "/").lstrip("/")
+    entry = str(meta.get("entry") or "").strip().strip("`'\"").replace("\\", "/").lstrip("/")
     if entry not in clean:
-        entry = next((c for c in ("index.html", "app.py", "main.py") if c in clean), "")
+        entry = base.get("entry") if base.get("entry") in clean else \
+            next((c for c in ("index.html", "app.py", "main.py") if c in clean), "")
         if not entry:
-            return None
-    reqs = [str(x).strip() for x in (d.get("requirements") or [])
+            return "no file to open or run (index.html, app.py or main.py) in the answer"
+    raw = meta.get("requirements")
+    if isinstance(raw, str):
+        raw = re.split(r"[,\s]+", raw)
+    if not isinstance(raw, list):
+        raw = list(base.get("requirements") or [])
+    reqs = [str(x).strip() for x in raw
             if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}([<>=!~]=?[0-9a-zA-Z.*]+)?", str(x).strip())]
     reqs = [r for r in dict.fromkeys(reqs) if r.lower() not in ("tkinter", "sqlite3", "json", "os", "sys", "pytest")]
     return {"kind": kind, "entry": entry, "requirements": reqs, "files": clean}
 
 
-def ask_project(router, prompt: str) -> dict:
-    last = ""
-    for role in ("writer", "chat"):
-        if not getattr(router, "chains", {}).get(role):
-            continue
-        for _ in range(2):
-            try:
-                r = router.chat(role, [{"role": "user", "content": prompt}], json_mode=True, temperature=0.2,
-                                max_wait=120, skip_local=True)
-            except Exception as e:
-                last = str(e)
-                break
-            proj = parse_project(r.content or "")
-            if proj:
-                return proj
-            last = "the model didn't return a usable project"
-    raise BuildError(f"my AI couldn't write the code ({last[:200]})")
+def parse_project(text: str) -> dict | None:
+    got = _accept_project(codegen.parse(text or ""))
+    return None if isinstance(got, str) else got
 
 
-def _files_text(proj: dict, limit: int = 60000) -> str:
-    return "\n\n".join(f"--- {p} ---\n{c}" for p, c in proj["files"].items())[:limit]
+def ask_project(router, prompt: str, base: dict | None = None, fallback: str = "",
+                say: Callable[[str], None] | None = None) -> dict:
+    """The AI's project for `prompt` (whole, or with `base` the changed files merged into it). Different models in
+    turn, then `fallback`; raises CodeNotWritten when none of them gave a usable answer."""
+    try:
+        return codegen.ask(router, prompt, lambda p: _accept_project(p, base), fallback=fallback, say=say)
+    except codegen.CodegenError as e:
+        raise CodeNotWritten(f"my AI couldn't write the code ({e})") from None
+
+
+def _files_text(proj: dict, limit: int = 60000, first: str = "") -> str:
+    return codegen.files_block(proj["files"], limit=limit, first=first)
 
 
 # ---- files on disk -------------------------------------------------------------------------------------------------
@@ -596,7 +622,8 @@ def build_project(name: str, description: str, router, cfg: dict, say: Callable[
     t0 = time.time()
     if change and old:
         say("Making the change…")
-        proj = ask_project(router, CHANGE_PROMPT.format(description=description, change=change, files=_files_text(old)))
+        proj = ask_project(router, CHANGE_PROMPT.format(description=description, change=change,
+                                                        files=_files_text(old, first=change)), base=old, say=say)
         description = f"{description}\nAlso: {change}"
     elif old and meta.get("description", "").strip() == description:
         say("Carrying on with what I wrote last time…")
@@ -606,7 +633,8 @@ def build_project(name: str, description: str, router, cfg: dict, say: Callable[
             description = f"{description}\n{change}"
         say("Writing the code…")
         kind_line = f"It must be a {kind}." if kind in KINDS else ""
-        proj = ask_project(router, WRITE_PROMPT.format(description=description, kind_line=kind_line))
+        whole = WRITE_PROMPT.format(description=description, kind_line=kind_line)
+        proj = ask_project(router, whole, fallback=whole + SMALLER, say=say)
     rounds, problems, stage, checked = 0, [], "", []
     for attempt in range(MAX_FIXES + 1):
         write_project(root, proj, name, description)
@@ -619,8 +647,9 @@ def build_project(name: str, description: str, router, cfg: dict, say: Callable[
         say(f"Found {len(problems)} problem(s) while {stage}; fixing (round {rounds})…")
         log.info("project %s: %s: %s", name, stage, problems[0][:200])
         try:
-            proj = ask_project(router, FIX_PROMPT.format(description=description, files=_files_text(proj), stage=stage,
-                                                         errors="\n".join(problems)[:6000]))
+            errors = "\n".join(problems)[:6000]
+            proj = ask_project(router, FIX_PROMPT.format(description=description, files=_files_text(proj, first=errors),
+                                                         stage=stage, errors=errors), base=proj, say=say)
         except BuildError as e:
             problems.append(f"(and my AI couldn't produce a fix: {e})")
             break
@@ -678,9 +707,13 @@ def start_job(name: str, description: str, router, cfg: dict, notify: Callable[[
         def say(msg: str) -> None:
             job["stage"] = msg
         try:
-            res = build_project(name, description, router, cfg, say=say, **kw)
+            res = codegen.retrying(lambda: build_project(name, description, router, cfg, say=say, **kw),
+                                   CodeNotWritten, name, say, notify, "🛠")
             job["result"], job["status"] = res, "done" if res["ok"] else "failed"
             notify(result_message(name, res))
+        except CodeNotWritten as e:
+            job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}
+            notify(codegen.gave_up_message(name, e, "🛠"))
         except Exception as e:
             log.exception("project build failed")
             job["status"], job["result"] = "failed", {"ok": False, "note": str(e)}

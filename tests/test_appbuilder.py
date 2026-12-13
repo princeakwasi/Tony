@@ -83,7 +83,7 @@ def test_code_errors_are_sent_back_and_repaired_before_the_slow_build(env, monke
     res = ab.build_app("Notes", "A simple notes app with add and delete on one screen", model, cfg, say=lambda m: None,
                        desktop=tmp / "d")
     assert res["ok"] and res["rounds"] == 1
-    assert "Undefined name 'foo'" in model.prompts[1] and "--- lib/main.dart ---" in model.prompts[1]
+    assert "Undefined name 'foo'" in model.prompts[1] and "=== FILE: lib/main.dart ===" in model.prompts[1]
     assert tools.calls.count("build apk --release") == 1                     # only built once it checked clean
     assert (tmp / "apps" / "notes" / "lib" / "home.dart").is_file()
 

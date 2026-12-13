@@ -189,6 +189,11 @@ class Router:
         if kwargs.pop("skip_local", False):
             remote = [b for b in chain if self._provider(b) != "ollama"]
             chain = remote or chain  # offline mode: local is all there is
+        exclude = set(kwargs.pop("exclude", None) or ())
+        if exclude:              # models already tried for this job (e.g. their code was unusable): the others only
+            chain = [b for b in chain if b.label not in exclude]
+            if not chain:
+                raise AllProvidersFailed(f"no other model left for role '{role}'")
         user_cb = kwargs.get("stream_cb")
         emitted = [False]
         if user_cb is not None:
