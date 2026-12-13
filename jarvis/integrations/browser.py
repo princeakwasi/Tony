@@ -1182,6 +1182,39 @@ MEDIA_URL = re.compile(r"youtube\.com/(watch|shorts|live|playlist)|youtu\.be/|mu
                        re.I)
 _LAUNCHED = {"at": 0.0}      # when Tony last started Edge himself (its restored tabs may start playing on their own)
 
+
+def _new_post_editor(url: str) -> bool:
+    """Blogger's New post editor (opening it saves an EMPTY draft, every time)."""
+    try:
+        from jarvis import blogger_map
+        return blogger_map.opens_new_editor(url)
+    except Exception:
+        return False
+
+
+def never_reopen(url: str) -> bool:
+    """A page Tony must never bring back by himself after Edge restarts: music/video (it starts playing on its own)
+    or any post editor (Blogger's New post editor saves an empty draft each time it loads)."""
+    u = url or ""
+    return bool(MEDIA_URL.search(u) or EDITOR_URL.search(u) or _new_post_editor(u))
+
+
+def blogger_editor_tabs(pages) -> list:
+    """The tabs on a Blogger post editor (a new post's, or one with its post number). -> [(page, address)]."""
+    try:
+        from jarvis import blogger_map
+    except Exception:
+        return []
+    out = []
+    for p in list(pages or []):
+        try:
+            u = p.url or ""
+        except Exception:
+            continue
+        if blogger_map.opens_new_editor(u) or blogger_map.EDITOR_ITEM.search(u):
+            out.append((p, u))
+    return out
+
 PAUSE_JS = r"""(() => { let n = 0;
   for (const m of document.querySelectorAll('video, audio')) { if (!m.paused) { m.pause(); n++; } m.autoplay = false; }
   return n; })()"""
@@ -1289,6 +1322,10 @@ class Browser:
         # address, a background look or a click lands on, so no caller (chat, page watch, scheduled job, redirect) can
         # leave Blogger's New post editor open and its empty draft behind (blogger_map.leave_new_editor).
         self.guard: Callable | None = None
+        # tabs Edge reopened by itself on a Blogger post editor when Tony started it: (tab id, address), checked by
+        # the guard on the next browser step (a restored New post editor saves an empty draft as it loads)
+        self._restored: list = []
+        self._restored_lock = threading.Lock()
 
     @property
     def app_name(self) -> str:
@@ -1421,6 +1458,7 @@ class Browser:
 
     def _call_once(self, fn: Callable[[Any], Any], timeout: float) -> Any:
         self._ensure()
+        self._settle_restored()
         box: dict = {"done": threading.Event()}
         self._q.put((fn, box, LANE.get()))                   # the op runs in the CALLER's lane (its own tab)
         if not box["done"].wait(timeout):
@@ -1495,11 +1533,11 @@ class Browser:
                 self._fails = 0
                 ctx = cdp.contexts[0] if cdp.contexts else cdp.new_context()
                 page = ctx.pages[-1] if ctx.pages else ctx.new_page()
-                if relaunched and self.last_url and gen > 0 and not MEDIA_URL.search(self.last_url):
-                    try:                                  # Edge had closed: bring back the page they were on
-                        page.goto(self.last_url, wait_until="domcontentloaded", timeout=45000)   # (never music/video:
-                    except Exception:                                                            #  it would start
-                        log.warning("couldn't reopen %s after relaunching Edge", self.last_url)  #  playing by itself)
+                if relaunched and self.last_url and gen > 0 and not never_reopen(self.last_url):
+                    try:                                  # Edge had closed: bring back the page they were on (never
+                        page.goto(self.last_url, wait_until="domcontentloaded", timeout=45000)   # music/video, which
+                    except Exception:                     # starts playing, nor a post editor: Blogger's New post
+                        log.warning("couldn't reopen %s after relaunching Edge", self.last_url)  # one = empty draft)
                 import time as _time
                 if _time.time() - _LAUNCHED["at"] < 90:   # Tony started Edge just now: whatever it restored and
                     for wait_ms in (3000, 4000):          # started playing by itself is paused again
@@ -1510,6 +1548,10 @@ class Browser:
                         n = quiet_media(ctx.pages)
                         if n:
                             log.warning("paused %d video(s) that started by themselves when Edge was reopened", n)
+                if relaunched and gen == self._gen:       # Tony started Edge: any tab it restored on a Blogger
+                    found = [(tab_id(p), u) for p, u in blogger_editor_tabs(ctx.pages)]   # editor is checked by the
+                    with self._restored_lock:                                            # guard on the next step
+                        self._restored = found
             else:
                 Path(self.profile_dir).mkdir(parents=True, exist_ok=True)
                 ctx = pw.chromium.launch_persistent_context(self.profile_dir, headless=self.headless,
@@ -1641,8 +1683,40 @@ class Browser:
             url = self._page.url if self._page is not None else ""
         except Exception:
             return
-        if url and url.startswith("http"):
-            self.last_url = url
+        if url and url.startswith("http") and not _new_post_editor(url):   # (a New post editor is never a page to
+            self.last_url = url                                             #  come back to: it saves an empty draft)
+
+    def _settle_restored(self) -> None:
+        """Right after Tony started Edge: each tab it restored on a Blogger post editor goes past the landing guard,
+        which takes a New post editor (or a brand-new empty draft's) to a blank page and deletes the empty draft
+        Blogger saved as it loaded. A real post's editor is left alone."""
+        with self._restored_lock:
+            todo, self._restored = self._restored, []
+        if not todo or self.guard is None:
+            return
+        for tid, url in todo:
+            try:
+                note = self.guard(self, url, "", back=lambda t=tid, u=url: self._blank_tab(t, u), click=False)
+            except Exception:
+                log.warning("browser: the landing guard failed on a restored tab (%s)", url, exc_info=True)
+                continue
+            if note:
+                log.warning("browser: a tab %s restored by itself was on %s: %s", self.app_name, url, note)
+
+    def _blank_tab(self, tid: str, url: str) -> str:
+        """Take that one tab (found by its id, else by its address) to a blank page; it stays open and no other tab
+        is touched. -> the address it was on just before ('' if it's gone)."""
+        def go(ctx):
+            pages = list(getattr(ctx, "pages", None) or [])
+            page = next((p for p in pages if tab_id(p) == tid), None) if tid else None
+            if page is None:
+                page = next((p for p in pages if (p.url or "") == url), None)
+            if page is None:
+                return ""
+            seen = page.url or url
+            page.goto("about:blank")
+            return seen
+        return self._ctx_call(go, retry=False)
 
     def _ctx_call(self, fn: Callable[[Any], Any], retry: bool = True) -> Any:
         """Run fn(context) on the browser thread (tab operations)."""

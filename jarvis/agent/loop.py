@@ -192,6 +192,13 @@ _WATCH = re.compile(r"\bI(?:'ll| will)\s+(?:keep an eye on|keep track of|monitor
                     re.I)
 
 
+SELF_CHANGE = (r"\b(disabled|turned off|switched off|removed|fixed|patched|changed|modified|adjusted|reconfigured|"
+               r"tweaked|rewr(?:ote|itten)|stopped|blocked)\b[^.\n]{0,40}\b(step|process|sync(?:ing)?|feature|"
+               r"behaviou?r|code|logic|routine|mechanism|placeholder|pipeline|workflow|bug|glitch)s?\b")
+SELF_CHANGE_TOOLS = {"my_rules", "my_autonomy", "set_model_mode", "fix_problems", "undo", "update_yourself",
+                     "stop_task", "watch_page", "remove_custom_skill", "create_skill", "remember", "write_file",
+                     "run_shell", "build_project", "build_app", "kill_process", "close_app"}
+
 CLAIMS = [   # a past-tense claim in the reply -> tools that can actually have done it
     (r"(synced|synchroni[sz]ed|uploaded|pushed|imported|sent|saved|copied|added)\b[^.\n]{0,50}\b(to|into|in) "
      r"(your |the )?(blogger|blog)\b", {"blog_sync_drafts", "blog_files", "blog_draft_post", "blog_draft_batch",
@@ -207,6 +214,9 @@ CLAIMS = [   # a past-tense claim in the reply -> tools that can actually have d
     (r"\b(installed|uninstalled)\b", {"install_app", "uninstall_app", "run_shell", "app_tools"}),
     (r"\b(sent|placed|made|started|initiated|triggered)\b[^.\n]{0,25}\bcall(s| request)?\b|\bcalled you\b|"
      r"\b(calling|ringing) you\b", {"call_me"}),
+    # 'I've now disabled that placeholder step': a change to how Tony himself works. Only these tools change that;
+    # cleaning up the results (deleting drafts, files) changes nothing about what made them.
+    (SELF_CHANGE, SELF_CHANGE_TOOLS),
 ]
 _CLAIMER = re.compile(r"\b(I|I've|I'd|we|we've|have been|has been|were|was|are now|is now|all|both)\b", re.I)
 
@@ -798,11 +808,16 @@ class Agent:
                         if sk is not None and name not in known:
                             tools.append(sk.schema())
                             known.add(name)
+                    self_change = any(re.search(SELF_CHANGE, c, re.I) for c in false)
                     messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": (
                         "(System note, not from the user: your reply says " + "; ".join(f"“{c}”" for c in false[:4])
                         + ", but no tool that does that succeeded in this reply, so it isn't true. Don't claim it. "
                         "Either do it now with the right tool (they're offered), or tell the user plainly what you did "
-                        "and did NOT do. Never describe files, syncs or posts you haven't checked with a tool.)")}]
+                        "and did NOT do. Never describe files, syncs or posts you haven't checked with a tool."
+                        + (" You can't change your own steps or code by saying so, and cleaning up a result (deleting "
+                           "drafts or files) doesn't change what made it. Don't explain a cause no tool showed you: "
+                           "say what you actually did, that the cause isn't known yet, and what would find it "
+                           "(fix_problems, or a problem report for the developer)." if self_change else "") + ")")}]
                     if gate and gate.emitted:
                         stream("\n\n(Correction: let me check that properly…)\n\n")
                     answer = None
