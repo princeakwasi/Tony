@@ -177,6 +177,17 @@ def _calls(cfg: dict) -> str:
         return f"(couldn't read: {e})"
 
 
+def _stats_page(memory) -> str:
+    try:
+        import json
+        d = json.loads(memory.kv_get("blog:stats_page_unread", "") or "{}")
+    except Exception:
+        d = {}
+    if not d:
+        return "(nothing kept: it was read fine, or not opened yet)"
+    return f"[{d.get('at', '')}] {d.get('url', '')}\n{d.get('text', '')}"
+
+
 def _log_tail(lines: int = 120) -> str:
     try:
         from jarvis.logfile import tail
@@ -210,6 +221,7 @@ def build_report(cfg: dict, memory, router=None) -> str:
              _section("AI models", _models(router)),
              _section("Speed", speed),
              _section("Facebook/X shares waiting", _shares(memory)),
+             _section("Blogger Stats page as last seen when no 'today' figure could be read on it", _stats_page(memory)),
              _section("Telegram calls", _calls(cfg)),
              _section("Settings (no secrets)", _settings(cfg) + "\nkeys: " + _keys()),
              _section("Computer", _computer()),

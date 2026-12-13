@@ -14,6 +14,7 @@ from jarvis.llm.router import Router
 from jarvis.skills import SkillContext
 from jarvis.skills import blog
 
+REAL_DASHBOARD = blog.dashboard_stats
 PAGE = "Stats\nViews today\n87\nViews yesterday\n143\nViews all time\n12,625"
 
 
@@ -44,7 +45,7 @@ def test_numbers_an_ai_made_up_are_not_taken_as_the_page(memory):
     page = "Stats\nOverview\nLast 7 days\nPosts\nGhana's Influencer Economy"      # its numbers not drawn yet
     made_up = {"today": 0, "yesterday": 0, "all_time": 0, "top_posts": []}
     d = blog.dashboard_stats(ctx(memory, made_up), browser=Edge(page))
-    assert "numbers" not in d and "couldn't find any view numbers" in d["error"]
+    assert "numbers" not in d and "showed no view numbers" in d["error"]
 
 
 def test_an_ai_number_the_page_really_shows_is_kept(memory):
@@ -90,22 +91,74 @@ def views_ctx(memory):
 
 def test_a_page_showing_fewer_than_the_total_grew_is_not_believed(memory, monkeypatch, noon):
     blog_views.record(memory, 12540, at(0, 5, days_ago=1))
-    blog_views.record(memory, 12600, at(0, 5))
+    blog_views.record(memory, 12580, at(23, 0, days_ago=1))
+    blog_views.record(memory, 12600, at(7))              # not running at midnight: the page is asked
     blogger_total(monkeypatch, 12625)
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"numbers": {"today": 0, "yesterday": 0, "all_time": 12625}})
     out = blog.BlogViewsToday(views_ctx(memory)).run()
-    assert out.startswith("Today so far: 25 views, counted from Blogger's own total (since midnight). Your Blogger "
-                          "Stats page showed 0 for today, which is lower than that, so I'm going by the total.")
-    assert "Yesterday: 60 (counted from Blogger's total; the Stats page showed 0)." in out
+    assert out.startswith("Today so far: 25 views, counted from Blogger's own total (since 07:00, when I started "
+                          "counting today, so it's at least this). Your Blogger Stats page showed 0 for today, which is "
+                          "lower than that, so I'm going by the total.")
     assert "All time: 12,625." in out
 
 
+def test_yesterday_counted_from_the_total_beats_a_lower_page_number(memory):
+    t = {"count": 25, "since": at(7), "exact": False, "from_yesterday": False}
+    out = blog.BlogViewsToday._checked({"today": 31, "yesterday": 0}, t, 60)
+    assert out == ("Today so far: 31 views (from your Blogger Stats page). Yesterday: 60 (counted from Blogger's total; "
+                   "the Stats page showed 0).")
+
+
 def test_the_page_is_used_when_it_agrees_or_shows_more(memory, monkeypatch, noon):
-    blog_views.record(memory, 12600, at(0, 5))
+    blog_views.record(memory, 12600, at(7))
     blogger_total(monkeypatch, 12625)
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"numbers": {"today": 31, "yesterday": 70}})
     out = blog.BlogViewsToday(views_ctx(memory)).run()
     assert out.startswith("Today so far: 31 views (from your Blogger Stats page). Yesterday: 70. All time: 12,625.")
+
+
+# ---- counted since midnight: no browser; an unreadable page is kept for the problem report ------------------------
+
+def test_an_exact_count_needs_no_browser(memory, monkeypatch, noon):
+    blog_views.record(memory, 12540, at(0, 5, days_ago=1))
+    blog_views.record(memory, 12600, at(0, 5))
+    blogger_total(monkeypatch, 12726)
+
+    def no_browser(c):
+        raise AssertionError("the Stats page was opened")
+    monkeypatch.setattr(blog, "dashboard_stats", no_browser)
+    out = blog.BlogViewsToday(views_ctx(memory)).run()
+    assert out == ("Today so far: 126 views (counted from Blogger's own total since midnight). Yesterday: 60. "
+                   "All time: 12,726. (Blogger counts page views, not separate people.)")
+
+
+def test_an_unreadable_page_gives_the_count_first_and_a_short_note(memory, monkeypatch, noon):
+    blog_views.record(memory, 12600, at(7))
+    blogger_total(monkeypatch, 12636)
+    unread = "Stats\nOverview\nLast 7 days\nPosts\nGhana's Influencer Economy"
+    monkeypatch.setattr(blog, "dashboard_stats", lambda c: REAL_DASHBOARD(c, browser=Edge(unread)))
+    out = blog.BlogViewsToday(views_ctx(memory)).run()
+    assert out.startswith("Since 07:00 today: 36 views.")
+    assert out.endswith("(Counted by me from Blogger's total; I couldn't read your Blogger Stats page: it opened but "
+                        "showed no view numbers I recognise.) (Blogger counts page views, not separate people.)")
+    assert out.count("(") == 2
+
+
+def test_what_an_unreadable_page_showed_goes_into_the_problem_report(memory):
+    from jarvis import diagnostics
+    page = "Stats\nOverview\nLast 7 days\nPosts\nGhana's Influencer Economy"
+    blog.dashboard_stats(ctx(memory), browser=Edge(page))
+    kept = json.loads(memory.kv_get(blog.UNREAD_PAGE, ""))
+    assert kept["text"] == page and kept["url"].endswith("/blog/stats/week/777")
+    section = diagnostics._stats_page(memory)
+    assert "Ghana's Influencer Economy" in section and "blog/stats/week/777" in section
+
+
+def test_a_page_that_was_read_keeps_nothing(memory):
+    from jarvis import diagnostics
+    blog.dashboard_stats(ctx(memory), browser=Edge(PAGE))
+    assert not memory.kv_get(blog.UNREAD_PAGE, "")
+    assert "nothing kept" in diagnostics._stats_page(memory)
 
 
 def test_zeros_that_cant_be_checked_yet_are_said_to_be_unchecked(memory, monkeypatch, noon):

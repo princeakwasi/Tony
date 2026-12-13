@@ -2428,10 +2428,27 @@ def dashboard_stats(ctx, browser=None) -> dict:
             top = [p for p in (d.get("top_posts") or []) if isinstance(p, dict) and p.get("title")][:5]
         except Exception:
             pass
+    if "today" not in numbers:
+        keep_unread_page(ctx, r.get("url") or stats_url, text)
     if not numbers:
-        return {"error": "the stats page opened but I couldn't find any view numbers on it (it may not have finished "
-                         "loading, or Blogger changed its layout)"}
+        return {"error": "it opened but showed no view numbers I recognise"}
     return {"numbers": numbers, "top_posts": top}
+
+
+UNREAD_PAGE = "blog:stats_page_unread"
+
+
+def keep_unread_page(ctx, url: str, text: str) -> None:
+    """What the Blogger Stats page showed when no 'today' figure could be read on it: kept (latest only) and put in
+    the problem report, so the reader can be fixed from what Blogger really shows instead of guesses."""
+    mem = getattr(ctx, "memory", None)
+    if mem is None:
+        return
+    try:
+        mem.kv_set(UNREAD_PAGE, json.dumps({"at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"), "url": url,
+                                            "text": (text or "").strip()[:6000]}))
+    except Exception:  # noqa: BLE001
+        log.info("couldn't keep the unread stats page", exc_info=True)
 
 
 STAT_LABELS = (("today", r"today"), ("yesterday", r"yesterday"), ("this_week", r"this week"),
@@ -2495,8 +2512,9 @@ DASH_WORDS = {"today": "today", "yesterday": "yesterday", "this_week": "this wee
 
 class BlogViewsToday(Skill):
     name = "blog_views_today"
-    description = ("How many views (viewers) the blog has had today so far, plus yesterday and all time: read from the "
-                   "Blogger Stats page, else counted from Blogger's total. Use for 'how many viewers/views/visitors today'.")
+    description = ("How many views (viewers) the blog has had today so far, plus yesterday and all time: counted from "
+                   "Blogger's own total since midnight, else read from the Blogger Stats page. Use for 'how many "
+                   "viewers/views/visitors today'.")
     keywords = "views viewers visitors readers traffic today so far blog how many hits"
     parameters = {"type": "object", "properties": {}}
     direct = (r"^(?!.*\b(?:youtube|channel|videos?|facebook|tiktok|instagram|twitter|reels?|shorts|write|post about)\b)"
@@ -2506,21 +2524,30 @@ class BlogViewsToday(Skill):
 
     def run(self) -> str:
         from jarvis import blog_views, channels
+        t = y = total = None
+        text, api_error = "", None
+        try:                                  # Tony's own count from Blogger's all-time total (also keeps it going)
+            text, t, total = blog_views.report(self.ctx)
+            y = blog_views.yesterday(blog_views.readings(self.ctx.memory))
+        except SkillError as e:
+            api_error = e
+        if t and t["exact"]:
+            # he noted Blogger's total at midnight: today's views are exact, straight from Blogger's own numbers, with
+            # no browser window needed (the Stats page is slow, needs a sign-in and its layout changes)
+            c = t["count"]
+            return (f"Today so far: {c:,} view{'s' if c != 1 else ''} (counted from Blogger's own total since "
+                    "midnight)." + (f" Yesterday: {y:,}." if y is not None else "") + f" All time: {total:,}."
+                    " (Blogger counts page views, not separate people.)")
         channels.progress("reading your Blogger Stats page")
-        try:                                  # first Blogger's own Stats page: the number the user sees there
+        try:                                  # not counting since midnight: Blogger's own Stats page
             dash = dashboard_stats(self.ctx)
         except Exception as e:  # noqa: BLE001
             dash = {"error": str(e)}
         n = dash.get("numbers") or {}
-        t = y = None
-        try:
-            text, t, total = blog_views.report(self.ctx)      # also keeps the count going
-            y = blog_views.yesterday(blog_views.readings(self.ctx.memory))
-        except SkillError as e:
+        if api_error is not None:
             if "today" not in n:
-                raise
-            text, total = "", None
-            log.info("blog views: Blogger's total unavailable: %s", e)
+                raise api_error
+            log.info("blog views: Blogger's total unavailable: %s", api_error)
         if "today" in n:
             out = self._checked(n, t, y)
             all_time = max([int(v) for v in (n.get("all_time"), total) if v is not None] or [0])
@@ -2529,7 +2556,7 @@ class BlogViewsToday(Skill):
         else:
             why = ((dash.get("why") or "my browser window isn't signed in to Blogger") if dash.get("login")
                    else dash.get("error") or "it didn't show a number for today")
-            out = f"I couldn't read today's number from your Blogger Stats page ({why}), so I counted it: {text}"
+            out = f"{text} (Counted by me from Blogger's total; I couldn't read your Blogger Stats page: {why}.)"
         return out + " (Blogger counts page views, not separate people.)"
 
     @staticmethod

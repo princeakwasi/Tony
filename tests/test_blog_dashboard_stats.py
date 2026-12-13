@@ -114,7 +114,7 @@ def test_numbers_drawn_after_the_page_opens_are_read_on_a_second_look(memory):
 
 def test_a_page_with_no_numbers_says_so_instead_of_nothing(memory):
     d = blog.dashboard_stats(ctx(memory), browser=SlowEdge("Stats\nSomething went wrong"))
-    assert "couldn't find any view numbers" in d["error"]
+    assert "showed no view numbers" in d["error"]
 
 
 def test_a_page_with_today_is_read_once(memory):

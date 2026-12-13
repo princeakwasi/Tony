@@ -73,24 +73,38 @@ def test_readings_are_kept_small_and_old_ones_dropped(memory):
     assert [n for _, n in blog_views.readings(memory)] == [2]
 
 
+def no_browser(c):
+    raise AssertionError("the Stats page shouldn't be opened when today's count is exact")
+
+
 @after_midnight
 def test_the_quick_skill_answers_and_notes_the_reading(ctx, monkeypatch):
     blog_views.record(ctx.memory, 1180, at(0, 5))
     blogger_total(monkeypatch, [1217])
-    monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"login": True})
+    monkeypatch.setattr(blog, "dashboard_stats", no_browser)         # counted since midnight: no browser needed
     out = blog.BlogViewsToday(ctx).run()
-    assert out.startswith("I couldn't read today's number from your Blogger Stats page (my browser window isn't "
-                          "signed in")
-    assert "so I counted it: Today so far: 37 views." in out and "All time: 1,217." in out
-    assert "page views, not separate people" in out
+    assert out == ("Today so far: 37 views (counted from Blogger's own total since midnight). All time: 1,217. "
+                   "(Blogger counts page views, not separate people.)")
     assert blog_views.readings(ctx.memory)[-1][1] == 1217
+
+
+def test_not_counting_since_midnight_the_page_is_tried_and_its_problem_said_briefly(ctx, monkeypatch):
+    noon = dt.datetime.combine(dt.date.today(), dt.time(12, 0)).timestamp()
+    monkeypatch.setattr(time, "time", lambda: noon)
+    blog_views.record(ctx.memory, 1180, at(7))
+    blogger_total(monkeypatch, [1217])
     # what's left after Tony tried to sign in himself is passed on as it is
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"login": True, "why": "Google is still waiting for you to "
                                                                                  "approve on your phone (tap 47)"})
-    assert "(Google is still waiting for you to approve on your phone (tap 47))" in blog.BlogViewsToday(ctx).run()
+    out = blog.BlogViewsToday(ctx).run()
+    assert out.startswith("Since 07:00 today: 37 views.")                       # the count comes first
+    assert ("I couldn't read your Blogger Stats page: Google is still waiting for you to approve on your phone "
+            "(tap 47).)") in out
+    monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"login": True})
+    assert "my browser window isn't signed in to Blogger" in blog.BlogViewsToday(ctx).run()
 
 
-def test_the_stats_page_number_comes_first(ctx, monkeypatch):
+def test_without_a_midnight_count_the_stats_page_number_comes_first(ctx, monkeypatch):
     import datetime as dt
     import time
     noon = dt.datetime.combine(dt.date.today(), dt.time(12, 0)).timestamp()
@@ -102,7 +116,7 @@ def test_the_stats_page_number_comes_first(ctx, monkeypatch):
     assert blog_views.readings(ctx.memory)[-1][1] == 900                       # the count still goes on
     monkeypatch.setattr(blog, "dashboard_stats", lambda c: {"error": "the page didn't load"})
     out = blog.BlogViewsToday(ctx).run()
-    assert "(the page didn't load)" in out and "just started counting" in out
+    assert "I couldn't read your Blogger Stats page: the page didn't load." in out and "just started counting" in out
 
 
 def test_stats_page_works_even_when_the_api_does_not(ctx, monkeypatch):
@@ -134,7 +148,8 @@ def test_the_question_is_answered_directly_without_the_model(memory, embedder, m
                                               router=router), embedder)
     agent = Agent(router, reg, memory, lambda d: True, learn=False)
     out = agent.run("How many viewers do we have today")
-    assert out.startswith("Today so far: 37 views (from your Blogger Stats page).") and llm.calls == []
+    assert out.startswith("Today so far: 37 views (counted from Blogger's own total since midnight).")
+    assert llm.calls == []
     agent.wait_background(5)
 
 
