@@ -760,6 +760,8 @@ FB_POST_JS = r"""() => {
   for (const el of els) {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;
+    if (el.closest('[aria-hidden="true"]')) continue;                  // behind a pop-up
+    if (/\/compose\//.test(el.getAttribute('href') || '')) continue;    // X's side-menu "Post": opens a new, empty box
     const name = (el.getAttribute('aria-label') || el.innerText || el.textContent || '').trim();
     const tid = el.getAttribute('data-testid') || '';
     if (want.test(name) || /tweetButton/i.test(tid)) { el.click(); return name || tid || 'post'; }
@@ -768,7 +770,7 @@ FB_POST_JS = r"""() => {
 }"""
 
 
-def _press_post(page, button) -> tuple[bool, str]:
+def _press_post(page, button, js: str = FB_POST_JS) -> tuple[bool, str]:
     """Press the Post/Share button. -> (clicked?, detail). Tries the located button, then a live JS click by visible
     text (catches a stale/re-rendered or unnamed div[role=button] that the role locator misses)."""
     try:
@@ -777,7 +779,7 @@ def _press_post(page, button) -> tuple[bool, str]:
     except Exception as e:
         err = str(e).splitlines()[0][:120]
     try:
-        hit = page.evaluate(FB_POST_JS)
+        hit = page.evaluate(js)
         if hit:
             return True, ""
     except Exception:
@@ -787,6 +789,8 @@ def _press_post(page, button) -> tuple[bool, str]:
 
 X_SIGNED_OUT_JS = r"""() => !!document.querySelector('[data-testid="loginButton"],[data-testid="signupButton"],' +
   '[data-testid="login"],a[href="/login"],a[href^="/i/flow/login"],a[href^="/i/flow/signup"]')"""
+X_SIGNED_IN_JS = r"""() => !!document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"],' +
+  '[data-testid="AppTabBar_Profile_Link"]')"""
 X_POST_BUTTON_JS = r"""() => Array.from(document.querySelectorAll('[data-testid],[role=button],button')).some(el => {
   const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false;
   const tid = el.getAttribute('data-testid') || '';
@@ -814,6 +818,8 @@ def _x_signed_out(page) -> bool:
     only 'Log in' / 'Sign up' buttons, so _needs_login alone misses it."""
     if _js(page, X_SIGNED_OUT_JS):
         return True
+    if _js(page, X_SIGNED_IN_JS):           # your own account menu is there: words like "Sign up now" are in a post
+        return False
     try:
         return bool(X_SIGNED_OUT_WORDS.search(page.inner_text("body")[:3000]))
     except Exception:
@@ -823,6 +829,83 @@ def _x_signed_out(page) -> bool:
 def _x_post_button(page) -> bool:
     """A Post button by its look (X renames data-testids now and then), not only the one we know."""
     return _js(page, X_POST_BUTTON_JS)
+
+
+# X's share link now opens its compose pop-up OVER your home timeline. The timeline's own "What's happening?" box (empty,
+# so its Post button is greyed out) and the side menu's "Post" link come before the pop-up in the page, so "the first
+# Post button" is the wrong one: pressing it did nothing, every time. These find the Post button of the box that holds
+# THIS post, and read only the pop-up and X's notices afterwards (never other people's posts on the timeline).
+X_OURS = '[data-tony-post="1"]'
+X_OUR_POST_JS = r"""(arg) => {
+  const words = s => ((s || '').toLowerCase().replace(/[’‘'`´]/g, '').match(/[\p{L}\p{N}_]+/gu) || []).join(' ');
+  const want = (arg.want || []).filter(w => w && w.length > 8);
+  const seen = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const ready = el => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+  const isPost = el => {
+    if (el.closest('a')) return false;                     // the side menu's "Post" is a link to a new, empty box
+    const tid = el.getAttribute('data-testid') || '';
+    const name = (el.getAttribute('aria-label') || el.innerText || '').trim();
+    return /^tweetButton(Inline)?$/i.test(tid) || /^(post|tweet|post all)$/i.test(name);
+  };
+  const posts = root => Array.from(root.querySelectorAll('[data-testid],[role=button],button')).filter(b => isPost(b) && seen(b));
+  const mark = el => {
+    document.querySelectorAll('[data-tony-post]').forEach(e => e.removeAttribute('data-tony-post'));
+    el.setAttribute('data-tony-post', '1');
+    return true;
+  };
+  for (const box of document.querySelectorAll('[data-testid^="tweetTextarea_"],[role="textbox"][contenteditable="true"]')) {
+    const has = words(box.innerText);
+    if (!want.some(w => has.includes(w))) continue;
+    for (let el = box.parentElement; el; el = el.parentElement) {   // the nearest Post button up from our box
+      const hit = posts(el)[0];
+      if (hit) return mark(hit);
+    }
+  }
+  if (!arg.loose) return false;
+  for (const d of document.querySelectorAll('[role="dialog"]')) {   // our words not drawn in yet: the pop-up's button
+    const hit = posts(d)[0];
+    if (hit) return mark(hit);
+  }
+  const hit = posts(document).find(b => ready(b) && !b.closest('[aria-hidden="true"]'));
+  return hit ? mark(hit) : false;
+}"""
+X_CLICK_OURS_JS = r"""() => { const b = document.querySelector('[data-tony-post="1"]'); if (!b) return ''; b.click();
+  return 'Post'; }"""
+X_NOTICES_JS = r"""() => {
+  const strip = el => {                                    // the post's own words aren't X's answer
+    let t = el.innerText || '';
+    el.querySelectorAll('[role="textbox"],[contenteditable="true"]').forEach(b => {
+      const s = (b.innerText || '').trim(); if (s) t = t.split(s).join(' '); });
+    return t;
+  };
+  if (!document.querySelector('[data-testid="primaryColumn"],[data-testid="cellInnerDiv"]')) return strip(document.body);
+  return Array.from(document.querySelectorAll('[role="dialog"],[data-testid="toast"],[role="alert"]')).map(strip).join('\n');
+}"""
+
+
+def _x_our_post_button(page, url: str, text: str, seconds: int = 20):
+    """The Post button of the box holding this post (marked, so a second click finds it again). -> locator or None."""
+    want = [w for w in (_words(url), " ".join(_words(text).split()[:5])) if len(w) > 8]
+    for i in range(seconds):
+        try:
+            if page.evaluate(X_OUR_POST_JS, {"want": want, "loose": i >= 6}):
+                return page.locator(X_OURS)
+        except Exception:
+            pass
+        try:
+            page.wait_for_timeout(1000)
+        except Exception:
+            pass
+    return None
+
+
+def _x_notices(page) -> str | None:
+    """What X says after Post: the pop-up and its notices only (on a page of its own: the page). None if unreadable."""
+    try:
+        t = page.evaluate(X_NOTICES_JS)
+    except Exception:
+        return None
+    return t[:4000] if isinstance(t, str) else None
 
 
 def _page_words(page, n: int = 160) -> str:
@@ -868,9 +951,12 @@ def _x_compose(page, text: str, url: str) -> bool:
         page.goto("https://x.com/compose/post", wait_until="commit", timeout=60000)
     except Exception:
         return False
-    box = page.locator('[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]')
-    for _ in range(30):
-        try:
+    in_popup = page.locator('[role="dialog"] [data-testid="tweetTextarea_0"], '
+                            '[role="dialog"] div[role="textbox"][contenteditable="true"]')
+    anywhere = page.locator('[data-testid="tweetTextarea_0"], div[role="textbox"][contenteditable="true"]')
+    for i in range(30):
+        try:                                   # the pop-up's box, not the timeline's "What's happening?" behind it
+            box = in_popup if in_popup.count() or i < 6 else anywhere
             if box.count():
                 box.first.click(timeout=5000)
                 page.keyboard.type(f"{text} {url}".strip(), delay=5)
@@ -921,19 +1007,24 @@ def op_share(page, network: str, url: str, text: str) -> dict:
                 page.keyboard.type(text, delay=5)
         except Exception:
             pass
+    js = FB_POST_JS
+    if network == "x":                         # the Post button of THIS post's box, not the timeline's behind it
+        ours = _x_our_post_button(page, url, text)
+        if ours is not None:
+            button, js = ours, X_CLICK_OURS_JS
     _wait_enabled(page, button)                # a click before the page is ready does nothing on X
     try:
         pressed = button.first.element_handle(timeout=5000)
     except Exception:
         pressed = None
     share_page = page.url                      # before pressing: X may already be on your timeline when we look
-    clicked, click_err = _press_post(page, button)
+    clicked, click_err = _press_post(page, button, js)
     if not clicked:                            # something may be covering it (a cookie/consent overlay): clear and retry
         try:
             dismiss_popups(page)
         except Exception:
             pass
-        clicked, click_err = _press_post(page, button)
+        clicked, click_err = _press_post(page, button, js)
     if not clicked:
         return {"network": network, "status": "failed",
                 "detail": f"couldn't find or press the Post button ({click_err})"[:200]}
@@ -941,10 +1032,12 @@ def op_share(page, network: str, url: str, text: str) -> dict:
     for i in range(50):                       # up to ~25 s for the site to take it
         if _moved_on(page, share_page, pressed):
             return {"network": network, "status": "posted", "detail": ""}
-        try:
-            body = page.inner_text("body")[:4000]
-        except Exception:
-            body = ""
+        body = _x_notices(page) if network == "x" else None
+        if body is None:
+            try:
+                body = page.inner_text("body")[:4000]
+            except Exception:
+                body = ""
         low = body.lower()
         if re.search(r"already said that|already posted this|duplicate", low):
             return {"network": network, "status": "posted", "detail": "it was already posted (the site said so)"}
@@ -963,6 +1056,11 @@ def op_share(page, network: str, url: str, text: str) -> dict:
             return {"network": network, "status": "blocked",
                     "detail": f"{NETWORK_NAMES_BR.get(network, network)} asked for a security check "
                               f"(“{_snippet(body, check)}”)"}
+        robot = re.search(r"might be automated|looks automated", low)       # X turning posts away as a bot's
+        if robot:
+            return {"network": network, "status": "failed",
+                    "detail": f"{NETWORK_NAMES_BR.get(network, network)} turned it away as automated, for now: "
+                              f"“{_snippet(body, robot)}”"}
         err = re.search(r"something went wrong|try again|couldn.t (post|send)|we limit how often|temporarily blocked|"
                         r"can.t use this feature|limit|not allowed|restricted|suspended", low)
         if err:
