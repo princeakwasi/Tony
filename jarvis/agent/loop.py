@@ -1024,6 +1024,11 @@ class Agent:
                 result = self._execute(call.name, call.arguments, seen_calls)
                 if not str(result).startswith("ERROR"):
                     ok_used.add(call.name)
+                    if call.name == "create_skill":              # the skill he just wrote: usable in this turn
+                        made = self.registry.get(str((parse_arguments(call.arguments)[0] or {}).get("name", "")))
+                        if made is not None and made.name not in known:
+                            tools.append(made.schema())
+                            known.add(made.name)
                 elif "call fix_problems" in str(result) and "fix_problems" not in known:
                     tools.append(self.registry.get("fix_problems").schema())     # so he can repair it right now
                     known.add("fix_problems")
@@ -1494,12 +1499,24 @@ class Agent:
             # a SELF-WRITTEN skill that crashes with a structural error (hallucinated API, bad import) would fail on
             # every call: move it aside so it stops, and say so, instead of returning the same error forever.
             cfile = getattr(skill, "_custom_file", "")
-            if cfile and isinstance(e, (AttributeError, ImportError, ModuleNotFoundError, NameError)):
+            at = ""
+            if cfile:                                    # which line broke (read now, before the file is moved)
+                from jarvis.skills.custom import where_it_failed
+                at = where_it_failed(e, cfile)
+                result += at
+            called_wrong = bool(cfile and isinstance(e, TypeError) and not at and re.search(   # run() itself was
+                r"\brun\(\) (got an unexpected keyword|missing \d+ required|takes \d+ positional)", str(e)))  # called wrong
+            if cfile and not (isinstance(e, (AttributeError, ImportError, ModuleNotFoundError, NameError))
+                              or called_wrong):
+                result += (". This is one of my self-written skills: tell the user what went wrong and offer to fix "
+                           "it (create_skill with the same name and replace=true)")
+            if cfile and (isinstance(e, (AttributeError, ImportError, ModuleNotFoundError, NameError)) or called_wrong):
                 try:
                     from jarvis.skills.custom import quarantine
                     where = quarantine(cfile, f"{type(e).__name__}: {e}")
                     self.registry.remove(name)
-                    result = (f"ERROR: the self-written skill '{name}' is broken ({type(e).__name__}: {e}) and would "
+                    result = (f"ERROR: the self-written skill '{name}' is broken ({type(e).__name__}: {e}"
+                              f"{at}) and would "
                               "fail every time, so I've disabled it" + (f" (moved to {where})" if where else "")
                               + ". Tell the user plainly that this tool of mine was faulty and I've removed it; do the "
                               "task with my built-in tools instead, or offer to write a correct replacement.")

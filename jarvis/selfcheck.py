@@ -115,9 +115,26 @@ def _disk() -> list[Item]:
     return [("OK", "Disk", f"{free:.0f} GB free")]
 
 
+def _my_skills(app) -> list[Item]:
+    """The skills Tony wrote himself: one that didn't load (an update changed something it used, a missing part...)
+    would otherwise just be missing without a word."""
+    from jarvis.skills.custom import LOAD_PROBLEMS, custom_dir
+    d = custom_dir(app.cfg)
+    files = [f for f in d.glob("*.py") if not f.name.startswith("_")] if d.is_dir() else []
+    if not files:
+        return []
+    bad = {k: v for k, v in LOAD_PROBLEMS.items() if any(f.stem == k for f in files)}
+    if bad:
+        return [("WARN", "My own skills", f"{len(bad)} of {len(files)} didn't load: "
+                 + "; ".join(f"{k} ({v[:120]})" for k, v in sorted(bad.items()))
+                 + ". Ask me to fix it (I rewrite it) or remove it")]
+    return [("OK", "My own skills", f"{len(files)} loaded")]
+
+
 def run_checks(app) -> list[Item]:
     items: list[Item] = []
-    for fn in (lambda: _models(app), lambda: _google(app.cfg), lambda: _blog(app), _telegram, _updates, _disk):
+    for fn in (lambda: _models(app), lambda: _google(app.cfg), lambda: _blog(app), _telegram, _updates, _disk,
+               lambda: _my_skills(app)):
         try:
             items += fn()
         except Exception as e:   # a broken check must not hide the others

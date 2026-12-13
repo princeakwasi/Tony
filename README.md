@@ -321,14 +321,29 @@ Jarvis can write a new skill for itself when you ask ("build yourself a skill th
 but **it never installs code on its own** — the security boundary is your approval of the actual source:
 
 1. Jarvis writes the skill's Python and calls `create_skill`.
-2. You're shown the full code, with any risky lines flagged (shell, file deletion, raw network, `eval`…), and asked
-   to approve — in the terminal, or as a Yes/No button on Telegram.
-3. On approval the code is saved to `self_extend.dir` (`~/.jarvis/skills/`), validated, and registered live, so the
-   new skill works immediately and loads automatically on every future start.
+2. The code is checked **before you're asked**; mistakes go back to Jarvis to fix, so you only see code that passes.
+   The checks catch what used to break on first use: `run()` not matching its declared parameters, names never
+   imported, a key or password written into the code, network calls without a time limit, `input()`, work done at
+   start-up, and a `run()` that never returns its result. No skill is written while only the small laptop model is
+   left (it writes code that breaks).
+3. You're shown the full code (a diff when an existing skill is being changed), with risky lines flagged (shell, file
+   deletion, raw network, `eval`…, and whether it asks before each run), and asked to approve — in the terminal, or as
+   a Yes/No button on Telegram.
+4. On approval the code is saved to `self_extend.dir` (`~/.jarvis/skills/`), loaded, and **tried once** with an
+   example call (`test_args`, for skills that only read). If it crashes, nothing is installed and Jarvis gets the
+   failing line to fix. Then it's registered live, usable in the same turn, and loads on every future start.
 
-`list_custom_skills` shows what Jarvis has written; `remove_custom_skill` deletes one. Set `self_extend.enabled: false`
-to forbid it entirely. A self-written skill runs with your privileges like any other code, so only approve code you've
-read and understood — treat it exactly as you would a script someone sent you.
+Changing a skill is one approval: `create_skill` with `replace=true` keeps the old version in `_history/` and puts it
+back by itself if the new one fails to load or crashes when tried. Self-written skills build on `jarvis.skills.kit`, a
+small tested toolkit kept stable across updates: `kit.get_json`/`get_text`/`post_json` (time limits, retries, errors
+in plain words), `kit.key("NAME")` (asks for a key privately once and saves it; keys never go into the code),
+`kit.load`/`kit.save` (data kept between runs), `kit.tell`/`kit.ask`.
+
+`list_custom_skills` shows what Jarvis has written, and flags any that didn't load at start (also in the health
+check), so a skill an update broke is never silently missing; a self-written skill can't shadow a built-in skill of the
+same name. `remove_custom_skill` removes one (a copy stays in `_history/`). A crash at runtime names the failing line.
+Set `self_extend.enabled: false` to forbid it entirely. A self-written skill runs with your privileges like any other
+code, so only approve code you've read and understood — treat it exactly as you would a script someone sent you.
 
 ## Memory that stays correct
 

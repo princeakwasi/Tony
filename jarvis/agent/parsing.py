@@ -137,6 +137,8 @@ def coerce_args(props: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
                     out[k] = [sv]
         elif t == "array" and v is not None and not isinstance(v, list):
             out[k] = [v]
+        elif t == "string" and isinstance(v, (dict, list)) and "JSON" in str((props.get(k) or {}).get("description")):
+            out[k] = json.dumps(v, ensure_ascii=False)       # a field that asks for JSON text, sent as an object
         elif t == "integer" and isinstance(v, float) and v.is_integer():
             out[k] = int(v)
     return out

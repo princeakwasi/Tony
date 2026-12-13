@@ -38,6 +38,11 @@ def custom_dir(cfg: dict) -> Path:
     return expand(cfg.get("self_extend", {}).get("dir", "~/.jarvis/skills"))
 
 
+# self-written skills that didn't load at the last start: {file name (no .py): why}. Shown by list_custom_skills and
+# the health check, instead of the skill just silently missing.
+LOAD_PROBLEMS: dict[str, str] = {}
+
+
 _JSON_WORDS = {"true": "True", "false": "False", "null": "None"}
 
 
@@ -84,6 +89,180 @@ def normalize_skill_source(src: str) -> str:
     return tokenize.untokenize(out)
 
 
+def _own_nodes(fn: ast.AST):
+    """The nodes of a function's own body (not of functions, lambdas or classes defined inside it)."""
+    todo = list(ast.iter_child_nodes(fn))
+    while todo:
+        node = todo.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            todo.extend(ast.iter_child_nodes(node))
+
+
+def _call_name(call: ast.Call) -> str:
+    return getattr(call.func, "id", None) or getattr(call.func, "attr", None) or ""
+
+
+def _signature_problems(run: ast.FunctionDef, params: dict) -> list[str]:
+    """run()'s arguments must match `parameters`, or the call crashes (TypeError) the first time it's used."""
+    a = run.args
+    pos = a.posonlyargs + a.args
+    if not pos:
+        return ["run() must take self as its first argument: def run(self, ...)"]
+    pos = pos[1:]
+    n_def = len(a.defaults)
+    no_default = [x.arg for x in (pos[:len(pos) - n_def] if n_def else pos)]
+    no_default += [x.arg for x, d in zip(a.kwonlyargs, a.kw_defaults) if d is None]
+    accepted = {x.arg for x in pos} | {x.arg for x in a.kwonlyargs}
+    props = (params.get("properties") or {}) if isinstance(params, dict) else {}
+    required = (params.get("required") or []) if isinstance(params, dict) else []
+    out = []
+    for p in required:
+        if p not in props:
+            out.append(f"'{p}' is in `required` but not in `properties`, so it can never be passed: add it to properties")
+    if a.kwarg is None:
+        for p in props:
+            if p not in accepted:
+                out.append(f"`parameters` lists '{p}' but run() has no argument called {p} (the call would crash): "
+                           f"add it to run(), e.g. def run(self, {p}=...)")
+    for n in no_default:
+        if n not in props:
+            out.append(f"run() needs '{n}' but `parameters` doesn't list it: add it to properties and required, or "
+                       f"give it a default ({n}=...)")
+        elif n not in required:
+            out.append(f"run() argument '{n}' has no default but isn't in `required`, so the call can leave it out and "
+                       f"crash: add it to required, or give it a default ({n}=...)")
+    return out
+
+
+def _undefined_names(tree: ast.Module) -> list[tuple[str, int]]:
+    """Names the code uses but never defines, imports or gets from Python itself: each one is a NameError the first
+    time that line runs (the usual 'forgot import json'). -> [(name, first line)]."""
+    import builtins
+    import copy
+    import symtable
+    if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree)):
+        return []                                           # 'import *': can't tell
+    bare = copy.deepcopy(tree)                              # annotations aren't run (from __future__ import
+    for n in ast.walk(bare):                                # annotations): leave them out of the check
+        if isinstance(n, ast.arg):
+            n.annotation = None
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            n.returns = None
+        elif isinstance(n, ast.AnnAssign):
+            n.annotation = ast.Constant(value=None)
+    try:
+        top = symtable.symtable(ast.unparse(bare), "<skill>", "exec")
+    except (SyntaxError, ValueError):
+        return []
+    known = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__loader__", "__package__",
+                                  "__builtins__", "__annotations__", "__class__", "__module__", "__qualname__"}
+    known |= {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported() or s.is_namespace()}
+
+    def declared(t) -> None:                                # 'global X' then X = ... inside a function
+        known.update(s.get_name() for s in t.get_symbols() if s.is_declared_global() and s.is_assigned())
+        for c in t.get_children():
+            declared(c)
+    declared(top)
+    missing: set[str] = set()
+
+    def visit(t) -> None:
+        for s in t.get_symbols():
+            if s.is_referenced() and (t is top or s.is_global()) and s.get_name() not in known:
+                missing.add(s.get_name())
+        for c in t.get_children():
+            visit(c)
+    visit(top)
+    first = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and n.id in missing:
+            first[n.id] = min(first.get(n.id, n.lineno), n.lineno)
+    return sorted(((k, v) for k, v in first.items()), key=lambda kv: kv[1])
+
+
+_SECRETISH = re.compile(r"key|token|secret|passw|auth|bearer|credential", re.I)
+
+
+def _looks_like_key(v: str) -> bool:
+    v = re.sub(r"^(?:Bearer|Token|Basic|Key)\s+", "", (v or "").strip(), flags=re.I)
+    return (len(v) >= 16 and not re.search(r"[\s/.:@]", v) and bool(re.search(r"\d", v))
+            and bool(re.search(r"[A-Za-z]", v)))
+
+
+def _secret_problems(tree: ast.Module, src: str) -> list[str]:
+    """A real key/password written into the code would sit in a plain file (and was in an AI request to write it)."""
+    fix = ("never put keys or passwords in the code: get it with kit.key(\"NAME\") (from jarvis.skills import kit), "
+           "which asks the user privately the first time and saves it")
+    try:
+        from jarvis.config import SECRET_SHAPES
+    except Exception:
+        SECRET_SHAPES = []
+    for name, pat in SECRET_SHAPES:            # (not the shapes that need words around them: they match examples)
+        if name not in ("MISTRAL_API_KEY", "JARVIS_EMAIL_PASSWORD") and re.search(pat, src or ""):
+            return [f"the code contains what looks like a real {name}: {fix}"]
+    pairs: list[tuple[str, ast.AST]] = []
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Assign, ast.AnnAssign)):
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                label = getattr(t, "id", None) or getattr(t, "attr", None) or ""
+                if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant):
+                    label = str(t.slice.value)
+                pairs.append((label, n.value))
+        elif isinstance(n, ast.keyword) and n.arg:
+            pairs.append((n.arg, n.value))
+        elif isinstance(n, ast.Dict):
+            pairs += [(str(k.value), v) for k, v in zip(n.keys, n.values) if isinstance(k, ast.Constant)]
+    for label, v in pairs:
+        if (isinstance(v, ast.Constant) and isinstance(v.value, str) and _SECRETISH.search(label or "")
+                and _looks_like_key(v.value)):
+            return [f"line {v.lineno}: '{label}' is set to what looks like a real key: {fix}"]
+    return []
+
+
+def _hang_problems(tree: ast.Module) -> list[str]:
+    """Calls that can freeze the skill (and Tony's turn) forever."""
+    out = []
+    for n in ast.walk(tree):
+        if not isinstance(n, ast.Call):
+            continue
+        fname = _call_name(n)
+        kws = {k.arg for k in n.keywords}
+        if fname == "urlopen" and "timeout" not in kws and len(n.args) < 3:
+            out.append(f"line {n.lineno}: urlopen() without a timeout can wait forever: pass timeout=20 (or use "
+                       "kit.get_json / kit.get_text)")
+        if any(k.arg == "timeout" and isinstance(k.value, ast.Constant) and k.value.value is None for k in n.keywords):
+            out.append(f"line {n.lineno}: timeout=None can wait forever: give it a number of seconds, e.g. timeout=20")
+        if isinstance(n.func, ast.Name) and n.func.id == "input":
+            out.append(f"line {n.lineno}: input() waits for a keyboard Tony doesn't have in chat: take it as an "
+                       "argument in `parameters`, or ask with kit.ask(question, options)")
+    return out
+
+
+_STARTUP_WORK = {"get", "post", "put", "patch", "delete", "request", "urlopen", "urlretrieve", "run", "Popen", "call",
+                 "check_output", "system", "sleep", "open", "connect", "input", "getenv", "Client", "Session"}
+
+
+def _startup_problems(tree: ast.Module) -> list[str]:
+    """Code outside run() runs every time Tony starts: network, files, programs or waiting there slow or break his
+    start (and the skill then vanishes), and a key read then isn't seen when it's saved later."""
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, ast.If) and "__main__" in ast.unparse(stmt.test):
+            continue                                        # never runs when Tony loads it
+        work = next((n for n in [stmt, *_own_nodes(stmt)]
+                     if isinstance(n, ast.Call) and _call_name(n) in _STARTUP_WORK), None)
+        if work is None:
+            continue
+        what = ast.unparse(work)[:80]
+        if "environ" in what or "getenv" in what:
+            return [f"line {work.lineno}: `{what}` reads a key when Tony starts, so one saved later isn't seen until "
+                    "a restart: read it inside run() (kit.key(\"NAME\"))"]
+        return [f"line {work.lineno}: `{what}` runs as soon as Tony starts, outside run(): move it into run() (or a "
+                "helper function run() calls)"]
+    return []
+
+
 def validate_skill_source(src: str) -> dict:
     """Structural check. Returns {ok, errors, warnings, name}. Warnings are things the user should see, not blockers."""
     out: dict = {"ok": False, "errors": [], "warnings": [], "name": None}
@@ -117,7 +296,10 @@ def validate_skill_source(src: str) -> dict:
     for attr in ("name", "description", "parameters"):
         if attr not in assigns:
             out["errors"].append(f"the class is missing a `{attr}` attribute")
-    if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in cls.body):
+    run = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "run"), None)
+    if any(isinstance(n, ast.AsyncFunctionDef) and n.name == "run" for n in cls.body):
+        out["errors"].append("run() must be a plain `def`, not `async def` (Tony calls it directly)")
+    elif run is None:
         out["errors"].append("the class needs a run(self, ...) method")
     name_node = assigns.get("name")
     if isinstance(name_node, ast.Constant) and isinstance(name_node.value, str):
@@ -126,12 +308,36 @@ def validate_skill_source(src: str) -> dict:
             out["errors"].append("name must be a valid identifier (letters, digits, underscores)")
     elif "name" in assigns:
         out["errors"].append("name must be a plain string literal")
+    params = None
     try:
         params_node = assigns.get("parameters")
         if params_node is not None:
-            Draft202012Validator.check_schema(ast.literal_eval(params_node))
-    except (ValueError, SchemaError) as e:
+            params = ast.literal_eval(params_node)
+            Draft202012Validator.check_schema(params)
+    except (ValueError, SchemaError, TypeError, SyntaxError) as e:
+        params = None
         out["errors"].append(f"parameters is not a valid JSON Schema: {str(e)[:120]}")
+    if run is not None:
+        if isinstance(params, dict):
+            out["errors"] += _signature_problems(run, params)
+        own = list(_own_nodes(run))
+        if any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in own):
+            out["errors"].append("run() uses yield: it must return one text result, not be a generator")
+        elif not any(isinstance(n, ast.Return) and n.value is not None
+                     and not (isinstance(n.value, ast.Constant) and n.value.value is None) for n in own):
+            out["errors"].append("run() never returns its result: end it with return \"...\" (a short text saying "
+                                 "what it found or did)")
+    gone = _undefined_names(tree)
+    if gone:
+        out["errors"].append("uses names that are never defined or imported (a crash when that line runs): "
+                             + ", ".join(f"{n} (line {ln})" for n, ln in gone[:6])
+                             + ". Add the missing import (e.g. import json) or fix the name")
+    out["errors"] += _secret_problems(tree, src) + _hang_problems(tree) + _startup_problems(tree)
+    asks_first = any(isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "risky" for t in n.targets)
+                     and isinstance(n.value, ast.Constant) and n.value.value is True for n in cls.body) or any(
+        isinstance(n, ast.FunctionDef) and n.name == "is_risky" for n in cls.body)
+    if out["warnings"] and not asks_first:
+        out["warnings"].append("it won't ask you before each run (risky isn't set)")
     out["warnings"] = sorted(set(out["warnings"]))
     out["ok"] = not out["errors"]
     return out
@@ -153,18 +359,54 @@ def _load_file(path: Path, ctx: SkillContext) -> list[Skill]:
 
 
 def load_custom_skills(ctx: SkillContext) -> list[Skill]:
+    """Every self-written skill, for a start. One that fails to load is noted (LOAD_PROBLEMS) instead of silently
+    missing; one named like a built-in skill is skipped, so an old self-written stand-in can't hide a built-in that
+    an update added."""
+    LOAD_PROBLEMS.clear()
     d = custom_dir(ctx.config)
     if not d.is_dir():
         return []
+    reg = getattr(ctx, "registry", None)
+    builtin = {n for n, sk in (getattr(reg, "skills", None) or {}).items() if not getattr(sk, "_custom_file", "")}
     skills = []
     for path in sorted(d.glob("*.py")):
         if path.name.startswith("_"):
             continue
         try:
-            skills += _load_file(path, ctx)
+            found = _load_file(path, ctx)
         except Exception as e:
             log.warning("failed to load custom skill %s: %s", path.name, e)
+            LOAD_PROBLEMS[path.stem] = f"{type(e).__name__}: {str(e)[:200]}{where_it_failed(e, path)}"
+            continue
+        if not found:
+            LOAD_PROBLEMS[path.stem] = "the file has no Skill class in it"
+            continue
+        for sk in found:
+            if sk.name in builtin:
+                log.warning("custom skill %s skipped: a built-in skill has that name", sk.name)
+                LOAD_PROBLEMS[path.stem] = (f"skipped: one of my built-in skills is now called '{sk.name}' (the "
+                                            "built-in is used). Remove this one, or rewrite it under another name")
+            else:
+                skills.append(sk)
     return skills
+
+
+def where_it_failed(e: BaseException, path) -> str:
+    """' (line N of the skill: <that line>)' for an error raised inside a self-written skill's file, else ''."""
+    import linecache
+    import os
+    import traceback
+    try:
+        want = os.path.normcase(os.path.abspath(str(path)))
+        linecache.checkcache(str(path))
+        frames = [f for f in traceback.extract_tb(e.__traceback__)
+                  if os.path.normcase(os.path.abspath(f.filename)) == want]
+    except Exception:
+        return ""
+    if not frames:
+        return ""
+    f = frames[-1]
+    return f" (line {f.lineno} of the skill: {(f.line or '').strip()[:120]})"
 
 
 def quarantine(path, reason: str = "") -> str:

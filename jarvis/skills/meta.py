@@ -2,12 +2,23 @@
 ever saved to disk or made runnable. Approved skills live in the custom-skills directory and load on every start."""
 from __future__ import annotations
 
+import contextvars
+import datetime
+import difflib
+import json
 import os
+import shutil
+import threading
+from pathlib import Path
 
 from jarvis.config import expand
 
 from .base import Skill, SkillContext, SkillError
-from .custom import custom_dir, load_custom_skills, normalize_skill_source, validate_skill_source
+from .custom import (LOAD_PROBLEMS, custom_dir, load_custom_skills, normalize_skill_source, validate_skill_source,
+                     where_it_failed)
+
+KEEP_VERSIONS = 10          # old versions of each self-written skill kept in <skills dir>/_history
+TRY_SECONDS = 60            # the try-out call right after installing
 
 TEMPLATE = '''from __future__ import annotations
 
@@ -64,12 +75,53 @@ def _missing_imports(code: str) -> list[str]:
     return missing
 
 
+def keep_old_version(path: Path) -> Path | None:
+    """Copy a self-written skill's file into _history (before it's replaced or removed), keeping the last few.
+    -> the copy, or None if there was nothing to keep."""
+    if not path.is_file():
+        return None
+    hist = path.parent / "_history"
+    hist.mkdir(exist_ok=True)
+    dest = hist / f"{path.stem}-{datetime.datetime.now():%Y%m%d-%H%M%S-%f}.py"
+    shutil.copy2(path, dest)
+    for old in sorted(hist.glob(f"{path.stem}-*.py"))[:-KEEP_VERSIONS]:
+        old.unlink(missing_ok=True)
+    return dest
+
+
+def try_once(skill: Skill, args: dict, path: Path, seconds: float | None = None) -> tuple[str, str]:
+    """Run a freshly written skill once, the way the agent would. -> ("ok", its answer) | ("refused", its SkillError)
+    | ("crash", what broke and on which line) | ("slow", "")."""
+    box: dict = {}
+
+    def go() -> None:
+        try:
+            box["out"] = skill.run(**args)
+        except SkillError as e:
+            box["refused"] = str(e)
+        except BaseException as e:       # noqa: BLE001 - anything else is a bug in the new code
+            box["crash"] = e
+    t = threading.Thread(target=contextvars.copy_context().run, args=(go,), daemon=True, name=f"try-{skill.name}")
+    t.start()
+    t.join(TRY_SECONDS if seconds is None else seconds)
+    if t.is_alive():
+        return "slow", ""
+    if "crash" in box:
+        e = box["crash"]
+        return "crash", f"{type(e).__name__}: {str(e)[:300]}{where_it_failed(e, path)}"
+    if "refused" in box:
+        return "refused", box["refused"]
+    return "ok", str(box.get("out"))
+
+
 class CreateSkill(Skill):
     name = "create_skill"
-    description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet. Provide the "
-                   "full Python source of one Skill subclass in `code`. The user is shown the code and must approve it before "
-                   "anything is saved or run. Use ONLY when the user explicitly asks you to build/add yourself a new skill "
-                   "or ability - never just to answer a question you lack a tool for (say so, or use web_search).")
+    description = ("Write a NEW skill for Jarvis and install it, so Jarvis gains a capability it doesn't have yet "
+                   "(or, with replace=true, fix/change one of the skills you wrote before). Provide the full Python "
+                   "source of one Skill subclass in `code`. Your code is checked first (mistakes come back to you to "
+                   "fix), then the user approves it, then it's installed and tried once with `test_args`. Use ONLY "
+                   "when the user explicitly asks you to build/add yourself a new skill or ability, or to fix one you "
+                   "wrote - never just to answer a question you lack a tool for (say so, or use web_search).")
     keywords = "create add make new skill ability capability extend yourself write code teach yourself tool plugin"
     triggers = r"\bskills?\b|\babilit|\bcapabilit|\bplugin|\bteach yourself|\bextend yourself|\b(new|own|a) tool\b"
     risky = True
@@ -80,31 +132,92 @@ class CreateSkill(Skill):
             "description": {"type": "string", "description": "optional one-line summary (defaults to the class's description)"},
             "code": {"type": "string", "description": (
                 "complete Python module with exactly one Skill subclass, shaped like:\n"
-                "from jarvis.skills.base import Skill, SkillError\nimport httpx\n"
+                "from jarvis.skills.base import Skill, SkillError\nfrom jarvis.skills import kit\n"
                 "class CediToUsd(Skill):\n    name = \"cedi_to_usd\"\n    description = \"Convert Ghana cedis to US dollars.\"\n"
                 "    parameters = {\"type\": \"object\", \"properties\": {\"amount\": {\"type\": \"number\"}}, \"required\": [\"amount\"]}\n"
-                "    def run(self, amount: float) -> str:\n        ...\n        return \"...\"\n"
-                "Rules: `name` equals the skill name; `parameters` is a literal JSON-Schema dict; run() returns a str; "
-                "raise SkillError(msg) for problems; for HTTP use httpx (installed) - requests is NOT installed.")},
+                "    def run(self, amount: float) -> str:\n        data = kit.get_json(\"https://open.er-api.com/v6/latest/GHS\")\n"
+                "        return f\"{amount} GHS = {amount * data['rates']['USD']:.2f} USD\"\n"
+                "Rules: `name` equals the skill name; `parameters` is a literal JSON-Schema dict and EVERY property is an "
+                "argument of run() (optional ones get a default); run() returns a short str saying what it found/did; "
+                "raise SkillError(\"what went wrong and how to fix it\") for problems; import everything you use; do "
+                "all work inside run(), nothing at import time. Use the kit (tested, stable): kit.get_json/get_text/"
+                "post_json(url, params=..., headers=...) for web APIs (time limits, retries, clear errors; requests is "
+                "NOT installed), kit.key(\"NAME_API_KEY\", \"what it's for\") for any key or password (asks the user "
+                "privately, saves it; NEVER write a key into the code), kit.load(self, default)/kit.save(self, data) "
+                "to keep data between runs, kit.tell(text) for progress, kit.ask(question, options) to ask the user. "
+                "Set risky = True if it sends, posts, buys, deletes or changes anything outside Tony (it then asks "
+                "before each run).")},
+            "replace": {"type": "boolean", "description": (
+                "true to change or fix one of YOUR OWN existing self-written skills (same name). One approval; the old "
+                "version is kept, and it comes back by itself if the new one fails")},
+            "test_args": {"type": "string", "description": (
+                "an example call to try right after installing, as JSON, e.g. {\"amount\": 100}: only for skills that just "
+                "read or look things up, never ones that send, post, buy, delete or change anything. If it crashes, "
+                "nothing is installed and you get the failing line to fix. Use {} for a skill without arguments")},
         },
         "required": ["name", "code"],
     }
 
-    def _check(self, name: str, code: str) -> dict:
+    def _existing(self, name: str):
+        """-> (the registered skill by that name or None, is it self-written?)."""
+        sk = self.ctx.registry.get(name) if self.ctx.registry is not None else None
+        return sk, bool(sk is not None and getattr(sk, "_custom_file", ""))
+
+    def _check(self, name: str, code: str, replace: bool = False) -> dict:
         if not _valid_name(name):
             raise SkillError("name must be a plain snake_case identifier, e.g. track_water_intake (no dots, slashes, or leading underscore)")
-        if self.ctx.registry and name in self.ctx.registry.skills:
-            raise SkillError(f"a skill called '{name}' already exists; pick another name or remove it first")
+        sk, mine = self._existing(name)
+        on_disk = (custom_dir(self.ctx.config) / f"{name}.py").is_file()
+        if replace:
+            if sk is not None and not mine:
+                raise SkillError(f"'{name}' is one of my built-in skills, which I can't replace: write a new skill "
+                                 "under another name instead")
+            if not mine and not on_disk:
+                raise SkillError(f"there's no self-written skill called '{name}' to replace (list_custom_skills shows "
+                                 "them); to make a new one, call create_skill without replace")
+        elif sk is not None:
+            if mine:
+                raise SkillError(f"a skill called '{name}' already exists (one you wrote): to change or fix it, call "
+                                 "create_skill again with replace=true (the old version is kept); to make a different "
+                                 "one, pick another name")
+            raise SkillError(f"a skill called '{name}' already exists (built in); pick another name")
+        elif on_disk:
+            raise SkillError(f"a self-written skill file called '{name}' already exists: call create_skill with "
+                             "replace=true to change it")
         report = validate_skill_source(code)
+        problems = list(report["errors"])
         missing = _missing_imports(code)
         if missing:
-            raise SkillError(f"these modules aren't installed: {', '.join(missing)}. "
-                             "Rewrite without them (for HTTP use httpx; for JSON use json) and call create_skill again.")
-        if not report["ok"]:
-            raise SkillError("the skill code isn't valid: " + "; ".join(report["errors"]) + ". Fix it and call create_skill again.")
+            problems.insert(0, f"these modules aren't installed: {', '.join(missing)}. Rewrite without them (for web "
+                               "APIs use kit.get_json / httpx; for JSON use json)")
         if report["name"] and report["name"] != name:
-            raise SkillError(f"the class's name attribute is '{report['name']}' but you passed name='{name}'; make them match")
+            problems.append(f"the class's name attribute is '{report['name']}' but you passed name='{name}'; make "
+                            "them match")
+        if problems:
+            raise SkillError("the skill code isn't valid: " + "; ".join(problems)
+                             + ". Fix ALL of these and call create_skill again (the user hasn't been asked yet).")
         return report
+
+    def precheck(self, args: dict) -> str | None:
+        """Every check runs BEFORE the user is asked: they only ever see code that passes, and the mistakes go back to
+        the model to fix."""
+        if not self.ctx.config.get("self_extend", {}).get("enabled", True):
+            return "self-extension is turned off (self_extend.enabled: false in config)"
+        router = self.ctx.router
+        try:
+            local_only = bool(router is not None and getattr(router, "mode", "online") != "offline"
+                              and router.only_local_left("chat"))
+        except Exception:
+            local_only = False
+        if local_only:
+            return ("my online AI models are all out right now, and the small laptop model left writes code that "
+                    "breaks. Tell the user I'll write this skill once an online model is back (ask me again later)")
+        try:
+            self._check(str(args.get("name", "")), normalize_skill_source(str(args.get("code", ""))),
+                        bool(args.get("replace")))
+        except SkillError as e:
+            return str(e)
+        return None
 
     def is_risky(self, args: dict) -> bool:
         return True
@@ -112,45 +225,104 @@ class CreateSkill(Skill):
     def describe_call(self, args: dict) -> str:
         name, code = args.get("name", "?"), normalize_skill_source(args.get("code", ""))
         try:
-            report = self._check(name, code)
+            report = self._check(name, code, bool(args.get("replace")))
             warn = ("\n  ⚠ this skill: " + "; ".join(report["warnings"])) if report["warnings"] else ""
         except SkillError as e:
             warn = f"\n  (validation will fail: {e})"
+        path = custom_dir(self.ctx.config) / f"{name}.py" if _valid_name(str(name)) else None
+        if args.get("replace") and path is not None and path.is_file():
+            try:
+                old = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                old = []
+            diff = list(difflib.unified_diff(old, code.splitlines(), "before", "after", lineterm="", n=1))[2:]
+            body = "\n".join("    " + ln for ln in diff[:60]) or "    (no change)"
+            more = "\n    ..." if len(diff) > 60 else ""
+            return (f"CHANGE your self-written skill '{name}' (the old version is kept and comes back by itself if "
+                    f"the new one fails).{warn}\n  What changes:\n{body}{more}\n")
         body = "\n".join("    " + ln for ln in code.splitlines()[:60])
         more = "\n    ..." if code.count("\n") > 60 else ""
         return (f"install a NEW self-written skill '{name}' that runs with your privileges.{warn}\n"
                 f"  Review the code:\n{body}{more}\n")
 
-    def run(self, name: str, code: str, description: str = "") -> str:
+    def run(self, name: str, code: str, description: str = "", replace: bool = False,
+            test_args: dict | str | None = None) -> str:
         if not self.ctx.config.get("self_extend", {}).get("enabled", True):
             raise SkillError("self-extension is turned off (self_extend.enabled: false in config)")
         code = normalize_skill_source(code)
-        self._check(name, code)
+        self._check(name, code, bool(replace))
         d = custom_dir(self.ctx.config)
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"{name}.py"
-        if path.exists():
-            raise SkillError(f"{path} already exists")
+        old_code = path.read_text(encoding="utf-8", errors="replace") if replace and path.is_file() else None
+        kept = keep_old_version(path) if old_code is not None else None
         path.write_text(code, encoding="utf-8")
         try:
             os.chmod(path, 0o600)
         except OSError:
             pass
-        if self.ctx.registry is not None:
-            ctx = SkillContext(config=self.ctx.config, memory=self.ctx.memory, router=self.ctx.router,
-                               ask=self.ctx.ask, registry=self.ctx.registry)
-            from .custom import _load_file
+
+        def undo() -> str:                       # back to how it was: the old version, or no file at all
+            if old_code is not None:
+                path.write_text(old_code, encoding="utf-8")
+                return " Your previous version is still in place and working."
+            path.unlink(missing_ok=True)
+            return " Nothing was installed."
+        if self.ctx.registry is None:
+            return f"Installed new skill '{name}' ({path}); it loads on the next start."
+        ctx = SkillContext(config=self.ctx.config, memory=self.ctx.memory, router=self.ctx.router,
+                           ask=self.ctx.ask, registry=self.ctx.registry)
+        from .custom import _load_file
+        try:
+            loaded = _load_file(path, ctx)
+        except Exception as e:
+            raise SkillError(f"the skill failed to load: {type(e).__name__}: {e}{where_it_failed(e, path)}."
+                             f"{undo()} Fix the code and call create_skill again.") from e
+        if not loaded:
+            raise SkillError(f"no Skill subclass loaded from the code.{undo()}")
+        new = loaded[0]
+        tried = ""
+        if isinstance(test_args, str):
             try:
-                loaded = _load_file(path, ctx)
-            except Exception as e:
-                path.unlink(missing_ok=True)
-                raise SkillError(f"the skill failed to load, so it was removed: {e}. Fix the code and try again.") from e
-            if not loaded:
-                path.unlink(missing_ok=True)
-                raise SkillError("no Skill subclass loaded from the code; it was removed.")
-            self.ctx.registry.add(loaded)
-        return (f"Installed new skill '{name}'. It's available now and will load automatically from {path} on every start. "
-                f"Try it, and tell me if you want changes (I can rewrite it) or 'remove skill {name}'.")
+                test_args = json.loads(test_args) if test_args.strip() else {}
+            except ValueError:
+                test_args = None
+                tried = " (Not tried: test_args wasn't a JSON object.)"
+        if isinstance(test_args, dict):
+            tried = self._try(new, test_args, path, undo)
+        self.ctx.registry.add(loaded)
+        LOAD_PROBLEMS.pop(name, None)
+        if old_code is not None:
+            where = f" (the old version is kept in {kept})" if kept else ""
+            return f"Updated your skill '{name}'{where}. It's in use now.{tried}"
+        return (f"Installed new skill '{name}'. It's available now and will load automatically from {path} on every "
+                f"start.{tried} Use it now if the user asked for something it does; tell me if you want changes (I can "
+                f"rewrite it with replace=true) or 'remove skill {name}'.")
+
+    def _try(self, new: Skill, test_args: dict, path: Path, undo) -> str:
+        """The try-out call. A crash undoes the install (raises); anything else is reported with the result."""
+        props = (new.parameters or {}).get("properties") or {}
+        args = {k: v for k, v in test_args.items() if k in props}
+        if new.is_risky(args):
+            return " (Not tried: it's marked risky, so it asks before each run.)"
+        try:
+            from jsonschema import Draft202012Validator
+            bad = [e.message for e in Draft202012Validator(new.parameters).iter_errors(args)]
+        except Exception:
+            bad = []
+        if bad:
+            return f" (Not tried: test_args don't fit its parameters: {'; '.join(bad)[:200]}.)"
+        how, what = try_once(new, args, path)
+        if how == "crash":
+            raise SkillError(f"I tried it with {json.dumps(args)} and it crashed: {what}.{undo()} Fix that and call "
+                             "create_skill again.")
+        if how == "slow":
+            return (f" (Tried it with {json.dumps(args)}: it was still working after {TRY_SECONDS} seconds, so it "
+                    "may be slow or stuck on something.)")
+        if how == "refused":
+            return (f" Tried it with {json.dumps(args)}: it stopped with its own message: {what[:300]} (that's a "
+                    "problem it reports itself, like a missing key, not a bug).")
+        return f" Tried it with {json.dumps(args)} and it worked: {' '.join(what.split())[:300]}"
 
 
 def _area(skill: Skill) -> str:
@@ -206,12 +378,24 @@ class ListCustomSkills(Skill):
         files = [f for f in files if not f.name.startswith("_")]
         if not files:
             return "No self-written skills yet. Ask me to create one with create_skill."
-        return "Self-written skills:\n" + "\n".join(f"- {f.stem}  ({f})" for f in files)
+        reg = self.ctx.registry
+        lines = []
+        for f in files:
+            why = LOAD_PROBLEMS.get(f.stem)
+            if why:
+                lines.append(f"- {f.stem}  ⚠ NOT WORKING: didn't load when I started: {why}  ({f})")
+            elif reg is not None and reg.get(f.stem) is None:
+                lines.append(f"- {f.stem}  ⚠ not loaded (it loads on the next start)  ({f})")
+            else:
+                lines.append(f"- {f.stem}  ({f})")
+        tail = ("\nA broken one can be fixed with create_skill (same name, replace=true) or removed."
+                if any("⚠" in ln for ln in lines) else "")
+        return "Self-written skills:\n" + "\n".join(lines) + tail
 
 
 class RemoveCustomSkill(Skill):
     name = "remove_custom_skill"
-    description = "Remove a self-written skill by name (deletes its file and unregisters it)."
+    description = "Remove a self-written skill by name (unregisters it; a copy of its code is kept in _history)."
     keywords = "remove delete custom skill uninstall self written"
     risky = True
     parameters = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
@@ -225,10 +409,12 @@ class RemoveCustomSkill(Skill):
         path = custom_dir(self.ctx.config) / f"{name}.py"
         if not path.exists():
             raise SkillError(f"no self-written skill called '{name}' (use list_custom_skills)")
+        kept = keep_old_version(path)
         path.unlink()
+        LOAD_PROBLEMS.pop(name, None)
         if self.ctx.registry is not None:
             self.ctx.registry.remove(name)
-        return f"Removed self-written skill '{name}'."
+        return f"Removed self-written skill '{name}'." + (f" (A copy of its code is kept in {kept}.)" if kept else "")
 
 
 class HealthCheck(Skill):
