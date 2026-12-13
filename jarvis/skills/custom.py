@@ -41,6 +41,49 @@ def custom_dir(cfg: dict) -> Path:
 # self-written skills that didn't load at the last start: {file name (no .py): why}. Shown by list_custom_skills and
 # the health check, instead of the skill just silently missing.
 LOAD_PROBLEMS: dict[str, str] = {}
+# copies of Tony's OWN modules found in the skills folder at the last start and moved out of the way (file names)
+SET_ASIDE: list[str] = []
+COPIES_DIR = "_builtin_copies"
+_OWN_PACKAGE = Path(__file__).resolve().parent
+_RELATIVE_IMPORT = re.compile(r"^\s*from\s+\.", re.M)
+
+
+def _lines(text: str) -> set[str]:
+    return {ln.strip() for ln in text.splitlines() if len(ln.strip()) > 3}
+
+
+def copy_of_builtin(path: Path) -> bool:
+    """Is this file a copy of one of Tony's own skill modules (jarvis/skills/<same name>.py, maybe an older version)
+    rather than a skill he wrote? Copies can never load from here (they use `from .base import ...`), so they only
+    show up as dozens of 'broken skills'. A self-written skill that merely shares a name is left alone."""
+    own = _OWN_PACKAGE / path.name
+    if not own.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        mine = own.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if _RELATIVE_IMPORT.search(text):          # only works inside the package: never a self-written skill
+        return True
+    a, b = _lines(text), _lines(mine)
+    return bool(a and b) and len(a & b) / len(a | b) >= 0.4
+
+
+def _set_aside(path: Path) -> Path | None:
+    dest_dir = path.parent / COPIES_DIR
+    dest = dest_dir / path.name
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = dest_dir / f"{path.stem}.{n}{path.suffix}"
+    try:
+        dest_dir.mkdir(exist_ok=True)
+        path.replace(dest)
+        return dest
+    except OSError as e:
+        log.warning("couldn't move %s aside: %s", path.name, e)
+        return None
 
 
 _JSON_WORDS = {"true": "True", "false": "False", "null": "None"}
@@ -363,8 +406,14 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
     missing; one named like a built-in skill is skipped, so an old self-written stand-in can't hide a built-in that
     an update added."""
     LOAD_PROBLEMS.clear()
+    SET_ASIDE.clear()
     d = custom_dir(ctx.config)
     if not d.is_dir():
+        return []
+    if d == _OWN_PACKAGE or _OWN_PACKAGE.parent in (d, *d.parents):
+        # pointed at Tony's own code: loading (or tidying) it as self-written skills would break him
+        LOAD_PROBLEMS["(skills folder)"] = (f"self_extend.dir points at my own code ({d}), not a folder for skills I "
+                                            "write; set it back to ~/.jarvis/skills")
         return []
     reg = getattr(ctx, "registry", None)
     builtin = {n for n, sk in (getattr(reg, "skills", None) or {}).items() if not getattr(sk, "_custom_file", "")}
@@ -372,6 +421,10 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
     for path in sorted(d.glob("*.py")):
         if path.name.startswith("_"):
             continue
+        if copy_of_builtin(path):
+            if _set_aside(path):
+                SET_ASIDE.append(path.name)
+                continue
         try:
             found = _load_file(path, ctx)
         except Exception as e:
