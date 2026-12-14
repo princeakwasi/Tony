@@ -23,7 +23,7 @@ from bs4 import BeautifulSoup
 
 from jarvis.config import expand
 from jarvis.integrations import social
-from jarvis.integrations.google_auth import GoogleAuthError, from_config as google_auth
+from jarvis.integrations.google_auth import RECONNECT as GOOGLE_RECONNECT, GoogleAuthError, from_config as google_auth
 from jarvis.llm.embed import stems
 from jarvis.memory.personal import personal
 
@@ -1137,21 +1137,45 @@ class BlogSyncDrafts(Skill):
 
 # ------------------------------------------------------------------- publishing
 
+RETRY_WAIT = 3.0             # seconds before the one retry of a Blogger call that failed on the way (network, 429, 5xx)
+SAFE_TO_REPEAT = ("GET", "DELETE", "PUT", "PATCH")   # not POST: a repeated POST could make a second copy of a post
+
+
 def blogger_request(ctx, method: str, path: str, **kw) -> dict:
     blog_id = blog_cfg(ctx).get("blogger_blog_id")
     if not blog_id:
         raise SkillError("no blog chosen yet: run `jarvis doctor` to see your blogs' ids, then "
                          "`jarvis set blog.blogger_blog_id <id>` and restart Tony")
-    try:
-        headers = google_auth(ctx.config).headers()
-    except GoogleAuthError as e:
-        raise SkillError(str(e)) from e
-    try:
-        r = httpx.request(method, f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}", headers=headers,
-                          timeout=30, **kw)
-    except httpx.HTTPError as e:     # no internet / timeout: a plain error, not a crash
-        raise SkillError(f"couldn't reach Blogger ({type(e).__name__}: {e})") from e
+    auth = google_auth(ctx.config)
+    url = f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}{path}"
+    repeat = method.upper() in SAFE_TO_REPEAT
+    fresh = retried = False
+    while True:
+        try:
+            headers = auth.headers(force=True) if fresh else auth.headers()
+        except GoogleAuthError as e:
+            raise SkillError(str(e)) from e
+        try:
+            r = httpx.request(method, url, headers=headers, timeout=30, **kw)
+        except httpx.HTTPError as e:     # no internet / timeout: tried once more, then a plain error, not a crash
+            if repeat and not retried:
+                retried = True
+                time.sleep(RETRY_WAIT)
+                continue
+            raise SkillError(f"couldn't reach Blogger ({type(e).__name__}: {e})") from e
+        if r.status_code == 401 and not fresh:   # Google refused a token that looked fresh: get a new one, once
+            fresh = True
+            continue
+        if (r.status_code == 429 or r.status_code >= 500) and repeat and not retried:
+            retried = True
+            time.sleep(RETRY_WAIT)
+            continue
+        break
     if r.status_code >= 300:
+        if r.status_code == 401:
+            raise SkillError("Google refused my sign-in for Blogger even after I renewed it (401): the sign-in was "
+                             f"removed or its permissions changed. To fix it, {GOOGLE_RECONNECT}. "
+                             f"Google said: {' '.join(r.text.split())[:300]}")
         if r.status_code == 403 and "Verify your info" in r.text:
             raise SkillError("Google wants you to verify your account before apps can create posts (an anti-spam "
                              "check). Fix: open blogger.com, click New Post on your blog and complete the verification "
@@ -2624,6 +2648,29 @@ class BlogViewsToday(Skill):
         return out
 
 
+REPORT_FILE = "blogger_report.txt"
+ERROR_WORDS = re.compile(r"\b(unavailable|couldn't|didn't answer|isn't signed in|error)\b", re.I)
+
+
+def report_folder() -> Path:
+    return Path.home() / "Documents" / "Tony Reports"
+
+
+def save_blogger_report(text: str, folder: Path | None = None) -> str:
+    """Write the Blogger report to Documents/Tony Reports/blogger_report.txt: when, the numbers, and the errors
+    pulled out on their own (so a failed part can't hide among the numbers). -> where it went, in words."""
+    errors = [ln for ln in text.splitlines() if ERROR_WORDS.search(ln)]
+    body = (f"Blogger report, {dt.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}\n\n{text}\n\n"
+            + ("Errors:\n" + "\n".join(f"- {ln}" for ln in errors) if errors else "Errors: none") + "\n")
+    path = (folder or report_folder()) / REPORT_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    except OSError as e:
+        return f"(I couldn't save the report file: {e})"
+    return f"Saved to {path}."
+
+
 class BlogStats(Skill):
     name = "blog_stats"
     description = ("Blog performance report, read live from Blogger: views TODAY (counted by me from Blogger's total, and "
@@ -2633,9 +2680,12 @@ class BlogStats(Skill):
                    "about views, viewers or traffic, and to re-check whenever the user doubts a number.")
     keywords = ("blog stats views viewers traffic visitors readers report performance blogger how many posts published "
                 "this week total live")
-    parameters = {"type": "object", "properties": {}}
+    parameters = {"type": "object", "properties": {
+        "save": {"type": "boolean", "default": False,
+                 "description": "also save it, with the time and any errors, to Documents/Tony Reports/"
+                                "blogger_report.txt (replaced each time)"}}}
 
-    def run(self) -> str:
+    def run(self, save: bool = False) -> str:
         lines = []
         from jarvis import channels
         channels.progress("reading your Blogger stats page")
@@ -2685,9 +2735,16 @@ class BlogStats(Skill):
             lines.append(f"Published in the last 7 days: at least {len(recent)} (only the ones I published myself: "
                          f"Blogger didn't answer, {e}). Say so if the user published others by hand.")
         drafts = personal(self.ctx.memory).blog_posts("draft", limit=500)
-        lines.append(f"Drafts not yet published (my records): {len(drafts)}")
+        try:
+            lines.append(f"Drafts in Blogger right now: {len(blogger_draft_posts(self.ctx))} [from Blogger]; "
+                         f"drafts not yet published (my records): {len(drafts)}")
+        except SkillError as e:
+            lines.append(f"Drafts not yet published (my records): {len(drafts)} (Blogger's own count unavailable: {e})")
         try:
             lines.append(format_adsense(adsense_report(self.ctx, "LAST_7_DAYS")))
         except SkillError as e:
             lines.append(f"AdSense: unavailable ({e})")
-        return "\n".join(lines)
+        text = "\n".join(lines)
+        if save:
+            text += "\n" + save_blogger_report(text)
+        return text

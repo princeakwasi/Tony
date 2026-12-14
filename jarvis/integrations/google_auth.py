@@ -59,11 +59,12 @@ class GoogleAuth:
         except OSError:
             pass
 
-    def access_token(self) -> str:
+    def access_token(self, force: bool = False) -> str:
+        """force=True: get a new one even though the saved one looks fresh (Google refused it: revoked, clock skew)."""
         if not self.token_path.is_file():
             raise GoogleAuthError(f"not signed in to Google yet: {RECONNECT}")
         tok = json.loads(self.token_path.read_text())
-        if tok.get("access_token") and tok.get("expires_at", 0) > time.time() + 60:
+        if not force and tok.get("access_token") and tok.get("expires_at", 0) > time.time() + 60:
             return tok["access_token"]
         cid, csec = _client(self.secret_path)
         r = httpx.post(TOKEN_URL, data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"],
@@ -93,8 +94,8 @@ class GoogleAuth:
                     f"then {RECONNECT}. After that the sign-in keeps working")
         return f"{words}. To fix it, {RECONNECT}"
 
-    def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.access_token()}"}
+    def headers(self, force: bool = False) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.access_token(force=force)}"}
 
     # ---- shared by the terminal sign-in and the sign-in from chat --------------------------------------------------
     def _auth_url(self, cid: str, redirect: str, verifier: str, state: str) -> str:

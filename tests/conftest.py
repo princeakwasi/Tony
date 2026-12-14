@@ -201,3 +201,11 @@ def _no_leftover_telegram(monkeypatch):
     import jarvis.integrations.telegram as tg
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     tg.CURRENT = None
+
+
+@pytest.fixture(autouse=True)
+def _no_blogger_retry_wait(tmp_path, monkeypatch):
+    """A faked Blogger failure is retried once in real life after a few seconds; tests don't wait, and a saved
+    Blogger report never lands in a real Documents folder."""
+    monkeypatch.setattr("jarvis.skills.blog.RETRY_WAIT", 0)
+    monkeypatch.setattr("jarvis.skills.blog.report_folder", lambda: tmp_path / "Tony Reports")

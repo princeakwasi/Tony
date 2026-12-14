@@ -9,7 +9,8 @@ import re
 
 FEATURES = [   # (what the user might call it, the part of Tony whose own explanation answers it)
     ("watching a page until something happens (keep an eye on)", "jarvis.watchers"),
-    ("fixing my own problems, self-repair", "jarvis.repair"),
+    ("fixing my own problems, self-repair, cleaning Blogger drafts", "jarvis.repair"),
+    ("skills I wrote myself: checks, disabling and restoring them", "jarvis.skills.custom"),
     ("acting when you don't answer, approvals, autonomy, quiet hours", "jarvis.autonomy"),
     ("doing several tasks at the same time, background tasks", "jarvis.jobs"),
     ("learning from corrections and from my own mistakes, lessons", "jarvis.lessons"),

@@ -285,7 +285,7 @@ def test_a_skill_that_fails_to_load_is_reported(ctx, cfg, tmp_path, monkeypatch)
     app = App()
     app.cfg = cfg
     status, area, text = selfcheck._my_skills(app)[0]
-    assert status == "WARN" and area == "My own skills" and "1 of 2 didn't load: broken" in text
+    assert status == "WARN" and area == "My own skills" and "1 of 2 need fixing: broken" in text
 
 
 def test_a_built_in_with_the_same_name_wins(ctx, cfg, tmp_path):

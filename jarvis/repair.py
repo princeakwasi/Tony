@@ -11,6 +11,12 @@ every known problem comes with the fix Tony can apply himself:
 
 Each repair is a small, known action (never a model inventing commands). Problems Tony can't fix himself (a rejected
 key, a sign-in, a mistake in his own code) are said plainly, with the one thing the user has to do.
+
+Blogger management: every half hour (not once a night) Tony checks the drafts in Blogger and deletes, by himself,
+empty untitled ones (left by a mis-click) and exact second copies of a draft (same title, same text), keeping one copy
+and any copy his own records use, and never anything touched in the last hour. Each deletion is written to
+~/.jarvis/logs/draft_cleaner.log. Drafts that stop reaching Blogger for a day are sent in. A Blogger call that fails
+on the way is tried once more, and a refused sign-in is renewed once before he says it needs reconnecting.
 """
 from __future__ import annotations
 
@@ -336,71 +342,148 @@ def _leftover_tabs(app, ctx) -> list[Problem]:
                     apply=apply, still=lambda: len(editors()) >= 3)]
 
 
-def _empty_drafts(app, ctx) -> list[Problem]:
-    """Empty, untitled drafts in Blogger (made when a 'New post' page was opened by mistake)."""
+DRAFT_IDLE_MINUTES = 60          # a draft touched more recently than this may be being written: never deleted
+
+
+def cleaner_log_path() -> Path:
+    """Every draft Tony deletes by himself is written here (title, id, why), so it can be checked afterwards."""
+    from jarvis.logfile import log_path
+    return log_path().parent / "draft_cleaner.log"
+
+
+def _cleaner_log(lines: list[str]) -> None:
+    try:
+        path = cleaner_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with path.open("a", encoding="utf-8") as f:
+            f.writelines(f"{stamp} {line}\n" for line in lines)
+    except OSError:
+        log.warning("couldn't write the draft cleaner log", exc_info=True)
+
+
+def _idle(it: dict, now=None) -> bool:
+    import datetime as _dt
+    ts = (it.get("updated") or it.get("published") or "").strip()
+    if not ts:
+        return True
+    try:
+        when = _dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=_dt.timezone.utc)
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    return when <= now - _dt.timedelta(minutes=DRAFT_IDLE_MINUTES)
+
+
+def _blogger_drafts(ctx) -> list[dict]:
+    """Every draft in Blogger, not just the first page (a busy blog has hundreds)."""
+    from jarvis.skills.blog import blogger_request
+    items: list[dict] = []
+    params = {"status": "draft", "view": "ADMIN", "fetchBodies": "true", "maxResults": 50}
+    for _ in range(20):
+        res = blogger_request(ctx, "GET", "/posts", params=params)
+        items += res.get("items") or []
+        if not res.get("nextPageToken"):
+            break
+        params = {**params, "pageToken": res["nextPageToken"]}
+    return items
+
+
+def _my_draft_ids(ctx) -> set[str]:
+    """Blogger ids of the drafts Tony's own records still point at (wanted: never deleted as strays)."""
     from jarvis.memory.personal import personal
+    return {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000)
+            if p.get("remote_id") and p.get("status") not in ("discarded", "replaced")}
+
+
+def _title(it: dict) -> str:
+    return re.sub(r"\s+", " ", it.get("title") or "").strip().lower()
+
+
+def _body(it: dict) -> str:
+    return re.sub(r"<[^>]+>|&nbsp;|\s+", "", it.get("content") or "")
+
+
+def _empty_ones(items: list[dict], mine: set[str]) -> list[dict]:
+    return [it for it in items if _title(it) in ("", "(untitled)", "untitled") and not _body(it)
+            and str(it.get("id")) not in mine and _idle(it)]
+
+
+def _duplicate_ones(items: list[dict], mine: set[str]) -> list[dict]:
+    """Extra copies of a draft: the SAME title and the SAME text as another draft (a save that went in twice). One
+    copy always stays (the one Tony's records point at, else the most recently edited); a copy Tony's records point at
+    is never deleted, and a group with any copy touched within the last hour is left alone (a save may be going on)."""
+    groups: dict[tuple, list[dict]] = {}
+    for it in items:
+        t, b = _title(it), _body(it)
+        if t in ("", "(untitled)", "untitled") or not b:      # empty ones are the other check's
+            continue
+        groups.setdefault((t, b), []).append(it)
+    out: list[dict] = []
+    for copies in groups.values():
+        if len(copies) < 2 or not all(_idle(it) for it in copies):
+            continue
+        keep = sorted(copies, key=lambda it: (str(it.get("id")) in mine, it.get("updated") or ""), reverse=True)[0]
+        out += [it for it in copies if it is not keep and str(it.get("id")) not in mine]
+    return out
+
+
+def _empty_drafts(app, ctx) -> list[Problem]:
+    """Stray drafts in Blogger: empty untitled ones (a 'New post' page opened by mistake) and exact second copies of
+    a draft. Checked every half hour; deleted by Tony himself (safe: nothing anyone is writing can match) and each
+    deletion written to draft_cleaner.log."""
     from jarvis.skills.blog import blog_cfg, blogger_request
     if not blog_cfg(ctx).get("blogger_blog_id"):
         return []
+    items, mine = _blogger_drafts(ctx), _my_draft_ids(ctx)
+    found_empty, found_dupes = _empty_ones(items, mine), _duplicate_ones(items, mine)
 
-    import datetime as _dt
-    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=60)   # never touch a draft being written now
-
-    def _old_enough(it: dict) -> bool:
-        ts = (it.get("updated") or it.get("published") or "").strip()
-        if not ts:
-            return True
+    def delete(found: list[dict], why: str) -> int:
+        gone, lines = 0, []
         try:
-            when = _dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        except ValueError:
-            return True
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=_dt.timezone.utc)
-        return when <= cutoff
+            for it in found:
+                blogger_request(ctx, "DELETE", f"/posts/{it['id']}")
+                gone += 1
+                lines.append(f"deleted draft {it.get('id')} ({why}): {(it.get('title') or '(untitled)')[:120]}")
+        except Exception as e:
+            lines.append(f"stopped after {gone} ({why}): {type(e).__name__}: {str(e)[:200]}")
+            _cleaner_log(lines)
+            if not gone:
+                raise
+            return gone
+        _cleaner_log(lines)
+        return gone
 
-    def drafts() -> list[dict]:
-        """Every draft in Blogger, not just the first page (a busy blog has hundreds)."""
-        items: list[dict] = []
-        params = {"status": "draft", "view": "ADMIN", "fetchBodies": "true", "maxResults": 50}
-        for _ in range(20):
-            res = blogger_request(ctx, "GET", "/posts", params=params)
-            items += res.get("items") or []
-            if not res.get("nextPageToken"):
-                break
-            params = {**params, "pageToken": res["nextPageToken"]}
-        return items
+    out: list[Problem] = []
+    if found_empty:
+        def apply_empty() -> str:
+            gone = delete(found_empty, "empty, untitled")
+            return f"deleted {gone} empty untitled draft(s) from Blogger (no title, no text, untouched for over an hour)"
 
-    def empties() -> list[dict]:
-        items = drafts()
-        mine = {str(p.get("remote_id")) for p in personal(ctx.memory).blog_posts("", limit=2000)   # Tony's own drafts
-                if p.get("remote_id") and p.get("status") not in ("discarded", "replaced")}         # (still wanted)
-        out = []
-        for it in items:
-            title = re.sub(r"\s+", " ", it.get("title") or "").strip().lower()
-            body = re.sub(r"<[^>]+>|&nbsp;|\s+", "", it.get("content") or "")
-            if title in ("", "(untitled)", "untitled") and not body and str(it.get("id")) not in mine \
-                    and _old_enough(it):
-                out.append(it)
-        return out
+        # safe=True: these are stray drafts Tony created by mistake, empty for over an hour — cleaned up and reported,
+        # not asked about every time (nothing you're writing can match: it needs no title, no text, and an hour idle).
+        out.append(Problem("blog.empty_drafts", "Blog",
+                           f"{len(found_empty)} empty, untitled draft(s) are sitting in your Blogger (left by a "
+                           "mis-click; no title and no text, idle over an hour)",
+                           fix=f"delete those {len(found_empty)} empty drafts", apply=apply_empty,
+                           still=lambda: bool(_empty_ones(_blogger_drafts(ctx), _my_draft_ids(ctx))),
+                           safe=True, quiet_days=7))
+    if found_dupes:
+        def apply_dupes() -> str:
+            gone = delete(found_dupes, "exact copy of another draft")
+            return (f"deleted {gone} duplicate draft(s) from Blogger (same title and same text as another draft; "
+                    "one copy of each kept)")
 
-    found = empties()
-    if not found:
-        return []
-
-    def apply() -> str:
-        gone = 0
-        for it in found:
-            blogger_request(ctx, "DELETE", f"/posts/{it['id']}")
-            gone += 1
-        return f"deleted {gone} empty untitled draft(s) from Blogger (no title, no text, untouched for over an hour)"
-
-    # safe=True: these are stray drafts Tony created by mistake, empty for over an hour — cleaned up and reported,
-    # not asked about every time (nothing you're writing can match: it needs no title, no text, and an hour idle).
-    return [Problem("blog.empty_drafts", "Blog",
-                    f"{len(found)} empty, untitled draft(s) are sitting in your Blogger (left by a mis-click; no title "
-                    "and no text, idle over an hour)",
-                    fix=f"delete those {len(found)} empty drafts", apply=apply, still=lambda: bool(empties()),
-                    safe=True, quiet_days=7)]
+        out.append(Problem("blog.duplicate_drafts", "Blog",
+                           f"{len(found_dupes)} draft(s) in your Blogger are exact copies of another draft (same "
+                           "title, same text)",
+                           fix=f"delete the {len(found_dupes)} extra copies, keeping one of each",
+                           apply=apply_dupes,
+                           still=lambda: bool(_duplicate_ones(_blogger_drafts(ctx), _my_draft_ids(ctx))),
+                           safe=True, quiet_days=7))
+    return out
 
 
 MISSING = re.compile(r"No module named '([A-Za-z0-9_]+)|needs? (python-docx|playwright|pillow|mss|psutil)\b|"

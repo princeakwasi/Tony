@@ -118,18 +118,22 @@ def _disk() -> list[Item]:
 def _my_skills(app) -> list[Item]:
     """The skills Tony wrote himself: one that didn't load (an update changed something it used, a missing part...)
     would otherwise just be missing without a word."""
-    from jarvis.skills.custom import COPIES_DIR, LOAD_PROBLEMS, SET_ASIDE, custom_dir
+    from jarvis.skills.custom import COPIES_DIR, LOAD_PROBLEMS, RESTORED, SET_ASIDE, SUSPECT, custom_dir
     d = custom_dir(app.cfg)
     if "(skills folder)" in LOAD_PROBLEMS:
         return [("WARN", "My own skills", LOAD_PROBLEMS["(skills folder)"])]
     files = [f for f in d.glob("*.py") if not f.name.startswith("_")] if d.is_dir() else []
     aside = (f" (I moved {len(SET_ASIDE)} stray copies of my own built-in files out of that folder into "
              f"{d / COPIES_DIR}: they were never skills of mine and can't load from there)") if SET_ASIDE else ""
+    aside += (f" (I put back {', '.join(RESTORED)}: I had disabled them for using something a skill didn't have, "
+              "and skills have it now)") if RESTORED else ""
     if not files:
         return [("OK", "My own skills", "none yet" + aside)] if aside else []
     bad = {k: v for k, v in LOAD_PROBLEMS.items() if any(f.stem == k for f in files)}
+    bad.update({k: "loaded, but will crash when run: " + v for k, v in SUSPECT.items()
+                if k not in bad and any(f.stem == k for f in files)})
     if bad:
-        return [("WARN", "My own skills", f"{len(bad)} of {len(files)} didn't load: "
+        return [("WARN", "My own skills", f"{len(bad)} of {len(files)} need fixing: "
                  + "; ".join(f"{k} ({v[:120]})" for k, v in sorted(bad.items()))
                  + ". Ask me to fix it (I rewrite it) or remove it" + aside)]
     return [("OK", "My own skills", f"{len(files)} loaded" + aside)]

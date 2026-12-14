@@ -4,6 +4,11 @@ A skill here was drafted by Jarvis and explicitly approved by the user before it
 create_skill skill). This module only loads and validates; it never writes code on its own. Each file must define
 exactly one Skill subclass. Loading arbitrary Python means it runs with the user's privileges -- the approval of the
 source is the security boundary, so validate_skill_source surfaces risky patterns for the user to see before approving.
+
+Self-repair of these skills: one that crashes because it uses something that doesn't exist is disabled (moved to
+_disabled/) instead of failing every time. At each start, a disabled one is put back by itself (once) when skills now
+have what it was missing (self.run_tool, self.config...) and nothing else is missing; its code is never rewritten
+without the user's yes. One that loads but would crash is named by the self-check, to be rewritten with create_skill.
 """
 from __future__ import annotations
 
@@ -44,6 +49,12 @@ LOAD_PROBLEMS: dict[str, str] = {}
 # copies of Tony's OWN modules found in the skills folder at the last start and moved out of the way (file names)
 SET_ASIDE: list[str] = []
 COPIES_DIR = "_builtin_copies"
+DISABLED_DIR = "_disabled"
+# self-written skills put back at the last start: Tony had disabled them for using something a skill didn't have yet
+# (self.run_tool, self.config...), and skills have it now. File names.
+RESTORED: list[str] = []
+# self-written skills that loaded but use self.<something> a skill doesn't have: {file name (no .py): the problem}
+SUSPECT: dict[str, str] = {}
 _OWN_PACKAGE = Path(__file__).resolve().parent
 _RELATIVE_IMPORT = re.compile(r"^\s*from\s+\.", re.M)
 
@@ -441,6 +452,7 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
     an update added."""
     LOAD_PROBLEMS.clear()
     SET_ASIDE.clear()
+    SUSPECT.clear()
     d = custom_dir(ctx.config)
     if not d.is_dir():
         return []
@@ -451,6 +463,10 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
         return []
     reg = getattr(ctx, "registry", None)
     builtin = {n for n, sk in (getattr(reg, "skills", None) or {}).items() if not getattr(sk, "_custom_file", "")}
+    try:
+        RESTORED[:] = restore_quarantined(d)
+    except Exception:
+        log.warning("restoring disabled skills failed", exc_info=True)
     skills = []
     for path in sorted(d.glob("*.py")):
         if path.name.startswith("_"):
@@ -475,7 +491,68 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
                                             "built-in is used). Remove this one, or rewrite it under another name")
             else:
                 skills.append(sk)
+                why = _attr_suspects(path)
+                if why:
+                    SUSPECT[path.stem] = why
     return skills
+
+
+QUARANTINE_HEAD = re.compile(r"^# auto-disabled: AttributeError: '\w+' object has no attribute '(\w+)'")
+STAMP = re.compile(r"-\d{8}-\d{6}$")
+
+
+def _skill_class(src: str) -> ast.ClassDef | None:
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return None
+    found = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
+             and any(getattr(b, "id", getattr(b, "attr", "")) == "Skill" for b in n.bases)]
+    return found[0] if len(found) == 1 else None
+
+
+def restore_quarantined(d: Path) -> list[str]:
+    """Put back self-written skills that were disabled ONLY because they used something a skill didn't have then
+    (self.run_tool, self.config...) when a skill has it now and nothing else in them is missing. The code is the
+    same code the user approved; nothing is rewritten. Each is put back once: if it breaks again it stays disabled.
+    -> the names put back."""
+    out: list[str] = []
+    box = d / DISABLED_DIR
+    if not box.is_dir():
+        return out
+    for q in sorted(box.glob("*.py")):
+        try:
+            text = q.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        head, _, src = text.partition("\n")
+        m = QUARANTINE_HEAD.match(head)
+        if not m or not (hasattr(Skill, m.group(1)) or m.group(1) in Skill.CTX_SHORTCUTS):
+            continue
+        stem = STAMP.sub("", q.stem)
+        target = d / f"{stem}.py"
+        if target.exists() or any(box.glob(f"{stem}-*.py.restored")):
+            continue
+        cls = _skill_class(src)
+        if cls is None or _self_attr_problems(cls):
+            continue
+        try:
+            target.write_text(src, encoding="utf-8")
+            q.rename(q.with_name(q.name + ".restored"))
+        except OSError:
+            log.warning("couldn't restore %s", q, exc_info=True)
+            continue
+        log.info("restored self-written skill %s (it had been disabled for using self.%s)", stem, m.group(1))
+        out.append(stem)
+    return out
+
+
+def _attr_suspects(path: Path) -> str:
+    try:
+        cls = _skill_class(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return ""
+    return "; ".join(_self_attr_problems(cls)) if cls is not None else ""
 
 
 def where_it_failed(e: BaseException, path) -> str:
