@@ -58,6 +58,35 @@ class Skill:
     def __init__(self, ctx: SkillContext):
         self.ctx = ctx
 
+    # Shortcuts a self-written skill may reach for (self.config, self.memory...): the same as self.ctx.<name>. Only
+    # used when the skill has no attribute of its own by that name, so no built-in skill is affected.
+    CTX_SHORTCUTS: ClassVar[frozenset] = frozenset({"config", "memory", "router", "registry", "ask"})
+
+    def __getattr__(self, name: str) -> Any:
+        if name in Skill.CTX_SHORTCUTS and "ctx" in self.__dict__:
+            return getattr(self.ctx, name)
+        raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
+
+    def run_tool(self, name: str, /, **args: Any) -> str:          # (positional: a tool may take a `name` argument)
+        """Run another of Tony's tools from inside a skill, e.g. self.run_tool("fix_problems", action="fix"). A tool
+        that changes things (risky) may only be run by a skill that is itself risky, so the user still approves."""
+        reg = getattr(self.ctx, "registry", None)
+        other = reg.get(name) if reg is not None else None
+        if other is None:
+            import difflib
+            names = sorted(getattr(reg, "skills", {}) or {})
+            near = difflib.get_close_matches(str(name), names, n=4, cutoff=0.5)
+            raise SkillError(f"there's no tool called '{name}'" + (f" (did you mean: {', '.join(near)}?)" if near
+                                                                    else ""))
+        if other is self or name == getattr(self, "name", None):
+            raise SkillError("a skill can't run itself")
+        if name in NOT_FROM_SKILLS:
+            raise SkillError(f"'{name}' can't be run from inside a skill")
+        if other.is_risky(args) and not getattr(self, "risky", False):
+            raise SkillError(f"'{name}' changes things, so it needs the user's approval: set risky = True on this "
+                             "skill (the user then approves each run of it)")
+        return other.run(**args)
+
     def run(self, **kwargs: Any) -> str:
         raise NotImplementedError
 
@@ -91,6 +120,10 @@ def localize_skill(skill: "Skill", name: str) -> "Skill":
         if "Jarvis" in skill.keywords:
             skill.keywords = skill.keywords.replace("Jarvis", name)
     return skill
+
+
+# tools a skill must never run for itself: writing/removing skills (a skill rewriting skills goes unreviewed)
+NOT_FROM_SKILLS = frozenset({"create_skill", "remove_custom_skill"})
 
 
 class SkillError(Exception):

@@ -306,6 +306,39 @@ def _startup_problems(tree: ast.Module) -> list[str]:
     return []
 
 
+def _self_attr_problems(cls: ast.ClassDef) -> list[str]:
+    """self.<name> that the skill never sets and a Skill doesn't have (self.run_tool once didn't exist, self.config
+    was assumed): a crash the moment that line runs. Skipped for a class with other base classes (they may add it)."""
+    if len(cls.bases) != 1:
+        return []
+    known = {n for n in dir(Skill)} | set(Skill.CTX_SHORTCUTS) | {"ctx", "_custom_file"}
+    for n in cls.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            known.add(n.name)
+        elif isinstance(n, ast.Assign):
+            known.update(t.id for t in n.targets if isinstance(t, ast.Name))
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+            known.add(n.target.id)
+    for n in ast.walk(cls):                                  # self.x = ... anywhere in the class
+        targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, (ast.AnnAssign,
+                                                                                          ast.AugAssign)) else []
+        for t in targets:
+            for e in ast.walk(t):
+                if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
+                    known.add(e.attr)
+    bad: dict[str, int] = {}
+    for n in ast.walk(cls):
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self" \
+                and isinstance(n.ctx, ast.Load) and n.attr not in known:
+            bad.setdefault(n.attr, n.lineno)
+    if not bad:
+        return []
+    return ["uses " + ", ".join(f"self.{a} (line {ln})" for a, ln in list(bad.items())[:6]) + ", which a skill "
+            "doesn't have (a crash when that line runs). Tony's services are self.ctx.config, self.ctx.memory and "
+            "self.ctx.router (self.config etc. work too); to use another of Tony's tools call "
+            "self.run_tool(\"tool_name\", arg=value), e.g. self.run_tool(\"fix_problems\", action=\"fix\")"]
+
+
 def validate_skill_source(src: str) -> dict:
     """Structural check. Returns {ok, errors, warnings, name}. Warnings are things the user should see, not blockers."""
     out: dict = {"ok": False, "errors": [], "warnings": [], "name": None}
@@ -360,6 +393,7 @@ def validate_skill_source(src: str) -> dict:
     except (ValueError, SchemaError, TypeError, SyntaxError) as e:
         params = None
         out["errors"].append(f"parameters is not a valid JSON Schema: {str(e)[:120]}")
+    out["errors"] += _self_attr_problems(cls)
     if run is not None:
         if isinstance(params, dict):
             out["errors"] += _signature_problems(run, params)

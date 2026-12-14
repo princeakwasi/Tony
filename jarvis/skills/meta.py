@@ -145,6 +145,10 @@ class CreateSkill(Skill):
                 "NOT installed), kit.key(\"NAME_API_KEY\", \"what it's for\") for any key or password (asks the user "
                 "privately, saves it; NEVER write a key into the code), kit.load(self, default)/kit.save(self, data) "
                 "to keep data between runs, kit.tell(text) for progress, kit.ask(question, options) to ask the user. "
+                "Tony's services: self.ctx.config, self.ctx.memory, self.ctx.router (nothing else on self unless "
+                "you set it). To use one of Tony's existing tools, call self.run_tool(\"tool_name\", arg=value) "
+                "and don't rewrite it: e.g. empty Blogger drafts are already deleted by fix_problems "
+                "(self.run_tool(\"fix_problems\", action=\"fix\")), and mixed drafts are fixed by blog_fix_drafts. "
                 "Set risky = True if it sends, posts, buys, deletes or changes anything outside Tony (it then asks "
                 "before each run).")},
             "replace": {"type": "boolean", "description": (
