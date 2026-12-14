@@ -117,6 +117,7 @@ class Runtime:
         except Exception:
             log.exception("couldn't listen for Google sign-ins")
         self._start_daily_drafts()
+        self._start_blog_report()
 
     def _reminder_fired(self, r: dict) -> None:
         """A reminder is due: tell the user everywhere, and ring them on Telegram if it was marked 'call me'."""
@@ -343,6 +344,22 @@ class Runtime:
         self._watch_tick = tick
         threading.Thread(target=loop, daemon=True, name="page-watch").start()
         self._stoppers.append(stop.set)
+
+    def _start_blog_report(self) -> None:
+        """The daily Blogger report (jarvis.blog_report), every evening at blog.daily_report_time."""
+        from jarvis import blog_report
+        st = blog_report.settings(self.app.cfg)
+        if not st["on"]:
+            return
+
+        def run() -> None:
+            from jarvis.skills.base import SkillContext
+            ctx = SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            blog_report.daily(ctx, lambda m: self.say(m, alert=False, remember=True))
+
+        job = DailyJob(st["time"], run, "~/.jarvis/blog_report_last")
+        job.start()
+        self._stoppers.append(job.stop)
 
     def _start_daily_drafts(self, interval: float = 60) -> None:
         """The user's standing order: N trending news drafts every day, spread over the day (jarvis.daily_drafts).

@@ -67,9 +67,13 @@ class Skill:
             return getattr(self.ctx, name)
         raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
-    def run_tool(self, name: str, /, **args: Any) -> str:          # (positional: a tool may take a `name` argument)
-        """Run another of Tony's tools from inside a skill, e.g. self.run_tool("fix_problems", action="fix"). A tool
-        that changes things (risky) may only be run by a skill that is itself risky, so the user still approves."""
+    def run_tool(self, name: str, arguments: dict | None = None, /, **args: Any) -> str:   # positional: a tool may
+        """Run another of Tony's tools from inside a skill, e.g. self.run_tool("fix_problems", action="fix") (the
+        arguments may also come as one dict: self.run_tool("fix_problems", {"action": "fix"})). A tool that changes
+        things (risky) may only be run by a skill that is itself risky, so the user still approves."""
+        if arguments is not None and not isinstance(arguments, dict):            # take `name`/`arguments` itself
+            raise SkillError("run_tool takes the tool's name, then its arguments as name=value (or one dict)")
+        args = {**(arguments or {}), **args}
         reg = getattr(self.ctx, "registry", None)
         other = reg.get(name) if reg is not None else None
         if other is None:

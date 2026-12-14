@@ -1463,8 +1463,8 @@ class BlogQueueStatus(Skill):
     description = ("Tony's own pace for putting drafts into Blogger (how many per day, how far apart), how many went in "
                    "the last 24 hours and when the next goes. Use for questions about the limit or the pace.")
     keywords = "blogger limit drafts per day pace queue sync daily limit when next how fast"
-    direct = (rf"\b({LIMIT_WORDS}|when.*next)\b.*\b(drafts?|blogger)\b"
-              rf"|\b(drafts?|blogger)\b.*\b({LIMIT_WORDS})\b")
+    direct = (rf"^(?!.*\breport\b)(.*\b({LIMIT_WORDS}|when.*next)\b.*\b(drafts?|blogger)\b"     # 'daily Blogger
+              rf"|.*\b(drafts?|blogger)\b.*\b({LIMIT_WORDS})\b)")                          # report': not this
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
@@ -1632,6 +1632,53 @@ class BlogDailyDrafts(Skill):
         from jarvis import daily_drafts
         changed = daily_drafts.save(self.ctx, per_day=per_day, hours=hours, on=on)
         return daily_drafts.status_text(self.ctx, changed)
+
+
+class BlogDailyReport(Skill):
+    name = "blog_daily_report"
+    description = ("The DAILY BLOGGER REPORT, read from Blogger itself (no browser): drafts in Blogger and still on "
+                   "this computer, posts published today / this week / in total, views today, yesterday, 7 and 30 "
+                   "days, what the draft cleaner deleted, today's news drafts, and an Errors list for any part that "
+                   "couldn't be read. Made by itself every evening and saved to Documents/Tony Reports/"
+                   "blogger_report.txt (one copy per day in Tony Reports/Blogger); run it to make one now. Use for "
+                   "'Blogger report', 'daily report', 'report on drafts, published posts and views'.")
+    keywords = "daily blogger report summary drafts published posts views today report file overview status every day"
+    triggers = r"\b(daily|blogger|blog)\b.{0,30}\breport\b|\breport\b.{0,40}\b(drafts?|published|views?)\b"
+    direct = r"\b(daily|today'?s|evening)\s+(blogger|blog)\s+report\b"
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis import blog_report
+        rep = blog_report.make(self.ctx)
+        st = blog_report.settings(self.ctx.config)
+        where = (f"Saved to {rep['path']}." if rep.get("path") else
+                 f"(I couldn't save the file: {rep.get('save_error')}.)")
+        auto = (f" I make this by myself every day at {st['time']}." if st["on"] else
+                " (The automatic evening report is off: blog.daily_report.)")
+        return rep["text"] + "\n\n" + where + auto
+
+
+class CleanBloggerDrafts(Skill):
+    name = "clean_blogger_drafts"
+    description = ("The AUTO DRAFT CLEANER: deletes stray drafts from Blogger, i.e. empty untitled ones and exact "
+                   "duplicates (same title and same text; one copy of each kept, plus every copy Tony's own records "
+                   "use, and nothing touched in the last hour). It already runs BY ITSELF every half hour, day and "
+                   "night, as part of self-repair; this runs it now and says what it deleted lately (each deletion "
+                   "is logged in ~/.jarvis/logs/draft_cleaner.log). Never deletes a draft with real text unless it is "
+                   "an exact copy.")
+    keywords = ("clean drafts delete empty drafts duplicate drafts cleaner tidy blogger untitled drafts auto draft "
+                "cleaner remove duplicates")
+    triggers = (r"\b(clean|tidy|delete|remove|clear)\b.{0,40}\b(empty|duplicate|untitled|stray)\b.{0,20}\bdrafts?\b"
+                r"|\bdraft cleaner\b")
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from jarvis import blog_report, repair
+        if not blog_cfg(self.ctx).get("blogger_blog_id"):
+            raise SkillError("I don't know which blog is yours yet: set blog.blogger_blog_id first")
+        did = repair.clean_drafts_now(self.ctx)
+        rec = blog_report.cleaner_record()
+        return (did + " " + blog_report.cleaner_line(rec) + " Log: " + str(repair.cleaner_log_path()))
 
 
 class BlogPlanRecall(Skill):

@@ -486,6 +486,21 @@ def _empty_drafts(app, ctx) -> list[Problem]:
     return out
 
 
+def clean_drafts_now(ctx) -> str:
+    """The draft cleaner on demand (clean_blogger_drafts): the same rules as the half-hourly pass. -> what it did."""
+    done, failed = [], []
+    for p in _empty_drafts(None, ctx):
+        try:
+            done.append(p.apply())
+        except Exception as e:
+            failed.append(f"{p.id.split('.')[-1].replace('_', ' ')}: {type(e).__name__}: {str(e)[:200]}")
+    if not done and not failed:
+        return "No empty or duplicate drafts in Blogger right now: nothing to delete."
+    did = "; ".join(done)
+    return (did[:1].upper() + did[1:] + "." if done else "") + (
+        (" " if done else "") + "Couldn't delete: " + "; ".join(failed) + "." if failed else "")
+
+
 MISSING = re.compile(r"No module named '([A-Za-z0-9_]+)|needs? (python-docx|playwright|pillow|mss|psutil)\b|"
                      r"pip install ([A-Za-z0-9_\-]+)", re.I)
 LOST_BROWSER = re.compile(r"browser connection broke|browser has been disconnected|Target (page, context or browser )?"

@@ -229,4 +229,6 @@ def prompt_line(cfg: dict | None, memory) -> str:
         made = 0
     return (f"\nStanding order (saved, carried out automatically; manage it with blog_daily_drafts): every day I "
             f"draft {s['count']} trending news stories between {s['hours']} into the Blogger folder and Blogger; "
-            f"{made} written today so far.")
+            f"{made} written today so far. Also automatic: the draft cleaner (clean_blogger_drafts) deletes empty and "
+            f"duplicate drafts from Blogger every half hour, and the daily Blogger report (blog_daily_report) is made "
+            f"every evening.")
