@@ -633,8 +633,6 @@ def prompt_line(cfg: dict | None) -> str:
         off = disabled_skills(d)
     except Exception:
         return ""
-    if not files and not off:
-        return ""
     parts = ["\nMy self-written skills: they already have self.run_tool(\"tool\", arg=value) (also self.ctx.run_tool "
              "and kit.run_tool) and self.config/self.memory, so nothing needs adding for those; for a skill's real "
              "state use list_custom_skills, never an old memory."]

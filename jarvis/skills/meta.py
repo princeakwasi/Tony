@@ -405,6 +405,59 @@ class ListCustomSkills(Skill):
         return "Self-written skills:\n" + "\n".join(lines) + tail + back + gone
 
 
+class SkillToolkit(Skill):
+    name = "skill_toolkit"
+    description = ("Whether the skills Tony writes for himself have run_tool, config and the rest, CHECKED LIVE in the "
+                   "code running now, with the version running and the state of each self-written skill. run_tool is "
+                   "NOT a tool in Tony's tool list: it's what a self-written skill calls inside its code "
+                   "(self.run_tool(\"fix_problems\", action=\"fix\")). Use for any question about run_tool or about "
+                   "what self-written skills can use.")
+    keywords = "run_tool run tool config self.config kit attribute skill code missing see self written skills can use"
+    triggers = r"\brun[_ ]?tool\b|\bself\.(config|ctx)\b"
+    direct = r"\brun[_ ]?tools?\b"
+    parameters = {"type": "object", "properties": {}}
+
+    def run(self) -> str:
+        from . import base, kit
+        from .custom import RESTORED, SUSPECT, custom_dir, disabled_skills
+
+        def mark(ok: bool) -> str:
+            return "✅" if ok else "❌ MISSING"
+        checks = [("self.run_tool(\"tool\", arg=value)", hasattr(Skill, "run_tool")),
+                  ("self.ctx.run_tool(...)", hasattr(SkillContext, "run_tool")),
+                  ("kit.run_tool(...)", hasattr(kit, "run_tool")),
+                  ("from jarvis.skills.base import run_tool", hasattr(base, "run_tool")),
+                  ("self.config / self.memory / self.router", {"config", "memory", "router"} <= set(Skill.CTX_SHORTCUTS))]
+        lines = [f"{mark(ok)} {what}" for what, ok in checks]
+        version = ""
+        try:
+            from jarvis import updater
+            root = updater.repo_root()
+            watcher = getattr(getattr(self.ctx, "app", None), "update_watcher", None)
+            running = getattr(watcher, "running", "") or (updater.head(root) if root else "")
+            if running:
+                version = f"Version running now: {running[:7]} ({updater.subject(root, running)})."
+        except Exception:
+            pass
+        d = custom_dir(self.ctx.config or {})
+        files = sorted(f.stem for f in d.glob("*.py") if not f.name.startswith("_")) if d.is_dir() else []
+        off = disabled_skills(d) if d.is_dir() else {}
+        state = [f"My self-written skills: {', '.join(files) if files else 'none installed'}."]
+        if RESTORED:
+            state.append(f"Put back at this start (working again): {', '.join(RESTORED)}.")
+        if SUSPECT:
+            state.append("Will crash when run: " + "; ".join(f"{k} ({v[:120]})" for k, v in SUSPECT.items()) + ".")
+        if off:
+            state.append("Disabled after crashing: " + "; ".join(f"{k} ({v[:120]})" for k, v in off.items())
+                         + ". If one is still needed I rewrite it with create_skill.")
+        ok = all(o for _, o in checks)
+        head = ("Yes: run_tool is there, checked just now in the code I'm running. It isn't one of my tools, so it "
+                "doesn't appear in my tool list: it's what the skills I write call inside their own code, e.g. "
+                "self.run_tool(\"fix_problems\", action=\"fix\"). Nothing needs adding." if ok else
+                "Some of it is missing in the code I'm running: I need updating (say 'update yourself').")
+        return "\n".join([head] + lines + ([version] if version else []) + state)
+
+
 class RemoveCustomSkill(Skill):
     name = "remove_custom_skill"
     description = "Remove a self-written skill by name (unregisters it; a copy of its code is kept in _history)."

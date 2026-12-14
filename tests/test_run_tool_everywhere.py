@@ -155,4 +155,24 @@ def test_the_real_state_is_in_tonys_context_and_listing(tmp_path, ctx):
     listing = ListCustomSkills(SimpleNamespace(config=ctx.config, registry=None)).run()
     assert "- blog_issue_fixer  (" in listing and "Put back at this start" in listing
     assert "- old_one: NameError: name 'requests' is not defined" in listing
-    assert prompt_line({"self_extend": {"dir": str(tmp_path / "none")}}) == ""
+    empty = prompt_line({"self_extend": {"dir": str(tmp_path / "none")}})   # said even with none installed
+    assert "already have self.run_tool" in empty and "Disabled" not in empty
+
+
+def test_asking_about_run_tool_gets_the_live_check(ctx):
+    import re
+
+    from jarvis.skills import SkillRegistry
+    from jarvis.skills.meta import SkillToolkit
+
+    class NoEmbed:
+        def embed(self, xs):
+            return []
+    reg = SkillRegistry.discover(SkillContext(config={}, memory=None, router=None), NoEmbed())
+    for text in ("Have you added run_tool configuration", "Tony can't see run_tool", "is run tool there?"):
+        hits = [s.name for s in reg.skills.values()
+                if getattr(s, "direct", "") and not s.is_risky({}) and re.search(s.direct, text, re.I)]
+        assert hits == ["skill_toolkit"], (text, hits)
+    out = SkillToolkit(ctx).run()
+    assert out.startswith("Yes: run_tool is there, checked just now") and "doesn't appear in my tool list" in out
+    assert out.count("✅") == 5 and "MISSING" not in out
