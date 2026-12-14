@@ -911,16 +911,16 @@ class BlogDraftBatch(Skill):
     parameters = {
         "type": "object",
         "properties": {
-            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 12,
+            "topics": {"type": "array", "items": {"type": "string"}, "maxItems": 20,
                        "description": "story titles to draft, one post each"},
-            "count": {"type": "integer", "minimum": 1, "maximum": 12, "default": 3,
+            "count": {"type": "integer", "minimum": 1, "maximum": 20, "default": 3,
                       "description": "when no topics are given: how many trending stories to draft"},
             "focus": {"type": "string", "enum": ["news", "entertainment"]},
         },
     }
 
     def run(self, topics: list[str] | None = None, count: int = 3, focus: str = "") -> str:
-        wanted = [t.strip() for t in (topics or []) if t and t.strip()][:5]
+        wanted = [t.strip() for t in (topics or []) if t and t.strip()][:20]
         auto = not wanted
         if auto:  # spares, in case a story has no readable sources
             region = blog_cfg(self.ctx).get("region", "both")
@@ -1264,13 +1264,26 @@ def _save_log(ctx) -> list[float]:
         return []
 
 
+def save_cap(ctx) -> int:
+    """Drafts that may go into Blogger per 24h: the safety setting, raised to the user's own daily drafting order
+    (20 news drafts a day must all reach Blogger, still spaced out)."""
+    b = blog_cfg(ctx)
+    try:
+        cap = int(b.get("blogger_saves_per_day", 12))
+    except (TypeError, ValueError):
+        cap = 12
+    from jarvis import daily_drafts
+    s = daily_drafts.settings(getattr(ctx, "config", None))
+    return max(cap, s["count"]) if s["on"] and cap else cap
+
+
 def pace_blogger_saves(ctx, now=None, sleep=None) -> None:
     """Google flags a new blog that gets many posts quickly ("Verify your info", then 403 for every app). Keep to
     blog.blogger_saves_per_day per 24h and blog.blogger_save_spacing_seconds between saves."""
     now, sleep = now or time.time, sleep or time.sleep
     if not getattr(ctx, "memory", None):
         return
-    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 12))
+    cap = save_cap(ctx)
     gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
     log_ = [t for t in _save_log(ctx) if t > now() - 86400]
     if cap and len(log_) >= cap:
@@ -1288,7 +1301,7 @@ def next_save_in(ctx, now=None) -> float:
     now = now or time.time
     if not getattr(ctx, "memory", None):
         return 0.0
-    cap = int(blog_cfg(ctx).get("blogger_saves_per_day", 12))
+    cap = save_cap(ctx)
     gap = float(blog_cfg(ctx).get("blogger_save_spacing_seconds", 120))
     log_ = [t for t in _save_log(ctx) if t > now() - 86400]
     wait = 0.0
@@ -1345,7 +1358,7 @@ def sync_schedule_text(ctx) -> str:
     left = len(local_only_drafts(ctx))
     if not left:
         return "Every draft is already in Blogger."
-    cap, gap = int(b.get("blogger_saves_per_day", 12)), float(b.get("blogger_save_spacing_seconds", 120))
+    cap, gap = save_cap(ctx), float(b.get("blogger_save_spacing_seconds", 120))
     wait = next_save_in(ctx)
     when = "now" if wait <= 0 else (f"in about {wait / 60:.0f} minutes" if wait < 5400 else f"in about {wait / 3600:.1f} hours")
     auto = b.get("auto_sync", True)
@@ -1394,7 +1407,7 @@ def blog_counts_text(ctx) -> str:
 def blog_queue_status(ctx) -> str:
     """The truth about sending drafts to Blogger: the limit (Tony's own setting), what's been sent, what's waiting."""
     b = blog_cfg(ctx)
-    cap, gap = int(b.get("blogger_saves_per_day", 12)), float(b.get("blogger_save_spacing_seconds", 1200))
+    cap, gap = save_cap(ctx), float(b.get("blogger_save_spacing_seconds", 1200))
     sent = len([t for t in _save_log(ctx) if t > time.time() - 86400])
     head = (f"My pace for putting drafts into Blogger is MY OWN safety setting (Blogger has no 5-a-day rule): {cap} "
             f"drafts per 24 hours, at least {gap / 60:.0f} minutes apart, so Google never sees a burst. "
@@ -1571,6 +1584,30 @@ RECALL_DIRECT = (r"(?s)^(?!.*\b(don'?t forget to|remember to|please remember|mak
                  r".*(\b(forg[eo]t\w*|don'?t remember|didn'?t remember|not remember\w*|can'?t remember|never remember\w*)\b"
                  r"|\bwhat about (what we|the (publishing )?(plan|schedule))\b|\bwe (had|have|made|agreed( on)?) a (plan|schedule)\b"
                  r"|\bwhat we (said|agreed|discussed)\b)")
+
+
+class BlogDailyDrafts(Skill):
+    name = "blog_daily_drafts"
+    description = ("The user's STANDING ORDER to fetch the trending news and write N separate blog drafts EVERY DAY "
+                   "(each saved in the Blogger folder and copied into Blogger as a private draft; nothing is "
+                   "published), so there are always drafts to publish. Saved for real and carried out by itself, "
+                   "spread over the day. Use it whenever the user says to do this daily (e.g. 'fetch 20 trending news "
+                   "every day, save them in the Blogger folder and sync them as drafts'), to change how many or the "
+                   "hours, to pause it, or to ask how today's drafting is going. Never only promise it: save it here.")
+    keywords = ("every day daily each day trending news drafts sync blogger folder standing order fetch news per day "
+                "how many drafts today twenty 20 always have drafts")
+    triggers = (r"\b(every ?day|daily|each day|per day|a day)\b.{0,80}\b(news|drafts?|trending|sync)\b"
+                r"|\b(news|drafts?|trending|sync)\b.{0,80}\b(every ?day|daily|each day|per day|a day)\b")
+    parameters = {"type": "object", "properties": {
+        "per_day": {"type": "integer", "minimum": 1, "maximum": 30,
+                    "description": "how many news drafts to write every day (what the user said, e.g. 20)"},
+        "hours": {"type": "string", "description": "spread them between these hours, e.g. '06:00-21:00'; empty = keep"},
+        "on": {"type": "boolean", "description": "false = pause the daily drafting, true = switch it back on"}}}
+
+    def run(self, per_day: int | None = None, hours: str = "", on: bool | None = None) -> str:
+        from jarvis import daily_drafts
+        changed = daily_drafts.save(self.ctx, per_day=per_day, hours=hours, on=on)
+        return daily_drafts.status_text(self.ctx, changed)
 
 
 class BlogPlanRecall(Skill):
@@ -1871,7 +1908,8 @@ class BlogPublish(Skill):
         self.notes_ = []
         posts = self._targets(draft_id, draft_ids, count)
         if not posts:
-            raise SkillError("there are no drafts waiting to be published")
+            raise SkillError("there are no drafts waiting to be published. Don't stop at telling the user: write "
+                             "one now from today's trending news (blog_draft_batch with count=1), then publish it")
         redone: list[str] = []
         if len(posts) == 1:
             p = posts[0]

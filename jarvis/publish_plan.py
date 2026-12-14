@@ -299,6 +299,19 @@ def next_draft(memory, plan: dict) -> dict | None:
     return None
 
 
+def _draft_now(app) -> str:
+    """No draft left at a publishing slot: write one from the trending news now. -> why not ('' when one was made)."""
+    if getattr(app, "router", None) is None:
+        return "my AI isn't available"
+    try:
+        from jarvis import daily_drafts
+        from jarvis.skills.base import SkillContext
+        got = daily_drafts.draft_one(SkillContext(config=app.cfg, memory=app.memory, router=app.router))
+    except Exception as e:
+        return str(e)[:160]
+    return "" if got["ok"] else got["why"]
+
+
 def note_skipped(memory, draft_id: int) -> None:
     plan = get_plan(memory)
     if plan:
@@ -331,9 +344,13 @@ def run_slot(app, say, outputs, now: dt.datetime | None = None) -> str | None:
     current = get_plan(app.memory)
     nxt = _when(dt.datetime.fromisoformat(current["next_at"]), now)
     p = next_draft(app.memory, plan)
+    why = ""
+    if p is None:                                  # none left: write one from today's trending news, right now
+        why = _draft_now(app)
+        p = next_draft(app.memory, plan)
     if p is None:
-        msg = (f"🗓 Publishing plan: it's time for the next post, but there are no drafts waiting to publish. "
-               f"I'll check again {nxt}.")
+        msg = (f"🗓 Publishing plan: it's time for the next post, but there are no drafts waiting to publish, and I "
+               f"couldn't write one just now ({why}). I'll try again {nxt}.")
         say(msg)
         return msg
     if plan.get("mode") == "auto":

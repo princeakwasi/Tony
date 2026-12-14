@@ -626,7 +626,7 @@ def test_drafting_uses_writer_role_when_configured(ctx, monkeypatch):
 
 
 def test_blogger_saves_are_paced_and_capped(ctx):
-    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=2, blogger_save_spacing_seconds=120)
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=2, blogger_save_spacing_seconds=120, daily_drafts=False)
     t = [1_000_000.0]
     slept = []
     now = lambda: t[0]
@@ -704,7 +704,7 @@ def test_drafts_drip_into_blogger_by_themselves(ctx, signed_in, monkeypatch):
         pd.add_blog_draft(topic=str(i), title=f"Story {i}", html="<p>x</p>", social="", warnings="")
     clock = {"t": 1_000_000.0}
     monkeypatch.setattr(blog.time, "time", lambda: clock["t"])
-    ctx.config.setdefault("blog", {}).update(blogger_blog_id="1", blogger_saves_per_day=2, blogger_save_spacing_seconds=1200)
+    ctx.config.setdefault("blog", {}).update(blogger_blog_id="1", blogger_saves_per_day=2, blogger_save_spacing_seconds=1200, daily_drafts=False)
     sent = []
     monkeypatch.setattr(blog, "_api_save_draft", lambda ctx, title, html, labels: sent.append(title) or f"id-{title}")
 
@@ -732,7 +732,7 @@ def test_drafts_drip_into_blogger_by_themselves(ctx, signed_in, monkeypatch):
 
 def test_draft_limit_questions_get_the_truth_not_the_model(ctx, signed_in):
     import re
-    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=12, blogger_save_spacing_seconds=1200)
+    ctx.config.setdefault("blog", {}).update(blogger_saves_per_day=12, blogger_save_spacing_seconds=1200, daily_drafts=False)
     out = blog.BlogQueueStatus(ctx).run()
     assert "no 5-a-day rule" in out and "12 drafts per 24 hours" in out and "MY OWN safety setting" in out
     for q in ("why can you only send 5 drafts a day to blogger?", "what's the blogger limit"):

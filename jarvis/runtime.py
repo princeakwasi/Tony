@@ -3,7 +3,6 @@ and the daily blog job. Messages fan out to all attached outputs (terminal, Tele
 from __future__ import annotations
 
 import logging
-import re
 from typing import Protocol
 
 from jarvis.proactive import ProactiveLoop
@@ -117,11 +116,7 @@ class Runtime:
             google_auth._listeners[:] = [lambda _m: self.say(connected_message(self.app.cfg), alert=True)]
         except Exception:
             log.exception("couldn't listen for Google sign-ins")
-        blog_at = self.app.cfg.get("blog", {}).get("daily_draft_time")
-        if blog_at:
-            job = DailyJob(blog_at, self._blog_job, "~/.jarvis/blog_daily_last")
-            job.start()
-            self._stoppers.append(job.stop)
+        self._start_daily_drafts()
 
     def _reminder_fired(self, r: dict) -> None:
         """A reminder is due: tell the user everywhere, and ring them on Telegram if it was marked 'call me'."""
@@ -349,20 +344,29 @@ class Runtime:
         threading.Thread(target=loop, daemon=True, name="page-watch").start()
         self._stoppers.append(stop.set)
 
-    def _blog_job(self) -> None:
-        from jarvis.blog_daily import run_daily
-        from jarvis.skills.base import SkillContext
+    def _start_daily_drafts(self, interval: float = 60) -> None:
+        """The user's standing order: N trending news drafts every day, spread over the day (jarvis.daily_drafts).
+        Its settings are read at every tick, so a change made in chat counts at once."""
+        import threading
 
-        results = run_daily(SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router), notify=lambda t, m: None)
-        ids = [int(i) for r in results for i in re.findall(r"^Draft #(\d+)", r)]
-        if not ids:
-            self.say("📰 Daily blog: " + (" | ".join(results) or "no draft today"), alert=True, remember=False)
-        for pid in ids:
-            for o in self.outputs:
+        stop = threading.Event()
+
+        def tick() -> None:
+            from jarvis import daily_drafts
+            from jarvis.skills.base import SkillContext
+            ctx = SkillContext(config=self.app.cfg, memory=self.app.memory, router=self.app.router)
+            daily_drafts.tick(ctx, say=lambda m: self.say(m, alert=False, remember=True))
+
+        def loop() -> None:
+            while not stop.wait(interval):
                 try:
-                    o.blog_draft(pid)
+                    tick()
                 except Exception:
-                    log.exception("blog draft delivery failed")
+                    log.exception("daily news drafts failed")
+
+        self._daily_drafts_tick = tick
+        threading.Thread(target=loop, daemon=True, name="daily-drafts").start()
+        self._stoppers.append(stop.set)
 
     def stop(self) -> None:
         for s in self._stoppers:
