@@ -73,6 +73,11 @@ class Proactive:
             plan += drafts_line(self.cfg, self.memory)
         except Exception:
             pass
+        try:
+            from jarvis.skills.custom import prompt_line as skills_line
+            plan += skills_line(self.cfg)
+        except Exception:
+            pass
         return (("\nThe user's schedule (use it naturally: connect requests to it, notice clashes, ask about progress "
                  "on near deadlines when relevant, but don't recite it unprompted):\n" + "\n".join(lines))
                 if lines else "") + plan

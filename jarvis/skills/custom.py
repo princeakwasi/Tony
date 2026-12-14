@@ -404,7 +404,7 @@ def validate_skill_source(src: str) -> dict:
     except (ValueError, SchemaError, TypeError, SyntaxError) as e:
         params = None
         out["errors"].append(f"parameters is not a valid JSON Schema: {str(e)[:120]}")
-    out["errors"] += _self_attr_problems(cls)
+    out["errors"] += _self_attr_problems(cls) + _ctx_kit_problems(tree)
     if run is not None:
         if isinstance(params, dict):
             out["errors"] += _signature_problems(run, params)
@@ -497,8 +497,11 @@ def load_custom_skills(ctx: SkillContext) -> list[Skill]:
     return skills
 
 
-QUARANTINE_HEAD = re.compile(r"^# auto-disabled: AttributeError: '\w+' object has no attribute '(\w+)'")
+QUARANTINE_HEAD = re.compile(r"^# auto-disabled: (?:AttributeError: (?:module '(?P<mod>[\w.]+)'|'(?P<cls>\w+)'(?: object)?)"
+                             r" has no attribute '(?P<attr>\w+)'|ImportError: cannot import name '(?P<name>\w+)' from "
+                             r"'(?P<frm>[\w.]+)')")
 STAMP = re.compile(r"-\d{8}-\d{6}$")
+RESTORE_VERSION = 2          # raised when skills gain more of what self-written ones reach for: each gets another try
 
 
 def _skill_class(src: str) -> ast.ClassDef | None:
@@ -511,11 +514,67 @@ def _skill_class(src: str) -> ast.ClassDef | None:
     return found[0] if len(found) == 1 else None
 
 
+def _ctx_has(attr: str) -> bool:
+    return attr in getattr(SkillContext, "__dataclass_fields__", {}) or hasattr(SkillContext, attr)
+
+
+def _module_has(mod: str, attr: str) -> bool:
+    if not mod.startswith("jarvis."):              # only Tony's own modules are looked into
+        return False
+    try:
+        return hasattr(importlib.import_module(mod), attr)
+    except Exception:
+        return False
+
+
+def _now_there(m: re.Match) -> str:
+    """The thing a disabled skill was missing, if Tony has it now ('' if not)."""
+    if m.group("name"):
+        return m.group("name") if _module_has(m.group("frm"), m.group("name")) else ""
+    attr = m.group("attr")
+    if m.group("mod"):
+        return attr if _module_has(m.group("mod"), attr) else ""
+    if m.group("cls") == "SkillContext":
+        return attr if _ctx_has(attr) else ""
+    return attr if hasattr(Skill, attr) or attr in Skill.CTX_SHORTCUTS else ""
+
+
+def _ctx_kit_problems(tree: ast.AST) -> list[str]:
+    """self.ctx.<x> that a SkillContext doesn't have, and kit.<x> that kit doesn't have: a crash when that line runs."""
+    from . import kit as _kit
+    uses_kit = any(isinstance(n, ast.ImportFrom) and any(a.name == "kit" and (a.asname in (None, "kit"))
+                                                         for a in n.names) for n in ast.walk(tree))
+    bad: dict[str, int] = {}
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)):
+            continue
+        v = n.value
+        if isinstance(v, ast.Attribute) and v.attr == "ctx" and isinstance(v.value, ast.Name) and v.value.id == "self" \
+                and not _ctx_has(n.attr):
+            bad.setdefault(f"self.ctx.{n.attr}", n.lineno)
+        elif uses_kit and isinstance(v, ast.Name) and v.id == "kit" and not hasattr(_kit, n.attr):
+            bad.setdefault(f"kit.{n.attr}", n.lineno)
+    if not bad:
+        return []
+    return ["uses " + ", ".join(f"{a} (line {ln})" for a, ln in list(bad.items())[:6]) + ", which doesn't exist (a "
+            "crash when that line runs). self.ctx has config, memory, router, ask, registry and run_tool; kit has "
+            + ", ".join(sorted(n for n in dir(_kit) if not n.startswith("_")
+                               and inspect.isfunction(getattr(_kit, n))
+                               and getattr(_kit, n).__module__ in (_kit.__name__, Skill.__module__)))]
+
+
+def _static_problems(src: str) -> list[str]:
+    cls = _skill_class(src)
+    if cls is None:
+        return ["no single Skill class"]
+    return _self_attr_problems(cls) + _ctx_kit_problems(ast.parse(src))
+
+
 def restore_quarantined(d: Path) -> list[str]:
-    """Put back self-written skills that were disabled ONLY because they used something a skill didn't have then
-    (self.run_tool, self.config...) when a skill has it now and nothing else in them is missing. The code is the
-    same code the user approved; nothing is rewritten. Each is put back once: if it breaks again it stays disabled.
-    -> the names put back."""
+    """Put back self-written skills that were disabled ONLY because they used something Tony didn't have then
+    (self.run_tool, self.config, self.ctx.run_tool, kit.run_tool...) when he has it now and nothing else in them is
+    missing. The code is the same code the user approved; nothing is rewritten. Each is put back once per
+    RESTORE_VERSION: if it breaks again it stays disabled. -> the names put back."""
     out: list[str] = []
     box = d / DISABLED_DIR
     if not box.is_dir():
@@ -527,24 +586,67 @@ def restore_quarantined(d: Path) -> list[str]:
             continue
         head, _, src = text.partition("\n")
         m = QUARANTINE_HEAD.match(head)
-        if not m or not (hasattr(Skill, m.group(1)) or m.group(1) in Skill.CTX_SHORTCUTS):
+        found = _now_there(m) if m else ""
+        if not found:
             continue
         stem = STAMP.sub("", q.stem)
         target = d / f"{stem}.py"
-        if target.exists() or any(box.glob(f"{stem}-*.py.restored")):
+        if target.exists() or any(box.glob(f"{stem}-*.py.restored{RESTORE_VERSION}")):
             continue
-        cls = _skill_class(src)
-        if cls is None or _self_attr_problems(cls):
+        if _static_problems(src):
             continue
         try:
             target.write_text(src, encoding="utf-8")
-            q.rename(q.with_name(q.name + ".restored"))
+            q.rename(q.with_name(q.name + f".restored{RESTORE_VERSION}"))
         except OSError:
             log.warning("couldn't restore %s", q, exc_info=True)
             continue
-        log.info("restored self-written skill %s (it had been disabled for using self.%s)", stem, m.group(1))
+        log.info("restored self-written skill %s (it had been disabled for using %s)", stem, found)
         out.append(stem)
     return out
+
+
+def disabled_skills(d: Path) -> dict[str, str]:
+    """Self-written skills that are disabled now (not put back): {name: why}, the newest reason for each."""
+    out: dict[str, str] = {}
+    box = d / DISABLED_DIR
+    if not box.is_dir():
+        return out
+    for q in sorted(box.glob("*.py")):
+        stem = STAMP.sub("", q.stem)
+        if (d / f"{stem}.py").exists():
+            continue
+        try:
+            head = q.read_text(encoding="utf-8", errors="replace").partition("\n")[0]
+        except OSError:
+            continue
+        out[stem] = head.removeprefix("# auto-disabled:").strip()[:200] or "disabled"
+    return out
+
+
+def prompt_line(cfg: dict | None) -> str:
+    """For the model's context: the real state of Tony's self-written skills (so he doesn't go on asking for something
+    they already have, from an old memory of a crash)."""
+    try:
+        d = custom_dir(cfg or {})
+        files = [f.stem for f in d.glob("*.py") if not f.name.startswith("_")] if d.is_dir() else []
+        off = disabled_skills(d)
+    except Exception:
+        return ""
+    if not files and not off:
+        return ""
+    parts = ["\nMy self-written skills: they already have self.run_tool(\"tool\", arg=value) (also self.ctx.run_tool "
+             "and kit.run_tool) and self.config/self.memory, so nothing needs adding for those; for a skill's real "
+             "state use list_custom_skills, never an old memory."]
+    if RESTORED:
+        parts.append(f"Put back at this start (they work again): {', '.join(RESTORED)}.")
+    if off:
+        parts.append("Disabled (crashed): " + "; ".join(f"{k} ({v[:90]})" for k, v in list(off.items())[:5])
+                     + ". Rewrite one with create_skill (same name, replace=true) if it's still needed.")
+    bad = {k: v for k, v in {**LOAD_PROBLEMS, **SUSPECT}.items() if k in files}
+    if bad:
+        parts.append("Need fixing: " + "; ".join(f"{k} ({v[:90]})" for k, v in list(bad.items())[:5]) + ".")
+    return " ".join(parts)
 
 
 def _attr_suspects(path: Path) -> str:
@@ -552,7 +654,9 @@ def _attr_suspects(path: Path) -> str:
         cls = _skill_class(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return ""
-    return "; ".join(_self_attr_problems(cls)) if cls is not None else ""
+    if cls is None:
+        return ""
+    return "; ".join(_static_problems(path.read_text(encoding="utf-8", errors="replace")))
 
 
 def where_it_failed(e: BaseException, path) -> str:

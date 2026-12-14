@@ -377,24 +377,32 @@ class ListCustomSkills(Skill):
     parameters = {"type": "object", "properties": {}}
 
     def run(self) -> str:
+        from .custom import RESTORED, SUSPECT, disabled_skills
         d = custom_dir(self.ctx.config)
         files = sorted(d.glob("*.py")) if d.is_dir() else []
         files = [f for f in files if not f.name.startswith("_")]
+        off = disabled_skills(d) if d.is_dir() else {}
+        gone = ("\nDisabled (they crashed, so I moved them to " + str(d / "_disabled") + "):\n"
+                + "\n".join(f"- {k}: {v}" for k, v in off.items())) if off else ""
         if not files:
-            return "No self-written skills yet. Ask me to create one with create_skill."
+            return ("No self-written skills yet. Ask me to create one with create_skill." + gone) if not off else \
+                "No working self-written skills right now." + gone
         reg = self.ctx.registry
         lines = []
         for f in files:
             why = LOAD_PROBLEMS.get(f.stem)
             if why:
                 lines.append(f"- {f.stem}  ⚠ NOT WORKING: didn't load when I started: {why}  ({f})")
+            elif f.stem in SUSPECT:
+                lines.append(f"- {f.stem}  ⚠ loaded, but will crash when run: {SUSPECT[f.stem]}  ({f})")
             elif reg is not None and reg.get(f.stem) is None:
                 lines.append(f"- {f.stem}  ⚠ not loaded (it loads on the next start)  ({f})")
             else:
                 lines.append(f"- {f.stem}  ({f})")
         tail = ("\nA broken one can be fixed with create_skill (same name, replace=true) or removed."
                 if any("⚠" in ln for ln in lines) else "")
-        return "Self-written skills:\n" + "\n".join(lines) + tail
+        back = (f"\nPut back at this start (they work again): {', '.join(RESTORED)}." if RESTORED else "")
+        return "Self-written skills:\n" + "\n".join(lines) + tail + back + gone
 
 
 class RemoveCustomSkill(Skill):

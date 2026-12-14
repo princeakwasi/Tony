@@ -7,6 +7,7 @@ crash.
     data = kit.get_json("https://api.example.com/rates", params={"base": "GHS"})
     token = kit.key("EXAMPLE_API_KEY", "the Example rates service")
     seen = kit.load(self, default=[]) ; kit.save(self, seen + [item])
+    out = kit.run_tool("fix_problems", action="find")     # another of Tony's tools (same as self.run_tool)
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-from .base import Skill, SkillError, report  # noqa: F401  (re-exported for self-written skills)
+from .base import Skill, SkillError, report, run_tool  # noqa: F401  (re-exported for self-written skills)
 
 TIMEOUT = 20.0              # seconds: no request waits longer (a service that hangs can't freeze Tony)
 AGENT = "Tony/1.0 (personal assistant)"

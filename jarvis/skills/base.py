@@ -30,6 +30,14 @@ class SkillContext:
     def user_text(self, v: str) -> None:
         _USER_TEXT.set(v or "")
 
+    def run_tool(self, name: str, arguments: dict | None = None, /, **args: Any) -> str:
+        """self.ctx.run_tool(...) inside a skill: the same as self.run_tool(...) of the skill that called it (so a
+        tool that changes things still needs a risky skill, and the user's yes)."""
+        caller = _calling_skill()
+        if caller is None or caller.ctx is not self:
+            caller = _Anonymous(self)
+        return caller.run_tool(name, arguments, **args)
+
     # the whole instruction: the active task plus this follow-up (same as user_text if new)
     @property
     def task_text(self) -> str:
@@ -165,3 +173,31 @@ def closing_refused(ctx, what: str = "close anything") -> str | None:
         return (f"the user didn't ask you to {what}: never close windows, apps or the browser on your own. If a page "
                 "seems stuck, open it again with browse_web (it reconnects by itself); never ask them to reopen it")
     return None
+
+
+def _calling_skill() -> "Skill | None":
+    """The skill whose code is running this call (the nearest `self` that is a Skill, up the call stack)."""
+    import sys
+    f = sys._getframe(2)
+    for _ in range(40):
+        if f is None:
+            return None
+        me = f.f_locals.get("self")
+        if isinstance(me, Skill):
+            return me
+        f = f.f_back
+    return None
+
+
+class _Anonymous(Skill):
+    """Stands in for 'a skill' when run_tool is called from outside any skill: never risky."""
+    name = "(a skill)"
+    description = ""
+
+
+def run_tool(name: str, arguments: dict | None = None, /, **args: Any) -> str:
+    """`from jarvis.skills.base import run_tool` (or kit.run_tool) inside a skill: the same as self.run_tool(...)."""
+    caller = _calling_skill()
+    if caller is None:
+        raise SkillError("run_tool works inside a skill's run(): call self.run_tool(\"tool_name\", arg=value)")
+    return caller.run_tool(name, arguments, **args)
