@@ -322,7 +322,7 @@ def _self_attr_problems(cls: ast.ClassDef) -> list[str]:
     was assumed): a crash the moment that line runs. Skipped for a class with other base classes (they may add it)."""
     if len(cls.bases) != 1:
         return []
-    known = {n for n in dir(Skill)} | set(Skill.CTX_SHORTCUTS) | {"ctx", "_custom_file"}
+    known = {n for n in dir(Skill)} | set(Skill.CTX_SHORTCUTS) | set(Skill.SELF_ALIASES) | {"ctx", "_custom_file"}
     for n in cls.body:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             known.add(n.name)
@@ -346,7 +346,7 @@ def _self_attr_problems(cls: ast.ClassDef) -> list[str]:
         return []
     return ["uses " + ", ".join(f"self.{a} (line {ln})" for a, ln in list(bad.items())[:6]) + ", which a skill "
             "doesn't have (a crash when that line runs). Tony's services are self.ctx.config, self.ctx.memory and "
-            "self.ctx.router (self.config etc. work too); to use another of Tony's tools call "
+            "self.ctx.router (self.config and self.context work too); to use another of Tony's tools call "
             "self.run_tool(\"tool_name\", arg=value), e.g. self.run_tool(\"fix_problems\", action=\"fix\")"]
 
 
@@ -501,7 +501,7 @@ QUARANTINE_HEAD = re.compile(r"^# auto-disabled: (?:AttributeError: (?:module '(
                              r" has no attribute '(?P<attr>\w+)'|ImportError: cannot import name '(?P<name>\w+)' from "
                              r"'(?P<frm>[\w.]+)')")
 STAMP = re.compile(r"-\d{8}-\d{6}$")
-RESTORE_VERSION = 2          # raised when skills gain more of what self-written ones reach for: each gets another try
+RESTORE_VERSION = 3          # raised when skills gain more of what self-written ones reach for: each gets another try
 
 
 def _skill_class(src: str) -> ast.ClassDef | None:
@@ -536,7 +536,7 @@ def _now_there(m: re.Match) -> str:
         return attr if _module_has(m.group("mod"), attr) else ""
     if m.group("cls") == "SkillContext":
         return attr if _ctx_has(attr) else ""
-    return attr if hasattr(Skill, attr) or attr in Skill.CTX_SHORTCUTS else ""
+    return attr if hasattr(Skill, attr) or attr in Skill.CTX_SHORTCUTS | Skill.SELF_ALIASES else ""
 
 
 def _ctx_kit_problems(tree: ast.AST) -> list[str]:

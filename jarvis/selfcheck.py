@@ -130,12 +130,14 @@ def _my_skills(app) -> list[Item]:
     if not files:
         return [("OK", "My own skills", "none yet" + aside)] if aside else []
     bad = {k: v for k, v in LOAD_PROBLEMS.items() if any(f.stem == k for f in files)}
-    bad.update({k: "loaded, but will crash when run: " + v for k, v in SUSPECT.items()
+    from jarvis.skill_repair import short
+    bad.update({k: "loaded, but will crash when run: " + short(v) for k, v in SUSPECT.items()
                 if k not in bad and any(f.stem == k for f in files)})
     if bad:
         return [("WARN", "My own skills", f"{len(bad)} of {len(files)} need fixing: "
-                 + "; ".join(f"{k} ({v[:120]})" for k, v in sorted(bad.items()))
-                 + ". Ask me to fix it (I rewrite it) or remove it" + aside)]
+                 + "; ".join(f"{k} ({v[:240]})" for k, v in sorted(bad.items()))
+                 + ". Say “fix them” and I'll rewrite them myself (each is checked before it's installed; the old "
+                   "versions are kept)" + aside)]
     return [("OK", "My own skills", f"{len(files)} loaded" + aside)]
 
 

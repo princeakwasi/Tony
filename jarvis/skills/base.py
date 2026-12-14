@@ -70,9 +70,14 @@ class Skill:
     # used when the skill has no attribute of its own by that name, so no built-in skill is affected.
     CTX_SHORTCUTS: ClassVar[frozenset] = frozenset({"config", "memory", "router", "registry", "ask"})
 
+    # Other names a self-written skill has used for these: self.context is self.ctx (run_skill is run_tool, below).
+    SELF_ALIASES: ClassVar[frozenset] = frozenset({"context"})
+
     def __getattr__(self, name: str) -> Any:
         if name in Skill.CTX_SHORTCUTS and "ctx" in self.__dict__:
             return getattr(self.ctx, name)
+        if name == "context" and "ctx" in self.__dict__:
+            return self.ctx
         raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
 
     def run_tool(self, name: str, arguments: dict | None = None, /, **args: Any) -> str:   # positional: a tool may
@@ -98,6 +103,10 @@ class Skill:
             raise SkillError(f"'{name}' changes things, so it needs the user's approval: set risky = True on this "
                              "skill (the user then approves each run of it)")
         return other.run(**args)
+
+    def run_skill(self, name: str, arguments: dict | None = None, /, **args: Any) -> str:
+        """The same as run_tool (a name self-written skills have used for it)."""
+        return self.run_tool(name, arguments, **args)
 
     def run(self, **kwargs: Any) -> str:
         raise NotImplementedError

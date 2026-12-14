@@ -192,7 +192,7 @@ def _quarantined(d, stem, attr, src=FIXER):
 
 
 def test_a_skill_disabled_for_using_run_tool_is_put_back_and_loads(tmp_path, memory):
-    from jarvis.skills.custom import RESTORED, load_custom_skills
+    from jarvis.skills.custom import RESTORE_VERSION, RESTORED, load_custom_skills
     d = tmp_path / "skills"
     q = _quarantined(d, "fix_blog_issues", "run_tool")
 
@@ -208,7 +208,7 @@ def test_a_skill_disabled_for_using_run_tool_is_put_back_and_loads(tmp_path, mem
     ctx.registry = SimpleNamespace(skills={"fix_problems": Fixer()}, get=lambda n: Fixer() if n == "fix_problems" else None)
     [sk] = load_custom_skills(ctx)
     assert RESTORED == ["fix_blog_issues"] and (d / "fix_blog_issues.py").read_text() == FIXER
-    assert not q.exists() and q.with_name(q.name + ".restored2").exists()
+    assert not q.exists() and q.with_name(q.name + f".restored{RESTORE_VERSION}").exists()
     assert sk.run() == "blog 9: nothing to fix"
     # broken again later and disabled again: not put back a second time
     (d / "fix_blog_issues.py").unlink()

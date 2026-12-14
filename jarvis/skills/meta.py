@@ -296,6 +296,8 @@ class CreateSkill(Skill):
             tried = self._try(new, test_args, path, undo)
         self.ctx.registry.add(loaded)
         LOAD_PROBLEMS.pop(name, None)
+        from .custom import SUSPECT
+        SUSPECT.pop(name, None)
         if old_code is not None:
             where = f" (the old version is kept in {kept})" if kept else ""
             return f"Updated your skill '{name}'{where}. It's in use now.{tried}"

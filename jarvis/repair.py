@@ -486,6 +486,25 @@ def _empty_drafts(app, ctx) -> list[Problem]:
     return out
 
 
+def _my_skills(app, ctx) -> list[Problem]:
+    """Skills Tony wrote himself that would crash or didn't load: he rewrites them himself after the user's yes."""
+    from jarvis import skill_repair
+    cfg = getattr(ctx, "config", None) or getattr(app, "cfg", {}) or {}
+    bad = skill_repair.broken(cfg)
+    if not bad or getattr(ctx, "router", None) is None or getattr(ctx, "registry", None) is None:
+        return []
+
+    def apply() -> str:
+        return skill_repair.rewrite_all(ctx, skill_repair.broken(cfg))
+
+    names = "; ".join(f"{k} ({skill_repair.short(v)})" for k, v in bad.items())
+    return [Problem("skills.need_fixing", "My own skills",
+                    f"{len(bad)} of the skills I wrote myself would crash when used: {names}",
+                    fix=f"rewrite {'it' if len(bad) == 1 else 'them'} myself, fixing only what's broken (each one is "
+                        "checked before it's installed, and the old version is kept)",
+                    apply=apply, still=lambda: bool(skill_repair.broken(cfg)), safe=False)]
+
+
 def clean_drafts_now(ctx) -> str:
     """The draft cleaner on demand (clean_blogger_drafts): the same rules as the half-hourly pass. -> what it did."""
     done, failed = [], []
@@ -650,6 +669,7 @@ def find(app, ctx=None) -> list[Problem]:
     found: list[Problem] = []
     for fn in (_updates, lambda: _models(app), lambda: _credits(app), lambda: _google(app, ctx), lambda: _blog(app, ctx), lambda: _disk(app),
                lambda: _browser(app, ctx), lambda: _leftover_tabs(app, ctx), lambda: _empty_drafts(app, ctx),
+               lambda: _my_skills(app, ctx),
                lambda: _missing_parts(app), lambda: _local_ai(app), _telegram):
         try:
             found += fn()
