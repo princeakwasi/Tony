@@ -1,7 +1,7 @@
 """'I've always told Tony to fetch trending news, save it in the Blogger folder and sync 20 drafts to Blogger every
 day ... but most of the time he tells me he has no drafts to publish.' The daily drafting was off unless set by hand
 (blog.daily_draft_time ""), wrote 1 draft a day, and Tony had no way to save the order when he was given it. Now it's
-a saved standing order, on by default at 20 a day, spread over the day; Blogger takes as many a day as it writes; and
+a saved standing order, on by default at 12 a day (the user's choice), spread over the day; Blogger takes as many a day as it writes; and
 a publishing slot with no draft left writes one instead of saying so."""
 import datetime as dt
 import json
@@ -45,9 +45,9 @@ def news(monkeypatch, memory):
     return state
 
 
-def test_on_by_default_at_20_a_day():
+def test_on_by_default_at_12_a_day():
     s = dd.settings({"blog": {}})
-    assert s == {"on": True, "count": 20, "hours": "06:00-21:00"}
+    assert s == {"on": True, "count": 12, "hours": "06:00-21:00"}
     assert dd.settings({"blog": {"daily_draft_time": "07:30"}})["hours"] == "07:30-21:00"     # the older setting
 
 
@@ -55,8 +55,8 @@ def test_spread_over_the_day():
     s = dd.settings({"blog": {}})
     assert dd.target_by(s, at(5, 59)) == 0
     assert dd.target_by(s, at(6, 0)) == 1                          # the first one as the day starts
-    assert dd.target_by(s, at(13, 30)) == 11
-    assert dd.target_by(s, at(21, 0)) == 20 and dd.target_by(s, at(23, 0)) == 20
+    assert dd.target_by(s, at(13, 30)) == 7
+    assert dd.target_by(s, at(21, 0)) == 12 and dd.target_by(s, at(23, 0)) == 12
 
 
 def test_a_draft_is_written_when_the_day_is_behind(memory, news):
@@ -115,7 +115,7 @@ def test_bad_hours_are_refused(memory):
 
 def test_tony_is_reminded_of_the_order_every_turn(memory):
     line = dd.prompt_line({"blog": {}}, memory)
-    assert "blog_daily_drafts" in line and "draft 20 trending news stories" in line
+    assert "blog_daily_drafts" in line and "draft 12 trending news stories" in line
     assert dd.prompt_line({"blog": {"daily_drafts": False}}, memory) == ""
 
 
@@ -128,14 +128,15 @@ def test_the_order_is_offered_when_the_user_says_it():
 # ---- Blogger takes all of them; publishing never runs dry -----------------------------------------------------------
 
 def test_blogger_takes_as_many_a_day_as_are_written(memory):
-    assert blog.save_cap(ctx(memory, blogger_saves_per_day=12)) == 20
+    assert blog.save_cap(ctx(memory, blogger_saves_per_day=12)) == 12               # 12 a day: Blogger's usual pace
+    assert blog.save_cap(ctx(memory, blogger_saves_per_day=12, drafts_per_day=20)) == 20
     assert blog.save_cap(ctx(memory, blogger_saves_per_day=12, daily_drafts=False)) == 12
     assert blog.save_cap(ctx(memory, blogger_saves_per_day=25)) == 25
 
 
 def test_twenty_drafts_go_into_blogger_in_a_day(memory, monkeypatch):
     now = [1_000_000.0]
-    c = ctx(memory, blogger_saves_per_day=12, blogger_save_spacing_seconds=1200)
+    c = ctx(memory, blogger_saves_per_day=12, blogger_save_spacing_seconds=1200, drafts_per_day=20)
     memory.kv_set("blog:blogger_saves", json.dumps([now[0] - 1300 * i for i in range(1, 14)]))   # 13 sent today
     blog.pace_blogger_saves(c, now=lambda: now[0], sleep=lambda s: None)                        # the 14th may go
 

@@ -1,4 +1,4 @@
-"""The user's standing order: fetch the day's trending news and draft N posts EVERY DAY (20 by default), so there is
+"""The user's standing order: fetch the day's trending news and draft N posts EVERY DAY (12 by default), so there is
 always news to publish. Each draft is saved in the Blogger folder and copied into Blogger as a private draft by the
 drip (Runtime._start_blog_drip); nothing is published.
 
@@ -16,7 +16,7 @@ import logging
 log = logging.getLogger(__name__)
 
 STATE = "blog:daily_drafts_state"
-DEFAULT_COUNT = 20
+DEFAULT_COUNT = 12       # the user's choice: a few more than a day's publishing, within Blogger's pace
 DEFAULT_HOURS = "06:00-21:00"
 GAP = 120              # at least 2 minutes between drafts, even when catching up
 BACKOFF = 1800         # nothing could be drafted (offline, sources unreadable): try again in 30 minutes
@@ -197,7 +197,7 @@ def status_text(ctx, changed: list[str] | None = None) -> str:
     head = "Saved. " if changed else ""
     if not s["on"]:
         return head + ("The daily news drafting is OFF: I don't write news drafts by myself. Say how many a day "
-                       "(e.g. 20) and I'll switch it back on.")
+                       "(e.g. 12) and I'll switch it back on.")
     now = dt.datetime.now()
     made = made_today(ctx.memory, now.date()) if ctx.memory is not None else 0
     waiting = len(personal(ctx.memory).blog_posts("draft", limit=500)) if ctx.memory is not None else 0

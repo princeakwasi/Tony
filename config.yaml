@@ -205,7 +205,7 @@ blog:
   trends_geo: GH                 # Google Trends country
   daily_drafts: true             # every day Tony fetches the trending news and writes drafts by himself (the
                                  #   user's standing order; change it in chat: "draft 20 news every day")
-  drafts_per_day: 20             # how many news drafts a day, spread over daily_draft_hours
+  drafts_per_day: 12             # how many news drafts a day, spread over daily_draft_hours
   daily_draft_hours: "06:00-21:00"
   daily_draft_time: ""           # (older setting: a start time; daily_draft_hours wins)
   export_folder: Blogger         # every draft is also saved as a .txt file in this folder on your Desktop ("" = off)
