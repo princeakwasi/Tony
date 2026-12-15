@@ -80,6 +80,8 @@ def wake_parse(text: str, name: str = "Tony") -> dict | None:
             return {"command": rest(i + 2)}
     if w and w[0] in exact:
         return {"command": rest(1)}
+    if len(w) == 1 and w[0] in near:                        # just "Tony", heard as "Tommy" / "Donnie": nobody else is addressed
+        return {"command": ""}
     if len(w) >= 3 and w[-2] in HEY_WORDS and like(w[-1]):
         return {"command": re.sub(r"[\s,.:;!?-]+$", "", " ".join(toks[:-2])).strip()}
     return None
@@ -154,8 +156,9 @@ def pcm_seconds(pcm: bytes) -> float:
 class LocalSpotter:
     """Turns an utterance into words on this computer (faster-whisper), only to see whether it calls Tony."""
 
-    def __init__(self, model: str = "base.en", cache: Path | str | None = None):
+    def __init__(self, model: str = "base.en", cache: Path | str | None = None, name: str = "Tony"):
         self.model_name = model
+        self.prompt = f"Hey {name}." if name else ""
         self.cache = str(Path(cache or "~/.jarvis/models").expanduser())
         self._model = None
         self._lock = threading.Lock()
@@ -172,7 +175,8 @@ class LocalSpotter:
         self.load()
         audio = np.frombuffer(pcm[: 8 * RATE * 2], dtype=np.int16).astype(np.float32) / 32768.0   # a call comes first
         segs, _ = self._model.transcribe(audio, language="en", beam_size=1, temperature=0.0,
-                                         condition_on_previous_text=False, without_timestamps=True)
+                                         condition_on_previous_text=False, without_timestamps=True,
+                                         initial_prompt=self.prompt or None)    # a hint of his name: "Tony", not "Donnie"
         out = []
         for s in segs:
             if getattr(s, "no_speech_prob", 0) > 0.6 and getattr(s, "avg_logprob", 0) < -0.8:
@@ -298,7 +302,7 @@ class Ears:
         self.notify = notify or (lambda text: None)
         self.exchange = exchange
         self.sd = sd
-        self.spotter = spotter or LocalSpotter(self.cfg["model"])
+        self.spotter = spotter or LocalSpotter(self.cfg["model"], name=self.name)
         self.sounds = sounds
         self._transcribe_fn = transcribe
         self.speaker = speaker

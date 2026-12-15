@@ -27,7 +27,7 @@ def utterance(blocks=30, dip=QUIET):
 
 # ---------------------------------------------------------------------------------------------- the wake phrase
 @pytest.mark.parametrize("said,command", [
-    ("Hey Tony", ""), ("hey tony.", ""), ("Tony", ""), ("Tony?", ""),
+    ("Hey Tony", ""), ("hey tony.", ""), ("Tommy", ""), ("Donnie?", ""), ("Tony", ""), ("Tony?", ""),
     ("Tony, what's the weather in Kumasi?", "what's the weather in Kumasi?"),
     ("Hey Tony what time is it", "what time is it"), ("ok tony open my notes", "open my notes"),
     ("so hey tony stop", "stop"), ("what's the weather hey tony", "what's the weather"),

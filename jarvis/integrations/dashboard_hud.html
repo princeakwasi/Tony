@@ -461,6 +461,7 @@ function wakeParse(text,name){
   const rest=k=>toks.slice(k).join(" ").replace(/^[\s,.:;!?-]+/,"").trim();
   for(let i=0;i<=Math.min(2,w.length-2);i++)if(heyAt(i)&&likeName(w[i+1]))return {command:rest(i+2)};
   if(w.length&&exact.has(w[0]))return {command:rest(1)};
+  if(w.length===1&&near.has(w[0]))return {command:""};   // just "Tony" heard as "Tommy" / "Donnie"
   if(w.length>=3&&heyAt(w.length-2)&&likeName(w[w.length-1]))return {command:toks.slice(0,-2).join(" ").replace(/[\s,.:;!?-]+$/,"").trim()};
   return null;}
 window.wakeParse=wakeParse;

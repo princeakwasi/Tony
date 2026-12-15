@@ -99,5 +99,5 @@ def test_the_page_and_the_microphone_side_agree_on_what_a_call_is():
             "ok tony open my notes", "so hey tony stop", "what's the weather hey tony", "hey toni what's up",
             "hey tone what's up", "tonny what time is it", "hey tommy what's up", "I hate Tony, what is the weather",
             "I told Tony to stop", "Tony's birthday is today", "tone down the music", "hey there", "", "toby",
-            "Donnie is here", "the tommy gun", "hi tony", "hello tony, stop"]
+            "Donnie is here", "the tommy gun", "Tommy", "Donnie?", "hi tony", "hello tony, stop"]
     assert [wake_parse(t, "Tony") for t in said] == _parse(*said)
