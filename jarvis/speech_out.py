@@ -1,6 +1,8 @@
 """Text-to-speech so Tony can talk back.
 
-Two kinds of voice:
+Three kinds of voice:
+  - Kokoro (voice.engine = kokoro): a natural neural voice that runs inside Tony (jarvis/kokoro_voice.py): loaded once,
+    spoken a sentence at a time (the first sentence plays while the next is being made). Falls back to Piper.
   - Piper (voice.engine = piper): a natural, offline neural voice (en_US-ryan-medium — the Jarvis voice). Set up
     automatically on first use (see jarvis/piper_voice.py). This is the default.
   - the computer's own built-in voice (macOS `say`, Windows SAPI via PowerShell, Linux espeak-ng/espeak): free,
@@ -145,9 +147,9 @@ def _prefer_piper(voice: dict | None) -> bool:
 
 
 def _os_engine(engine: str) -> str:
-    """The built-in-voice engine to fall back to: 'piper' and 'auto' both mean 'this OS's own voice'."""
+    """The built-in-voice engine to fall back to: 'kokoro', 'piper' and 'auto' all mean 'this OS's own voice'."""
     e = str(engine or "auto").lower()
-    return "auto" if e in ("auto", "piper") else e
+    return "auto" if e in ("auto", "piper", "kokoro") else e
 
 
 def _wav_player(path: str, system: str) -> list[str] | None:
@@ -163,6 +165,98 @@ def _wav_player(path: str, system: str) -> list[str] | None:
     if exe.endswith("ffplay"):
         return [exe, "-nodisp", "-autoexit", "-loglevel", "quiet", path]
     return [exe, path]
+
+
+def _prefer_kokoro(voice: dict | None) -> bool:
+    return str((voice or {}).get("engine", "auto")).lower() == "kokoro"
+
+
+def split_chunks(text: str, first_max: int = 90, max_chars: int = 260) -> list[str]:
+    """The reply in pieces to say one after another: a short first piece (so speech starts at once), then whole
+    sentences grouped up to max_chars."""
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", text or "") if x.strip()]
+    if not sentences:
+        return []
+    first = sentences[0]
+    rest = sentences[1:]
+    if len(first) > first_max:                             # one long sentence: cut it at a comma or a space
+        cut = max(first.rfind(", ", 0, first_max), first.rfind(" ", 0, first_max))
+        if cut > 30:
+            first, rest = first[:cut + 1].strip(), [first[cut + 1:].strip()] + rest
+    out, cur = [first], ""
+    for x in rest:
+        if cur and len(cur) + 1 + len(x) > max_chars:
+            out.append(cur)
+            cur = x
+        else:
+            cur = f"{cur} {x}".strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _play_wav_bytes(data: bytes, system: str, run, player=None) -> None:
+    """Play WAV bytes: straight from memory through the speakers if a player is given (no program to start), else via a
+    temp file and the operating system's player."""
+    import os
+    import tempfile
+    if player is not None:
+        try:
+            player(data)
+            return
+        except Exception as e:
+            log.info("couldn't play from memory (%s): using the system player", e)
+    path = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+        cmd = _wav_player(path, system)
+        if cmd is None:
+            raise OSError("no WAV player here")
+        run(cmd, timeout=120, capture_output=True)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _speak_kokoro(text: str, system: str, voice: dict, run, player=None) -> str:
+    """Say `text` with Kokoro, one chunk at a time, making the next chunk while the last is playing.
+    -> the part that was NOT spoken ("" = all of it), for the caller to say another way."""
+    from jarvis import kokoro_voice
+    chunks = split_chunks(text)
+    if not chunks:
+        return ""
+    if not kokoro_voice.ready_fast():          # a download or an install is due: do it in the background, say this one the old way
+        kokoro_voice.warm()
+        return text
+    v = voice or {}
+    todo: "queue.Queue" = queue.Queue(maxsize=2)
+
+    def make() -> None:
+        for c in chunks:
+            todo.put((c, kokoro_voice.synthesize(c, v.get("kokoro_voice"), v.get("kokoro_speed", 1.0))))
+        todo.put(None)
+    threading.Thread(target=make, daemon=True, name="kokoro-make").start()
+    spoken = 0
+    while True:
+        item = todo.get()
+        if item is None:
+            return ""
+        chunk, wav = item
+        if wav is None:                                   # it can't be made: the rest goes another way
+            while todo.get() is not None:                  # let the maker finish (it ends by itself)
+                pass
+            return " ".join(chunks[spoken:])
+        try:
+            _play_wav_bytes(wav, system, run, player)
+        except Exception as e:
+            log.warning("kokoro: couldn't play (%s)", e)
+            while todo.get() is not None:
+                pass
+            return " ".join(chunks[spoken:])
+        spoken += 1
 
 
 def _speak_with_piper(text: str, system: str, voice: dict, run) -> bool:
@@ -247,6 +341,7 @@ class Speaker:
         self._q: "queue.Queue[str | None]" = queue.Queue()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self.player = None        # bytes of a WAV -> played from memory (set by the ears: no program to start)
 
     def _v(self) -> dict:
         return self.cfg.get("voice", {}) or {}
@@ -280,16 +375,25 @@ class Speaker:
             if text is None:
                 break
             try:   # nothing here may stop the speaker thread, or Tony goes quiet until restarted
-                v = self._v()
-                if _prefer_piper(v) and _speak_with_piper(text, self._system, v, self._run):
-                    continue
-                cmd = build_command(text, self._system, _os_engine(v.get("engine", "auto")), v)
-                if cmd is None:
-                    log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
-                    continue
-                self._run(cmd, timeout=120, capture_output=True)
+                self._say(text)
             except Exception as e:  # missing binary, timeout, bad voice settings
                 log.warning("speech failed: %s", e)
+
+    def _say(self, text: str) -> None:
+        """Kokoro, else Piper, else the computer's own voice (each takes over whatever the one before couldn't say)."""
+        v = self._v()
+        rest = text
+        if _prefer_kokoro(v):
+            rest = _speak_kokoro(rest, self._system, v, self._run, self.player)
+        if rest and (_prefer_piper(v) or _prefer_kokoro(v)) and _speak_with_piper(rest, self._system, v, self._run):
+            return
+        if not rest:
+            return
+        cmd = build_command(rest, self._system, _os_engine(v.get("engine", "auto")), v)
+        if cmd is None:
+            log.warning("no text-to-speech voice available on %s (try espeak-ng on Linux)", self._system)
+            return
+        self._run(cmd, timeout=120, capture_output=True)
 
     def say_blocking(self, text: str) -> None:
         """Speak now and wait for it to finish — used by the voice loop so Tony doesn't talk over its own mic.
@@ -297,14 +401,8 @@ class Speaker:
         spoken = clean_for_speech(text, int(self._v().get("max_chars", 600)), self._name())
         if not spoken:
             return
-        v = self._v()
-        if _prefer_piper(v) and _speak_with_piper(spoken, self._system, v, self._run):
-            return
-        cmd = build_command(spoken, self._system, _os_engine(v.get("engine", "auto")), v)
-        if cmd is None:
-            return
         try:
-            self._run(cmd, timeout=120, capture_output=True)
+            self._say(spoken)
         except Exception as e:
             log.warning("speech failed: %s", e)
 

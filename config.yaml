@@ -411,7 +411,10 @@ self_extend:                     # Jarvis writing its own skills (always needs y
 
 voice:                           # Tony speaking replies aloud (text-to-speech)
   speak: false                   # true, or run with --speak / toggle with /speak
-  engine: piper                  # piper (natural neural voice, the default) | auto/macos/windows/linux (the computer's own voice) | off
+  engine: kokoro                 # kokoro (natural neural voice, loaded once so replies start fast; falls back to piper, then the computer's own voice)
+                                 #   | piper | auto/macos/windows/linux (the computer's own voice) | off
+  kokoro_voice: bm_george        # a deep British male. Others: bm_lewis, am_michael, am_adam (American), bm_fable
+  kokoro_speed: 1.0              # 0.8 slower ... 1.2 faster
   piper_voice: en_US-ryan-medium # which Piper voice to use (a deep male voice); set up automatically on first use
   max_chars: 600                 # don't read out more than this per reply
   # How Tony sounds: a deep male voice.

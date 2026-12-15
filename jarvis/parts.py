@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 EXTRAS = ("browser", "voice")          # optional groups whose packages Tony may install when a tool needs one
 ALIASES = {"yaml": "pyyaml", "bs4": "beautifulsoup4", "docx": "python-docx", "pil": "pillow", "piper": "piper-tts",
-           "dotenv": "python-dotenv", "faster_whisper": "faster-whisper"}   # import name -> package name
+           "dotenv": "python-dotenv", "faster_whisper": "faster-whisper", "kokoro_onnx": "kokoro-onnx"}   # import name -> package name
 RETRY_AFTER = 30 * 60                  # a package that failed to install isn't tried again for half an hour
 _lock = threading.Lock()
 _failed: dict[str, tuple[float, str]] = {}

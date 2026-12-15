@@ -191,21 +191,24 @@ class Player:
 
     def __init__(self, sd):
         self.sd = sd
+        self._lock = threading.Lock()            # one sound at a time (a new one would cut the last one off)
 
     def play_wav(self, data: bytes) -> None:
         import numpy as np
         with wave.open(io.BytesIO(data)) as w:
             rate, ch, frames = w.getframerate(), w.getnchannels(), w.readframes(w.getnframes())
         arr = np.frombuffer(frames, dtype=np.int16)
-        self.sd.play(arr.reshape(-1, ch) if ch > 1 else arr, rate)
-        self.sd.wait()
+        with self._lock:
+            self.sd.play(arr.reshape(-1, ch) if ch > 1 else arr, rate)
+            self.sd.wait()
 
     def beep(self) -> None:
         import numpy as np
         t = np.linspace(0, 0.16, int(RATE * 0.16), endpoint=False)
         tone = (np.sin(2 * math.pi * 880 * t) * np.minimum(1, (0.16 - t) * 40) * 0.25 * 32767).astype(np.int16)
-        self.sd.play(tone, RATE)
-        self.sd.wait()
+        with self._lock:
+            self.sd.play(tone, RATE)
+            self.sd.wait()
 
 
 class Sounds:
@@ -221,8 +224,12 @@ class Sounds:
         import platform
         import subprocess
         import tempfile
-        from jarvis import piper_voice, speech_out
+        from jarvis import kokoro_voice, piper_voice, speech_out
         v = self.cfg.get("voice", {}) or {}
+        if speech_out._prefer_kokoro(v):                    # the same voice as his replies
+            data = kokoro_voice.synthesize(text, v.get("kokoro_voice"), v.get("kokoro_speed", 1.0))
+            if data:
+                return data
         tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
         try:
             made = speech_out._prefer_piper(v) and piper_voice.synthesize_wav(text, tmp, voice=v.get("piper_voice"))
@@ -407,6 +414,15 @@ class Ears:
             from jarvis.speech_out import Speaker
             self.speaker = Speaker(self.app.cfg)
         threading.Thread(target=self.sounds.prepare, daemon=True, name="ears-sounds").start()
+        player = getattr(self.sounds, "player", None)
+        if player is not None and hasattr(self.speaker, "player"):
+            self.speaker.player = player.play_wav        # his replies play from memory too: no program to start
+        try:
+            from jarvis import kokoro_voice, speech_out
+            if speech_out._prefer_kokoro(self.app.cfg.get("voice") or {}):
+                kokoro_voice.warm()                      # load his voice now, so the first reply isn't the one that waits
+        except Exception:
+            log.info("couldn't warm up the voice", exc_info=True)
         self._set("listening")
         if first:
             try:
