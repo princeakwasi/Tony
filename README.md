@@ -211,6 +211,14 @@ it on your own machine — don't change `dashboard.host` to expose it to a netwo
 
 Two looks: a sci-fi **HUD** (the default — a J.A.R.V.I.S.-style glowing core on a starfield, a systems rail showing which providers and capabilities are live, tap-to-talk and hands-free voice, and your tasks/deadlines) and a plain **clean** dashboard (`dashboard.theme: clean`, or open `/?theme=clean`). Both drive the same Tony with real data. In the HUD, voice input uses the browser's speech recognition (Chrome/Edge); typing always works.
 
+**Hands-free "Hey Tony" (on by default).** With the dashboard open in Edge or Chrome you can talk to Tony from across the room without
+touching the keyboard. Say **"Hey Tony, what's the weather in Kumasi?"** in one go, or just **"Hey Tony"**: he answers "Yes, Sir?", records until
+you stop talking, and sends it through Whisper (the same accurate path as holding Space). Replies to a spoken request are said aloud even
+with Voice mode off. The footer shows `Hands-free: ON · LISTENING`; if the browser blocks the microphone it says so there. Switch it off
+with the *Hey Tony* toggle (your choice is remembered) or `dashboard.hands_free: false`. While it is on, the browser's own speech service
+(Microsoft/Google) hears the room to catch his name; only what you say after it goes on to Whisper. It needs the dashboard tab or window
+open (a minimised window is fine; a tab the browser has put to sleep is not).
+
 ## Jarvis on your phone (Telegram)
 
 1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token.

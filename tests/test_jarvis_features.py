@@ -213,8 +213,8 @@ def _speaker_js(script: str) -> list[str]:
     html = HUD.read_text(encoding="utf-8")
     speakable = re.search(r"function speakable\(t,max\)\{[\s\S]*?\nwindow\.speakable=speakable;", html).group(0)
     live = re.search(r"const SOURCES_LINE=[\s\S]*?\nasync function pollTurn", html).group(0).rsplit("\n", 1)[0]
-    prelude = ("const document={title:'Tony'};const window={speechSynthesis:{}};let VOICE=true;const said=[];"
-               "function sayNow(t,q){said.push((q?'+':'!')+t);}\n")
+    prelude = ("const document={title:'Tony'};const window={speechSynthesis:{}};let VOICE=true;let ALOUD=false;const said=[];"
+               "function talks(){return VOICE||ALOUD;}function sayNow(t,q){said.push((q?'+':'!')+t);}\n")
     out = subprocess.run([node, "-e", prelude + speakable + "\n" + live + "\n" + script
                           + "\nconsole.log(JSON.stringify(said));"], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
@@ -283,7 +283,7 @@ def test_the_hints_never_repeat_and_stay_within_whispers_limit():
 
 def test_a_spoken_message_gets_a_fix_button_that_puts_the_words_back_to_correct():
     html = HUD.read_text(encoding="utf-8")
-    assert html.count("FROM_VOICE=true;sendMsg()") == 3                   # push-to-talk, the mic button, hands-free
+    assert html.count("FROM_VOICE=true;") == 3                            # the tap fallback, hands-free in one breath, recorded speech (Space, mic, "Hey Tony")
     assert "if(spoken)fixButton(mine,msg)" in html
     assert re.search(r'b\.onclick=\(\)=>\{const i=\$\("input"\);i\.value=text;i\.focus\(\);', html)
 

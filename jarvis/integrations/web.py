@@ -3,6 +3,9 @@
 Dependency-free (Python's http.server). Bound to localhost by default — it has no authentication, so it must not
 be exposed to a network. Chat runs on a worker thread; approval prompts from risky tools surface to the browser as
 a dialog (the same pending/respond pattern as the Telegram bot) and the agent waits for the click.
+
+Hands-free: with the HUD page open in Edge/Chrome, saying "Hey Tony" (or just "Tony, ...") needs no key: he answers "Yes, Sir?",
+listens until you stop talking and replies aloud. On by default (dashboard.hands_free); the page keeps its own on/off choice.
 """
 from __future__ import annotations
 
@@ -220,7 +223,15 @@ class Dashboard:
             "voice": self._voice(),
             "inbox": self.inbox.recent(),
             "boot": self._boot(),
+            "hands_free": self._hands_free(),
         }
+
+    def _hands_free(self) -> dict:
+        """Saying "Hey Tony" (or just his name) from across the room: ON unless dashboard.hands_free is false or
+        you switched it off on the page yourself. address is how he answers ("Yes, Sir?")."""
+        cfg = self.app.cfg
+        return {"default": bool((cfg.get("dashboard", {}) or {}).get("hands_free", True)),
+                "address": str((cfg.get("user") or {}).get("address_as") or "").strip()}
 
     def _boot(self) -> dict:
         b = (self.app.cfg.get("dashboard", {}) or {}).get("boot", {}) or {}

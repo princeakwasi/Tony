@@ -229,11 +229,17 @@ function pickVoice(){const all=(window.speechSynthesis&&speechSynthesis.getVoice
     const hit=en.find(v=>v.name.toLowerCase().includes(w))||all.find(v=>v.name.toLowerCase().includes(w));if(hit)return hit;}
   return en.find(v=>MALE.test(v.name))||null;}
 function voiceLabel(){return PICKED?PICKED.replace(/^(Microsoft|Google)\s+/,"").split(/\s+Online|\s*\(|\s+-\s/)[0]:"";}
-function sayNow(text,queued){if(!window.speechSynthesis)return;
+let LAST_SAID="", SAY_END=0;   // what Tony last said aloud and when he stopped: hands-free ignores his own voice
+if(window.speechSynthesis){const _speak=speechSynthesis.speak.bind(speechSynthesis);
+  speechSynthesis.speak=u=>{try{LAST_SAID=(LAST_SAID+" "+u.text).slice(-3000);
+    const end=()=>{SAY_END=Date.now();};u.addEventListener("end",end);u.addEventListener("error",end);}catch(e){}return _speak(u);};}
+function isSpeaking(){return !!(window.speechSynthesis&&(speechSynthesis.speaking||speechSynthesis.pending));}
+function sayNow(text,queued,whenDone){if(!window.speechSynthesis){if(whenDone)whenDone();return;}
   try{const u=new SpeechSynthesisUtterance(text);const v=pickVoice();if(v){u.voice=v;u.lang=v.lang;PICKED=v.name;}
     u.pitch=Math.max(0.1,Math.min(2,vPitch()));u.rate=Math.max(0.5,Math.min(2,vRate()));
     u.onstart=()=>{if(typeof btDuck==="function")btDuck();};
-    u.onerror=e=>{if(e&&e.error==="not-allowed"&&typeof needTap==="function"){PENDING_SAY=text;needTap();}};
+    if(whenDone){u.addEventListener("end",whenDone);}
+    u.onerror=e=>{if(whenDone)whenDone();if(e&&e.error==="not-allowed"&&typeof needTap==="function"){PENDING_SAY=text;needTap();}};
     if(!queued)speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}}   // queued: after what's being said
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{const v=pickVoice();PICKED=v?v.name:null;if(typeof paint==="function")paint();if(typeof updateSpeakBtn==="function")updateSpeakBtn();};
 
@@ -275,8 +281,8 @@ function openVoicePicker(){
   w.querySelector("#vp-auto").onclick=()=>{lsSet("tony_voice_name",null);done();sayNow("Automatic voice.");};
   w.querySelector("#vp-close").onclick=done;
 }
-let VOICE=false, WAKE=false;
-try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE=localStorage.getItem("tony_wake")==="1";}catch(e){}
+let VOICE=false, WAKE=false, WAKE_PREF=null, ADDRESS="";   // WAKE_PREF: what you chose with the Hey Tony switch (null = never touched: Tony's default applies)
+try{VOICE=localStorage.getItem("tony_voice")==="1"; WAKE_PREF=localStorage.getItem("tony_wake"); WAKE=WAKE_PREF==="1";}catch(e){}
 
 /* starfield: big stars that drift and twinkle in three depth layers, plus the odd shooting star */
 function starfield(c){if(!c)return;const x=c.getContext("2d");let stars=[],shoot=null,last=0,W=0,H=0;
@@ -356,7 +362,9 @@ function speakable(t,max){   // what the screen shows -> what a person would SAY
     x=(e>max/3?cut.slice(0,e+1):cut.replace(/\s+\S*$/,"")+".")+" The rest is on screen.";}
   return x;}
 window.speakable=speakable;
-function speak(t){if(!VOICE||!window.speechSynthesis)return;
+let ALOUD=false;   // this turn was asked by voice from across the room: answer aloud even if Voice mode is off
+function talks(){return VOICE||ALOUD;}
+function speak(t){if(!talks()||!window.speechSynthesis)return;
   const c=speakable(t);if(c)sayNow(c);paint();}
 
 /* ---- state ---- */
@@ -365,6 +373,9 @@ async function load(){
     const s=await (await fetch("/api/state")).json();
     if(s.version){if(!window.__ver)window.__ver=s.version;else if(s.version!==window.__ver)reloadWhenQuiet();}
     if(s.voice){VPREF=s.voice;const v=pickVoice();PICKED=v?v.name:PICKED;}
+    if(s.hands_free){ADDRESS=s.hands_free.address||"";
+      if(!window.__hf){window.__hf=1;   // first look: hands-free is ON unless you switched it off yourself
+        if(WAKE_PREF===null&&s.hands_free.default&&!WAKE){WAKE=true;paint();if(!BOOTING)startWake();}}}
     if(s.boot){Object.assign(BOOTCFG,s.boot);const cr=document.getElementById("bt-credit");
       if(cr&&BOOTCFG.sound!=="voice")cr.textContent="Start-up sound: from the original Jarvis project";}window.__skills=s.skills;
     showInbox(s.inbox, bootSay);
@@ -390,14 +401,14 @@ function renderSystems(prov){
 /* ---- toggles ---- */
 function paint(){
   $("t-voice").classList.toggle("on",VOICE); $("t-wake").classList.toggle("on",WAKE);
-  $("f-voice").textContent=VOICE?("ON"+(voiceLabel()?" · "+voiceLabel().toUpperCase():"")):"OFF"; $("f-wake").textContent=WAKE?"ON":"OFF";
+  $("f-voice").textContent=VOICE?("ON"+(voiceLabel()?" · "+voiceLabel().toUpperCase():"")):"OFF"; $("f-wake").textContent=WAKE?(WAKE_TEXT[WAKE_STATE]||"ON"):"OFF";
 }
 $("t-voice").onclick=()=>{VOICE=!VOICE;try{localStorage.setItem("tony_voice",VOICE?"1":"0");}catch(e){}
   if(!VOICE&&window.speechSynthesis)speechSynthesis.cancel();
   if(VOICE)sayNow("Voice online. "+(document.title||"Tony")+" at your service.");paint();};
 $("t-pickvoice").onclick=openVoicePicker;
-$("t-wake").onclick=()=>{WAKE=!WAKE;try{localStorage.setItem("tony_wake",WAKE?"1":"0");}catch(e){}paint();
-  if(WAKE)startWake(); else stopWake();};
+$("t-wake").onclick=()=>{WAKE=!WAKE;WAKE_BLOCKED=false;WAKE_PREF=WAKE?"1":"0";try{localStorage.setItem("tony_wake",WAKE_PREF);}catch(e){}
+  if(WAKE)startWake(); else{stopWake();WAKE_STATE="";}paint();resetPrompt();};
 
 /* ---- speech recognition (hold to talk + hands-free) ---- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -405,27 +416,110 @@ let recog=null, wakeRecog=null;
 function tapTalk(){
   if(!SR){$("prompt").textContent="Voice input needs Chrome or Edge — type instead.";return;}
   if(recog){recog.stop();return;}
+  const hadWake=!!wakeRecog;stopWake();
   recog=new SR();recog.lang="en-US";recog.interimResults=false;recog.maxAlternatives=1;
   $("mic").classList.add("live");$("prompt").textContent="Listening…";
   recog.onresult=e=>{const t=e.results[0][0].transcript;$("input").value=t;FROM_VOICE=true;sendMsg();};
   recog.onerror=()=>{$("prompt").textContent="Didn't catch that.";};
-  recog.onend=()=>{$("mic").classList.remove("live");recog=null;resetPrompt();};
+  recog.onend=()=>{$("mic").classList.remove("live");recog=null;resetPrompt();if(hadWake&&WAKE)setTimeout(startWake,400);};
   recog.start();
 }
-function resetPrompt(){if(!PTT)$("prompt").textContent="Hold Space to talk, or type below.";}
+let PROMPT_HOLD=0;   // a message about what he just heard stays up a few seconds before the usual hint comes back
+function resetPrompt(){if(PTT||Date.now()<PROMPT_HOLD)return;
+  const nm=document.title||"Tony";
+  $("prompt").textContent=WAKE&&WAKE_NOTE[WAKE_STATE]?WAKE_NOTE[WAKE_STATE]:
+    WAKE&&WAKE_STATE==="listening"?'Say "Hey '+nm+'", hold Space, or type below.':"Hold Space to talk, or type below.";}
+
+/* ---- hands-free: say "Hey Tony" (or just his name) from across the room ----
+   The browser listens for the name. "Hey Tony, what's the weather" is sent as it is. Just "Hey Tony" makes him answer
+   "Yes, Sir?", then he records until you stop talking (no key to hold) and sends it through the same Whisper path as Space. */
+const HEY_WORDS=new Set(["hey","hi","hello","ok","okay","yo","hay","hei","oh","eh"]);   // what recognition makes of "hey"
+function lev(a,b){const d=[...Array(b.length+1).keys()];
+  for(let i=1;i<=a.length;i++){let prev=d[0];d[0]=i;
+    for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t;}}
+  return d[b.length];}
+function nameForms(name){const n=String(name||"tony").toLowerCase().replace(/[^a-z]/g,"")||"tony";
+  const f=new Set([n]);if(/y$/.test(n)){f.add(n.slice(0,-1)+"i");f.add(n.slice(0,-1)+"ie");f.add(n.slice(0,-1)+"ee");f.add(n.replace(/ny$/,"nny"));}
+  return {n,exact:f};}
+/* -> {command} when the text is a call to Tony ("hey tony ...", "tony, ...", "... hey tony"), else null.
+   command is what follows the name ("" = just his name). A name in the middle of a sentence is not a call. */
+function wakeParse(text,name){
+  const {n,exact}=nameForms(name||document.title);
+  const toks=String(text||"").trim().split(/\s+/).filter(Boolean);
+  const w=toks.map(t=>t.toLowerCase().replace(/[^a-z]/g,""));
+  const heyAt=i=>HEY_WORDS.has(w[i]);
+  const likeName=x=>exact.has(x)||(n.length>=4&&x.length>=3&&lev(x,n)<=1);   // after "hey" a near miss counts too ("hey tone")
+  const rest=k=>toks.slice(k).join(" ").replace(/^[\s,.:;!?-]+/,"").trim();
+  for(let i=0;i<=Math.min(2,w.length-2);i++)if(heyAt(i)&&likeName(w[i+1]))return {command:rest(i+2)};
+  if(w.length&&exact.has(w[0]))return {command:rest(1)};
+  if(w.length>=3&&heyAt(w.length-2)&&likeName(w[w.length-1]))return {command:toks.slice(0,-2).join(" ").replace(/[\s,.:;!?-]+$/,"").trim()};
+  return null;}
+window.wakeParse=wakeParse;
+const STOP_WORDS=/^(?:please\s+)?(?:stop|quiet|enough|shut up|be quiet|cancel|never ?mind|silence|that'?s enough)\b/i;
+const WAKE_TEXT={listening:"ON · LISTENING",paused:"ON · PAUSED",offline:"ON · OFFLINE, RETRYING",blocked:"BLOCKED · ALLOW THE MIC",
+  nomic:"NO MICROPHONE FOUND",unsupported:"NEEDS EDGE OR CHROME"};
+let WAKE_STATE="", WAKE_FAILS=0, WAKE_T0=0, WAKE_RETRY=null, WAKE_BLOCKED=false, WAKE_INIT=false;
+const WAKE_NOTE={blocked:"Hands-free can't hear you: click the 🔒 in the address bar, allow the microphone, then reload.",
+  nomic:"Hands-free found no microphone: plug one in or check Windows sound settings.",unsupported:"Hands-free needs Microsoft Edge or Chrome."};
+function wakeState(st){if(WAKE_STATE===st)return;WAKE_STATE=st;paint();
+  if(WAKE_NOTE[st]){PROMPT_HOLD=0;$("prompt").textContent=WAKE_NOTE[st];}else if(st==="listening")resetPrompt();}
+function heardSelf(said){   // his own voice, coming back through the speakers
+  const norm=x=>String(x||"").toLowerCase().replace(/[^a-z0-9 ]+/g," ").replace(/\s+/g," ").trim();
+  const t=norm(said);if(!t)return true;
+  return Date.now()-SAY_END<6000&&t.split(" ").length>=2&&norm(LAST_SAID).includes(t);}
+function wakeHeard(res){
+  const alts=[];for(let i=0;i<res.length;i++)if(res[i]&&res[i].transcript)alts.push(res[i].transcript);
+  if(!alts.length)return;
+  const call=alts.map(a=>wakeParse(a)).find(Boolean);
+  if(isSpeaking()||Date.now()-SAY_END<1200){   // while he talks his own words come back: only "Tony, stop" is listened for
+    if(call&&STOP_WORDS.test(call.command)&&window.speechSynthesis)speechSynthesis.cancel();return;}
+  if(!call||heardSelf(alts[0]))return;
+  wakeGo(call.command);}
+function wakeGo(cmd){
+  if(PTT||BOOTING||document.querySelector(".dlg-wrap,.vp-wrap"))return;   // already listening / a dialog owns the screen
+  const box=$("input");if((box.value||"").trim()&&document.activeElement===box)return;   // you're typing: not now
+  if($("send").disabled){$("prompt").textContent="Still on your last request…";return;}
+  if(cmd&&/[a-z0-9]{2}/i.test(cmd)){box.value=cmd;FROM_VOICE=true;WAKE_INIT=true;sendMsg();return;}
+  listenNow({ack:true,wake:true});}
 function startWake(){
-  if(!SR){$("prompt").textContent="Hands-free needs Chrome or Edge.";WAKE=false;paint();return;}
-  if(wakeRecog)return;
-  wakeRecog=new SR();wakeRecog.lang="en-US";wakeRecog.continuous=true;wakeRecog.interimResults=false;
-  const name=($("prompt").dataset.name||"TONY").toLowerCase();
-  wakeRecog.onresult=e=>{const t=e.results[e.results.length-1][0].transcript.trim().toLowerCase();
-    const m=t.match(new RegExp("(?:hey |ok )?"+name+"[,\\s]+(.*)"));
-    if(m&&m[1]){$("input").value=m[1];FROM_VOICE=true;sendMsg();}};
-  wakeRecog.onend=()=>{if(WAKE){try{wakeRecog.start();}catch(e){}}};  // keep listening
-  try{wakeRecog.start();}catch(e){}
+  if(!WAKE||wakeRecog||PTT||recog||WAKE_BLOCKED)return;
+  if(!SR){wakeState("unsupported");return;}
+  clearTimeout(WAKE_RETRY);
+  const r=wakeRecog=new SR();r.lang="en-US";r.continuous=true;r.interimResults=false;r.maxAlternatives=3;
+  r.onstart=()=>{WAKE_T0=Date.now();wakeState("listening");};
+  r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)wakeHeard(e.results[i]);};
+  r.onerror=e=>{const c=e&&e.error;
+    if(c==="not-allowed"||c==="service-not-allowed"){WAKE_BLOCKED=true;wakeState("blocked");}
+    else if(c==="audio-capture")wakeState("nomic");
+    else if(c==="network")wakeState("offline");};
+  r.onend=()=>{if(wakeRecog!==r)return;wakeRecog=null;   // it ends by itself every so often: start it again
+    if(!WAKE||WAKE_BLOCKED)return;
+    WAKE_FAILS=Date.now()-WAKE_T0<2000?WAKE_FAILS+1:0;   // failing at once, again and again: wait longer each time
+    clearTimeout(WAKE_RETRY);WAKE_RETRY=setTimeout(startWake,WAKE_FAILS?Math.min(8000,400*2**Math.min(WAKE_FAILS,5)):150);};
+  WAKE_T0=Date.now();
+  try{r.start();}catch(e){wakeRecog=null;WAKE_FAILS++;clearTimeout(WAKE_RETRY);WAKE_RETRY=setTimeout(startWake,2000);}
 }
-function stopWake(){if(wakeRecog){const r=wakeRecog;wakeRecog=null;try{r.stop();}catch(e){}}}
-$("mic").onclick=tapTalk;
+function stopWake(){clearTimeout(WAKE_RETRY);if(wakeRecog){const r=wakeRecog;wakeRecog=null;try{r.stop();}catch(e){}}
+  if(WAKE&&WAKE_STATE==="listening"){WAKE_STATE="paused";paint();}}
+setInterval(()=>{if(WAKE&&!wakeRecog&&!PTT&&!recog&&!BOOTING&&!WAKE_BLOCKED)startWake();},5000);   // never silently stays dead
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&WAKE&&!wakeRecog&&!PTT&&!BOOTING)startWake();});
+let ACTX=null;
+function beep(){try{ACTX=ACTX||new (window.AudioContext||window.webkitAudioContext)();if(ACTX.state==="suspended")ACTX.resume();
+  const o=ACTX.createOscillator(),g=ACTX.createGain(),t=ACTX.currentTime;o.frequency.value=880;g.gain.value=0.0001;o.connect(g);g.connect(ACTX.destination);
+  g.gain.exponentialRampToValueAtTime(0.12,t+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);o.start(t);o.stop(t+0.18);}catch(e){}}
+/* listen now, no key held: he records until you've stopped talking. ack = he says "Yes, Sir?" first (a call by name) */
+function listenNow(o){o=o||{};
+  if(PTT||recog)return;
+  if(!navigator.mediaDevices||!window.MediaRecorder){if(SR)tapTalk();else $("prompt").textContent="This browser can't record — use Edge or Chrome, or type.";return;}
+  const go=()=>{if(!PTT)pttStart({auto:true,resume:WAKE,wake:!!o.wake});};
+  if(!o.ack){go();return;}
+  stopWake();
+  const ask=ADDRESS?"Yes, "+ADDRESS+"?":"Yes?";
+  $("prompt").textContent="🎙 "+ask+" Go ahead…";$("mic").classList.add("live");
+  if(window.speechSynthesis){let done=false;const once=()=>{if(done)return;done=true;setTimeout(go,150);};
+    sayNow(ask,false,once);setTimeout(once,3500);}
+  else{beep();setTimeout(go,250);}}
+$("mic").onclick=()=>{if(PTT){pttStop();return;}WAKE_BLOCKED=false;listenNow({});};
 /* ---- push to talk: hold Space, speak, let go to send ---- */
 let PTT=null;   // {rec, final, interim, t0, released}
 function pttAllowed(){const a=document.activeElement;
@@ -439,20 +533,21 @@ async function pttMic(){
   return PTT_STREAM;}
 function pttMicLater(){clearTimeout(PTT_STREAM_T);PTT_STREAM_T=setTimeout(()=>{if(PTT_STREAM&&!PTT){
   PTT_STREAM.getTracks().forEach(t=>t.stop());PTT_STREAM=null;}},60000);}
-function pttStart(){
+function pttStart(o){o=o||{};
   if(PTT||recog)return;
   if(!navigator.mediaDevices||!window.MediaRecorder){$("prompt").textContent="This browser can't record — use Edge or Chrome, or type.";return;}
   if(window.speechSynthesis)speechSynthesis.cancel();   // talking over Tony interrupts him
   if(typeof btDuck==="function")btDuck();
-  const hadWake=!!wakeRecog;stopWake();   // only one listener at a time
-  const me=PTT={chunks:[],rec:null,sr:null,final:"",interim:"",t0:Date.now(),released:false,hadWake,err:""};
-  $("mic").classList.add("live");$("prompt").textContent="Listening… let go of Space to send.";
+  const hadWake=!!wakeRecog||!!o.resume;stopWake();   // only one listener at a time
+  const me=PTT={chunks:[],rec:null,sr:null,final:"",interim:"",t0:Date.now(),released:false,hadWake,err:"",auto:!!o.auto,wake:!!o.wake,heard:false};
+  $("mic").classList.add("live");$("prompt").textContent=me.auto?"🎙 Listening… just talk, I'll stop when you do.":"Listening… let go of Space to send.";
   pttMic().then(st=>{if(PTT!==me){pttMicLater();return;}
     const type=["audio/webm;codecs=opus","audio/webm","audio/ogg;codecs=opus","audio/mp4"].find(t=>MediaRecorder.isTypeSupported(t))||"";
     const r=me.rec=new MediaRecorder(st,type?{mimeType:type}:{});
     r.ondataavailable=e=>{if(e.data&&e.data.size)me.chunks.push(e.data);};
     r.onstop=()=>pttSend(me);
     r.start(250);
+    if(me.auto)vadWatch(me,st);
     if(me.released)setTimeout(()=>{try{r.stop();}catch(x){}},350);
   }).catch(e=>{me.err=(e&&e.name)||"mic";pttDone(me,"");});
   if(SR){try{   // Edge/Chrome live words: shown while you talk, and a backup if Whisper can't be reached
@@ -464,6 +559,25 @@ function pttStart(){
     r.onerror=()=>{};r.onend=()=>{if(!me.released&&PTT===me){try{r.start();}catch(x){}}};
     r.start();}catch(x){me.sr=null;}}
 }
+/* hands-free recording: stops by itself ~1s after you stop talking (loud for a moment, then quiet, or the browser's own live words stop changing) */
+const VAD={quiet:1100,wait:7000,max:25000};window.__VAD=VAD;   // ms of quiet that ends it / how long he waits for you to start / the longest recording
+function vadWatch(me,st){
+  let ctx=null,an=null,buf=null;
+  try{ctx=new (window.AudioContext||window.webkitAudioContext)();const src=ctx.createMediaStreamSource(st);an=ctx.createAnalyser();an.fftSize=1024;src.connect(an);buf=new Float32Array(an.fftSize);}catch(e){ctx=null;}
+  const recent=[];let voiced=0,heard=false,last=Date.now(),lastText="";
+  const end=why=>{clearInterval(me.vad);try{ctx&&ctx.close();}catch(e){}if(why==="silent")me.nospeech=true;if(PTT===me)pttStop();};
+  me.vad=setInterval(()=>{
+    if(PTT!==me||me.released){clearInterval(me.vad);try{ctx&&ctx.close();}catch(e){}return;}
+    const now=Date.now(),age=now-me.t0;let rms=0;
+    if(ctx){an.getFloatTimeDomainData(buf);let sum=0;for(let i=0;i<buf.length;i++)sum+=buf[i]*buf[i];rms=Math.sqrt(sum/buf.length);}
+    recent.push(rms);if(recent.length>40)recent.shift();
+    const floor=Math.min(...recent),live=(me.final+" "+me.interim).trim();   // the room's quietest moment of the last ~3 seconds
+    const talking=rms>Math.max(0.012,floor*3)||(live&&live!==lastText);lastText=live;
+    if(talking){if(++voiced>=2){heard=true;last=now;}}else voiced=0;
+    me.heard=heard;
+    if(heard&&now-last>VAD.quiet)end("done");
+    else if(!heard&&age>VAD.wait)end("silent");     // you never said anything
+    else if(age>VAD.max)end("done");},80);}
 function pttStop(){const me=PTT;if(!me||me.released)return;me.released=true;
   setTimeout(()=>{   // a moment more for your last word
     if(me.sr){try{me.sr.stop();}catch(x){}}
@@ -471,7 +585,7 @@ function pttStop(){const me=PTT;if(!me||me.released)return;me.released=true;
 async function pttSend(me){
   if(PTT!==me)return;pttMicLater();
   const live=(me.final+" "+me.interim).trim();
-  if(Date.now()-me.t0<700&&!live){pttDone(me,"");return;}   // just a tap
+  if(me.nospeech||(!me.auto&&Date.now()-me.t0<700&&!live)){pttDone(me,"");return;}   // nobody spoke / just a tap
   const blob=new Blob(me.chunks,{type:(me.rec&&me.rec.mimeType)||"audio/webm"});
   let text="";const t0=Date.now();
   const tick=setInterval(()=>{$("prompt").textContent="Transcribing… "+Math.round((Date.now()-t0)/1000)+"s";},500);
@@ -485,14 +599,16 @@ async function pttSend(me){
   pttDone(me,text);}
 function pttDone(me,text){if(PTT!==me)return;PTT=null;$("mic").classList.remove("live");
   text=(text||"").replace(/^\s*(thank you\.?|thanks for watching!?|you)\s*$/i,"").trim();   // Whisper's "silence" words
-  if(text){$("input").value=text;FROM_VOICE=true;sendMsg();}
+  const call=me.wake&&text&&wakeParse(text);if(call)text=call.command;   // after "Hey Tony" he may hear it again: "Hey Tony, what time is it" -> "what time is it"
+  if(text){$("input").value=text;FROM_VOICE=true;WAKE_INIT=me.wake;sendMsg();}
   else if(me.err==="NotAllowedError"||me.err==="SecurityError")
     $("prompt").textContent="Microphone blocked — click the 🔒 in the address bar, allow the microphone, then press Ctrl+F5.";
   else if(me.err==="NotFoundError")$("prompt").textContent="No microphone found — plug one in or check Windows sound settings.";
-  else if(Date.now()-me.t0<700)$("prompt").textContent="Hold Space down while you talk, then let go.";
+  else if(me.auto&&(me.nospeech||!me.err||me.err==="empty"))$("prompt").textContent=me.wake?'I heard nothing. Say "Hey '+(document.title||"Tony")+'" again.':"I heard nothing — click 🎙 and try again.";
+  else if(!me.auto&&Date.now()-me.t0<700)$("prompt").textContent="Hold Space down while you talk, then let go.";
   else if(me.err&&me.err!=="empty")$("prompt").textContent="Couldn't transcribe: "+String(me.err).slice(0,160);
   else $("prompt").textContent="Didn't hear any words — check the mic is on and not muted, then try again.";
-  if(!text)setTimeout(resetPrompt,6000);
+  if(!text){PROMPT_HOLD=Date.now()+6000;setTimeout(resetPrompt,6100);}
   if(me.hadWake&&WAKE)setTimeout(startWake,500);}
 window.__ptt=()=>PTT;
 addEventListener("keydown",e=>{if(e.code!=="Space"||e.ctrlKey||e.altKey||e.metaKey)return;
@@ -500,7 +616,7 @@ addEventListener("keydown",e=>{if(e.code!=="Space"||e.ctrlKey||e.altKey||e.metaK
   if(e.repeat||!pttAllowed())return;
   e.preventDefault();pttStart();});
 addEventListener("keyup",e=>{if(e.code==="Space"&&PTT){e.preventDefault();pttStop();}});
-addEventListener("blur",()=>{if(PTT)pttStop();});   // switched window while holding = let go
+addEventListener("blur",()=>{if(PTT&&!PTT.auto)pttStop();});   // hands-free keeps listening when you're in another window   // switched window while holding = let go
 
 /* ---- tick or remove a task straight from the dashboard ---- */
 $("tasks").addEventListener("click",async e=>{const b=e.target.closest(".tbtn");if(!b)return;b.disabled=true;
@@ -524,7 +640,7 @@ function showDialog(p,turnId){
 const SOURCES_LINE=/(^|\n)\s*[*_#]*\s*(sources?|references?)\s*[*_]*\s*:/i;
 function liveSpeaker(){return {upto:0,said:0,stop:false};}
 function speakLive(sp,text,final){   // -> speaks the finished sentences of `text` not yet said
-  if(!VOICE||!window.speechSynthesis||sp.stop)return;
+  if(!talks()||!window.speechSynthesis||sp.stop)return;
   const m=text.search(SOURCES_LINE);if(m>=0&&m<=sp.upto){sp.stop=true;return;}
   const end=m>=0?m:text.length;let chunk=text.slice(sp.upto,end);
   if(!final){const b=Math.max(chunk.lastIndexOf("\n"),...[". ","! ","? ",".\n","!\n","?\n"].map(x=>{const i=chunk.lastIndexOf(x);return i<0?-1:i+1;}));
@@ -540,7 +656,7 @@ async function pollTurn(id,think){let shown=null,said=false,last="",t0=Date.now(
     if(think&&t.status==="running"){   // show what he's doing, and acknowledge once so it isn't silence
       const secs=Math.round((Date.now()-t0)/1000);
       if(t.progress&&t.progress!==last){last=t.progress;
-        if(!said){said=true;if(VOICE)sayNow("On it.");}}
+        if(!said){said=true;if(talks())sayNow("On it.");}}
       think.textContent=(t.progress?"⚙ "+t.progress+"…":"thinking…")+(secs>=4?"  ("+secs+"s)":"");}
     if(t.pending&&!shown)shown=showDialog(t.pending,id);
     if(!t.pending&&shown){shown.remove();shown=null;}
@@ -559,7 +675,8 @@ function fixButton(d,text){const b=document.createElement("button");b.className=
   b.title="Heard it wrong? Correct it and press Enter to send it again";
   b.onclick=()=>{const i=$("input");i.value=text;i.focus();i.select();};d.appendChild(b);}
 async function sendMsg(){
-  const msg=$("input").value.trim();const spoken=FROM_VOICE;FROM_VOICE=false;if(!msg)return;
+  const msg=$("input").value.trim();const spoken=FROM_VOICE;FROM_VOICE=false;const aloud=WAKE_INIT;WAKE_INIT=false;if(!msg)return;
+  ALOUD=aloud;   // asked by "Hey Tony": the answer is spoken even with Voice mode off
   $("input").value="";$("send").disabled=true;
   const mine=addMsg(msg.replace(/(gsk_|csk-|sk-or-|hf_|nvapi-|ghp_|github_pat_|AIza|AQ\.)[\w.-]{20,}|\b\d{6,12}:[\w-]{30,}/g,"•••• key hidden ••••"),"you");   // never show a pasted key
   if(spoken)fixButton(mine,msg);
@@ -567,7 +684,7 @@ async function sendMsg(){
   try{const r=await (await fetch("/api/chat",{method:"POST",headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg})})).json();
     if(r.turn_id)await pollTurn(r.turn_id,think);else addMsg(r.error||"error","trace");think.remove();
   }catch(e){think.remove();addMsg("comms link failed","trace");}
-  $("send").disabled=false;resetPrompt();}
+  ALOUD=false;$("send").disabled=false;resetPrompt();}
 $("send").onclick=sendMsg;
 $("input").addEventListener("keydown",e=>{if(e.key==="Enter")sendMsg();});
 
