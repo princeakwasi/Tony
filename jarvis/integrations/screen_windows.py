@@ -94,6 +94,9 @@ def _api():
     sig(u.GetClassNameW, ctypes.c_int, W.HWND, W.LPWSTR, ctypes.c_int)
     sig(u.GetWindowThreadProcessId, W.DWORD, W.HWND, ctypes.POINTER(W.DWORD))
     sig(u.IsIconic, W.BOOL, W.HWND)
+    sig(u.GetCursorPos, W.BOOL, ctypes.POINTER(W.POINT))
+    sig(u.WindowFromPoint, W.HWND, W.POINT)
+    sig(u.GetAncestor, W.HWND, W.HWND, W.UINT)
     sig(u.IsWindow, W.BOOL, W.HWND)
     sig(u.ShowWindow, W.BOOL, W.HWND, ctypes.c_int)
     sig(u.SetForegroundWindow, W.BOOL, W.HWND)
@@ -177,6 +180,40 @@ def list_windows() -> list[dict]:
     enum = ctypes.WinDLL("user32").EnumWindows
     enum.restype, enum.argtypes = wintypes.BOOL, [ctypes.c_void_p, wintypes.LPARAM]
     enum(each, 0)
+    return out
+
+
+def pointer() -> dict | None:
+    """Where the mouse pointer is right now, and the window under it: {"x", "y", "window": {title, class, exe} | None}.
+    Real screen pixels (any monitor; can be negative left of / above the main one). None where this can't be read."""
+    if not supported():
+        return None
+    import ctypes
+    from ctypes import wintypes
+    _dpi_aware()
+    user32, _, _ = _api()
+    pt = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return None
+    out = {"x": pt.x, "y": pt.y, "window": None}
+    try:
+        hwnd = user32.GetAncestor(user32.WindowFromPoint(pt), 2)          # 2 = GA_ROOT: the window, not the button inside it
+        if hwnd:
+            n = user32.GetWindowTextLengthW(hwnd)
+            title = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, title, n + 1)
+            cls = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(hwnd, cls, 256)
+            pid, exe = wintypes.DWORD(), ""
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            try:
+                import psutil
+                exe = psutil.Process(pid.value).name()
+            except Exception:
+                pass
+            out["window"] = {"title": title.value, "class": cls.value, "exe": exe}
+    except Exception:
+        pass
     return out
 
 
