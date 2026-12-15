@@ -115,11 +115,12 @@ class WebOutput:
         self._n = 0
         self._lock = threading.Lock()
 
-    def notify(self, text: str, alert: bool, speech: str | None = None) -> None:
+    def notify(self, text: str, alert: bool, speech: str | None = None, silent: bool = False) -> None:
+        """silent: show it but don't read it aloud in the browser (he already said it, through the speakers)."""
         import datetime as dt
         with self._lock:
             self._n += 1
-            self.messages.append({"id": self._n, "text": text, "speech": speech or text, "alert": bool(alert),
+            self.messages.append({"id": self._n, "text": text, "speech": "" if silent else (speech or text), "alert": bool(alert),
                                   "ts": dt.datetime.now().strftime("%H:%M")})
 
     def blog_draft(self, draft_id: int) -> None:
@@ -224,7 +225,13 @@ class Dashboard:
             "inbox": self.inbox.recent(),
             "boot": self._boot(),
             "hands_free": self._hands_free(),
+            "ears": self.ears_status(),
         }
+
+    def ears_status(self) -> dict:
+        """Can Tony hear his name through the microphone by himself (no browser)? See jarvis/ears.py."""
+        e = getattr(self.app, "ears", None)
+        return e.status() if e is not None else {"active": False, "state": "off", "note": "", "muted": False}
 
     def _hands_free(self) -> dict:
         """Saying "Hey Tony" (or just his name) from across the room: ON unless dashboard.hands_free is false or
@@ -512,6 +519,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self._json({"error": "action must be done or delete"}, 400)
             return self._json({"ok": bool(ok)})
+        if self.path == "/api/ears":      # the Hey Tony switch: pause or resume his own listening
+            e = getattr(self.dash.app, "ears", None)
+            if e is None:
+                return self._json({"error": "he isn't listening by himself on this computer"}, 404)
+            if data.get("action") == "pause":
+                e.mute(60 * 24 * 365)
+            elif data.get("action") == "resume":
+                e.unmute()
+            else:
+                return self._json({"error": "action must be pause or resume"}, 400)
+            return self._json(self.dash.ears_status())
         if self.path == "/api/respond":
             ok = self.dash.respond(data.get("turn_id", ""), data.get("value"))
             return self._json({"ok": ok})
@@ -656,6 +674,9 @@ def run_service(app, open_browser: bool | None = None) -> int:
     warm_up(app)
     rt.start()
     srv.start()
+    from jarvis import ears as _ears
+    _ears.start(app, notify=lambda t: say(t, alert=False, remember=False),   # hears "Hey Tony" with no browser open
+                exchange=lambda said, answer: srv.dashboard.inbox.notify(f"🎙 {said}\n\n{answer}", False, silent=True))
     if bot:
         bot.start()
         if bot.chats():
@@ -680,7 +701,7 @@ def run_service(app, open_browser: bool | None = None) -> int:
         pass
     finally:
         from jarvis.app import close_browser
-        steps = [("update checks", watcher.stop if watcher else None), ("dashboard", srv.stop),
+        steps = [("update checks", watcher.stop if watcher else None), ("microphone", _ears.stop), ("dashboard", srv.stop),
                  ("Telegram", bot.stop if bot else None), ("background jobs", rt.stop),
                  ("browser", lambda: close_browser(app)), ("conversation", lambda: app.agent.end_current_session())]
         for what, step in steps:   # one step failing must not skip the rest, or turn a restart into "Tony has stopped"

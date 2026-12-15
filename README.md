@@ -219,6 +219,21 @@ with the *Hey Tony* toggle (your choice is remembered) or `dashboard.hands_free:
 (Microsoft/Google) hears the room to catch his name; only what you say after it goes on to Whisper. It needs the dashboard tab or window
 open (a minimised window is fine; a tab the browser has put to sleep is not).
 
+**Tony's own ears (no browser, no click, no Space bar).** The browser listener above needs the dashboard tab open. Tony also
+listens by himself, inside the program that starts with Windows, so you can say **"Hey Tony"**, **"Tony"** or **"Hey Tony, what's the weather?"**
+from wherever you are and he answers at once ("Yes, Sir?"), listens until you stop, does it and tells you aloud (the *Sources* list
+stays on the screen, it isn't read out). The exchange also appears on the dashboard. How it works: the microphone is read continuously and
+cut into utterances; each one goes through a small speech model that runs **on this computer** (faster-whisper `base.en`, int8, about 145 MB,
+downloaded once to `~/.jarvis/models`) just to see whether it starts with his name; talk that doesn't call him is dropped on the spot (never
+stored, logged or sent anywhere). Only a request after his name goes to Whisper (Groq) for the accurate transcript. "Yes, Sir?" and "On it."
+are pre-made in his own voice and played from memory, so there's no program to start. Say **"stop listening"** (or "go to sleep", "mute") to mute him
+for `mute_minutes`; the *Hey Tony* switch on the dashboard mutes and unmutes him too, and asking "can you hear me?" tells you where he is.
+Settings are under `voice.listen` in `config.yaml` (`enabled`, `model` (`tiny.en` is quicker, `small.en` hears more), `ack`, `silence_ms`,
+`wait_seconds`, `min_level`, `mute_minutes`, `device`). The first run installs `sounddevice` and `faster-whisper` itself if they're missing and
+says so; if the microphone can't be opened he says why instead of staying silent, and the browser listener stays the fallback. While it is
+active the page doesn't start a second listener. Costs: the Windows microphone indicator stays on, and a TV talking in the room makes the small
+model work (a few percent of one CPU core). It is not a replacement for a wake-word chip: very noisy rooms or distant, quiet speech will miss.
+
 ## Jarvis on your phone (Telegram)
 
 1. In Telegram, message **@BotFather** → `/newbot` → pick a name → copy the token.

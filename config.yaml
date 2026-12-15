@@ -422,6 +422,16 @@ voice:                           # Tony speaking replies aloud (text-to-speech)
   rate: 0.95                     # 1 = normal speed
   gender: male                   # terminal/Telegram: pick a male built-in voice
   os_voice: ""                   # terminal/Telegram: a specific computer voice, e.g. "Microsoft David Desktop" (Windows), "Daniel" (macOS)
+  listen:                        # Tony hears his name by himself, with no browser open: "Hey Tony, ..." or just "Tony"
+    enabled: true                #   (he installs what it needs the first time, and says so). false = only the dashboard page listens
+    model: base.en               #   the small speech model that checks, ON THIS COMPUTER, whether you called him
+                                 #   (tiny.en = a little faster, base.en = a little better with accents, small.en = best)
+    ack: "Yes, {address}?"       #   what he says the moment he hears his name alone ("" = a soft beep)
+    silence_ms: 700              #   he stops listening this long after you stop talking
+    wait_seconds: 7              #   ...and gives up if you say nothing this long after "Yes, Sir?"
+    min_level: 200               #   how loud counts as talking (raise it in a noisy room, lower it if he misses a quiet voice)
+    mute_minutes: 30             #   how long "stop listening" mutes him
+    device: null                 #   a microphone name or number (null = the Windows default one)
   wake:                          # `jarvis voice`: say the wake word, then speak your command (needs the [voice] extra)
     word: hey jarvis             # an openWakeWord built-in model (e.g. "hey jarvis", "alexa"); custom words need a trained model
     sensitivity: 0.5             # 0-1; raise to trigger less, lower to trigger more

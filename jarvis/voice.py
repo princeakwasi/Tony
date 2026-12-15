@@ -14,7 +14,9 @@ from typing import Callable, Protocol
 from jarvis import channels
 
 log = logging.getLogger(__name__)
-STOP_PHRASES = {"stop listening", "go to sleep", "stop listening now", "sleep", "that is all", "nevermind", "never mind"}
+STOP_PHRASES = {"stop listening", "go to sleep", "stop listening now", "sleep", "that is all", "nevermind", "never mind",
+                "mute", "mute yourself"}
+MUTE_PHRASES = {"stop listening", "stop listening now", "go to sleep", "mute", "mute yourself"}   # these also silence the ears
 
 
 class VoiceError(RuntimeError):
@@ -60,7 +62,8 @@ def pcm_to_wav(frames: bytes, rate: int = 16000) -> bytes:
 
 class VoiceLoop:
     def __init__(self, app, engine: VoiceEngine, transcribe: Callable[[bytes, str], str], speaker,
-                 wake_word: str = "Tony", on_status: Callable[[str], None] | None = None):
+                 wake_word: str = "Tony", on_status: Callable[[str], None] | None = None, announce: bool = True,
+                 on_exchange: Callable[[str, str], None] | None = None):
         self.app = app
         self.engine = engine
         self.transcribe = transcribe
@@ -69,15 +72,25 @@ class VoiceLoop:
         from jarvis.config import assistant_name
         self.name = assistant_name(app.cfg)
         self.on_status = on_status or (lambda s: None)
+        self.announce = announce            # say "<name> online." when the loop starts (not every time he starts with Windows)
+        self.on_exchange = on_exchange      # (what you said, what he answered): the dashboard shows it
 
     def say(self, text: str) -> None:
         self.speaker.say_blocking(text)
 
     def listen_phrase(self) -> str:
         try:
-            return (self.transcribe(self.engine.record_command(), "reply.wav") or "").strip()
+            wav = self.engine.record_command()
+            if not wav:
+                return ""
+            return self._clean((self.transcribe(wav, "reply.wav") or "").strip())
         except Exception:
             return ""
+
+    def _clean(self, text: str) -> str:
+        """The engine may know of words that aren't the request itself (his own name, said again)."""
+        fn = getattr(self.engine, "clean_text", None)
+        return (fn(text) if fn else text).strip()
 
     def handle_once(self) -> bool:
         """One wake→command→answer cycle. Returns False to end the loop."""
@@ -91,8 +104,10 @@ class VoiceLoop:
         except VoiceError as e:
             self.on_status(f"(mic error: {e})")
             return True
+        if not wav:                         # he asked and nobody answered: nothing more to say
+            return True
         try:
-            text = (self.transcribe(wav, "command.wav") or "").strip()
+            text = self._clean((self.transcribe(wav, "command.wav") or "").strip())
         except Exception as e:
             self.say("I couldn't understand that.")
             self.on_status(f"(transcription failed: {e})")
@@ -101,24 +116,40 @@ class VoiceLoop:
             self.say("I didn't catch that.")
             return True
         self.on_status(f"heard: {text}")
-        if text.lower().strip(" .!?") in STOP_PHRASES:
-            self.say("Okay, going quiet.")
+        said = text.lower().strip(" .!?,")
+        if said in STOP_PHRASES:
+            mute = getattr(self.engine, "on_mute", None)
+            self.say(mute() if mute and said in MUTE_PHRASES else "Okay, going quiet.")
             return True
         channels.use(VoiceChannel(self))
+        working = getattr(self.engine, "on_working", None)
+        told = []
+
+        def progress(_msg: str) -> None:    # the first thing he does for you: "On it." so it isn't silence
+            if working and not told:
+                told.append(1)
+                working()
         try:
             with self.app.lock:
-                answer = self.app.agent.run(text)
+                answer = self.app.agent.run(text, progress=progress)
         except AllProvidersFailed:
             answer = "I can't reach any model right now."
         except Exception as e:  # pragma: no cover - defensive
             log.exception("voice turn failed")
             answer = f"Something went wrong: {type(e).__name__}."
-        self.say(answer)
+        from jarvis.ears import strip_sources
+        self.say(strip_sources(answer) or answer)    # the links stay on the screen, not read out
+        if self.on_exchange:
+            try:
+                self.on_exchange(text, answer)
+            except Exception:  # pragma: no cover - defensive
+                log.exception("showing the voice exchange failed")
         return True
 
     def run(self) -> None:
         self.on_status(f'Listening for "{self.wake_word}"… (Ctrl-C to stop)')
-        self.say(f"{self.name} online.")
+        if self.announce:
+            self.say(f"{self.name} online.")
         try:
             while self.handle_once():
                 self.on_status(f'Listening for "{self.wake_word}"…')

@@ -56,14 +56,14 @@ def _parse(*texts, name="Tony"):
 def test_wake_phrase_parsing():
     got = _parse("Hey Tony", "hey tony.", "Tony", "Tony, what's the weather in Kumasi?", "Hey Tony what time is it",
                  "ok tony open my notes", "so hey tony stop", "what's the weather hey tony", "hey toni what's up",
-                 "hey tone what's up", "tonny what time is it",
+                 "hey tone what's up", "tonny what time is it", "hey tommy what's up",
                  # not calls: his name used in passing, or just similar words
                  "I told Tony to stop", "Tony's birthday is today", "tone down the music", "hey there", "", "toby")
-    assert got[:11] == [{"command": ""}, {"command": ""}, {"command": ""},
+    assert got[:12] == [{"command": ""}, {"command": ""}, {"command": ""},
                         {"command": "what's the weather in Kumasi?"}, {"command": "what time is it"},
                         {"command": "open my notes"}, {"command": "stop"}, {"command": "what's the weather"},
-                        {"command": "what's up"}, {"command": "what's up"}, {"command": "what time is it"}]
-    assert got[11:] == [None] * 6
+                        {"command": "what's up"}, {"command": "what's up"}, {"command": "what time is it"}, {"command": "what's up"}]
+    assert got[12:] == [None] * 6
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node")

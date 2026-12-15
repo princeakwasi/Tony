@@ -30,6 +30,7 @@ FEATURES = [   # (what the user might call it, the part of Tony whose own explan
     ("my map of your Blogger site", "jarvis.blogger_map"),
     ("phone calls on Telegram", "jarvis.integrations.phone_call"),
     ("studying topics by myself at night, my knowledge library", "jarvis.selfstudy"),
+    ("hearing you say Hey Tony with no browser or Space bar, my ears, the microphone", "jarvis.ears"),
     ("what I know about myself, my manual", "jarvis.selfknowledge"),
 ]
 GENERIC = {"ask_user", "set_model_mode", "web_search", "about_me", "list_skills"}
