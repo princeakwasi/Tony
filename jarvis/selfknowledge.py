@@ -31,6 +31,7 @@ FEATURES = [   # (what the user might call it, the part of Tony whose own explan
     ("phone calls on Telegram", "jarvis.integrations.phone_call"),
     ("studying topics by myself at night, my knowledge library", "jarvis.selfstudy"),
     ("asking Claude Code in your terminal to fix code problems (the blog's ads.txt, my own bugs)", "jarvis.skills.claude_code"),
+    ("writing and publishing static pages on your Blogger blog (About, Contact, Privacy Policy...)", "jarvis.skills.blog_pages"),
     ("seeing where your mouse is and what it points at, even while you talk to me", "jarvis.skills.mouse_skill"),
     ("hearing you say Hey Tony with no browser or Space bar, my ears, the microphone", "jarvis.ears"),
     ("what I know about myself, my manual", "jarvis.selfknowledge"),
