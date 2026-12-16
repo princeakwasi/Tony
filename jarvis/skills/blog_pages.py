@@ -51,7 +51,9 @@ class BlogPages(Skill):
     keywords = "blogger static pages about-us privacy-policy disclaimer terms-and-conditions adsense-required"
     triggers = (r"\b(create|make|add|write|publish|build|put up|set up)\b[^.?!\n]{0,40}\b(about( us)?|contact( us)?|privacy|disclaimer|"
                 r"terms( (and|&) conditions| of (use|service))?|static|policy)\b[^.?!\n]{0,20}\bpages?\b"
-                r"|\b(static|blogger) pages?\b")
+                r"|\b(static|blogger) pages?\b"
+                r"|\bnew page\b[^.?!\n]{0,30}\b(blog|blogger|site|website)\b"
+                r"|\b(blog|blogger|site|website)\b[^.?!\n]{0,30}\bnew page\b")
     parameters = {"type": "object", "properties": {
         "action": {"type": "string", "enum": ["create", "update", "list"], "default": "list"},
         "title": {"type": "string", "description": "the page's title, e.g. 'Privacy Policy'"},

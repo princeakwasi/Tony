@@ -1290,6 +1290,17 @@ def _new_post_editor(url: str) -> bool:
         return False
 
 
+def _same_editor(before: str, after: str) -> bool:
+    """The tab was already in this Blogger editor before the click (blogger_map.same_editor)."""
+    if "blogger.com" not in (before or ""):
+        return False
+    try:
+        from jarvis import blogger_map
+        return blogger_map.same_editor(before, after)
+    except Exception:
+        return False
+
+
 def never_reopen(url: str) -> bool:
     """A page Tony must never bring back by himself after Edge restarts: music/video (it starts playing on its own)
     or any post editor (Blogger's New post editor saves an empty draft each time it loads)."""
@@ -1496,6 +1507,7 @@ class Browser:
         self._ctx = None
         self._gen = 0                     # bumped by reset(): an older browser thread's results are ignored
         self.last_url = ""                # the page Tony was last on (reopened if Edge had to be restarted)
+        self.click_from = ""              # the address the tab was on just before Tony's last click
         self.reconnected = False
         self.started = False
         self._mine: list = []             # tabs Tony opened himself (reused, so repeated looks don't pile up tabs)
@@ -2097,7 +2109,18 @@ class Browser:
         return self._call(op_read)
 
     def click(self, target: str) -> dict:
-        r = self._call(lambda p: op_click(p, target), retry=False)
+        seen: dict = {}
+
+        def go(p):
+            try:
+                seen["was"] = p.url or ""
+            except Exception:
+                pass
+            return op_click(p, target)
+        r = self._call(go, retry=False)
+        self.click_from = seen.get("was", "")
+        if _same_editor(self.click_from, r.get("url") if isinstance(r, dict) else ""):
+            return r            # the tab was already in that editor (the user's own New post / New page): not opened now
         return self._guarded(r, clicked=str(target) if not str(target).strip().isdigit() else "", click=True)
 
     def _guarded(self, r: Any, clicked: str = "", click: bool = False, front: bool = True) -> Any:

@@ -228,7 +228,8 @@ class BrowserClick(Skill):
             raise SkillError(f"couldn't click '{target}': {e}") from e
         oops = r.get("left_editor") or ""               # the browser's own guard already undid it
         if not oops and "blogger.com" in (r.get("url") or "") \
-                and not bm.may_create(getattr(self.ctx, "user_text", "") or ""):
+                and not bm.may_create(getattr(self.ctx, "user_text", "") or "") \
+                and not bm.same_editor(getattr(b, "click_from", "") or "", r.get("url") or ""):
             oops = bm.back_out_of_new_post(self.ctx, b, r.get("url") or "",
                                            clicked=target if not str(target).isdigit() else "")
         if oops:

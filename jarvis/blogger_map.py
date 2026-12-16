@@ -47,10 +47,15 @@ NEW_EDITOR = re.compile(r"blogger\.com/(?:u/\d+/)?blog/(?:post|page)/(?:create|n
                         r"|blogger\.com/(?:u/\d+/)?blog/(?:post|page)/edit/\d+/?(?:[?#].*)?$"
                         r"|blogger\.com/post-create\.g|blogger\.com/blogger\.g\?[^#]*#(?:editor|newpost)", re.I)
 EDITOR_ITEM = re.compile(r"blogger\.com/(?:u/\d+/)?blog/(?:post|page)/edit/\d+/(\d+)", re.I)
+# Blogger's editor for a static PAGE (About, Contact, Privacy...). Pages are not posts: /posts/<a page's number> is
+# always 'not found', which used to read as 'a brand-new empty post', so Tony took the tab off ANY page editor his
+# browser touched (a click on Publish, a tab Edge restored, the user's own new page) and nobody could make a page there.
+PAGE_EDITOR = re.compile(r"blogger\.com/(?:u/\d+/)?blog/page/", re.I)
 NO_CREATE = ("that is Blogger's New post/Create button: it opens an empty editor, and Blogger saves an EMPTY DRAFT the "
              "moment it opens. The user didn't ask you to click it, so don't. To open or read a post: blogger_page "
              "page='posts' and click the post's TITLE. To write a post: blog_draft_post (it saves the draft straight "
-             "into Blogger). Click New post only if the user's own message says to click it")
+             "into Blogger). To make or change a STATIC page (About, Contact, Privacy Policy...): blog_pages. Click "
+             "New post / New page only if the user's own message says to click it")
 
 
 def is_create_control(label: str) -> bool:
@@ -67,27 +72,43 @@ def opens_new_editor(url: str) -> bool:
     return bool(NEW_EDITOR.search(url or ""))
 
 
-def _get_post(ctx, pid: str) -> tuple[dict, bool]:
-    """-> (the post, missing): ({}, True) when Blogger says there's no such post, ({}, False) when it can't be asked."""
+def _get_post(ctx, pid: str, kind: str = "posts") -> tuple[dict, bool]:
+    """-> (the post, or with kind='pages' the page; missing): ({}, True) when Blogger says there's no such one, ({}, False)
+    when it can't be asked."""
     if not pid:
         return {}, False
     try:
         from jarvis.skills.blog import blogger_request
-        return blogger_request(ctx, "GET", f"/posts/{pid}", params={"view": "ADMIN"}) or {}, False
+        return blogger_request(ctx, "GET", f"/{kind}/{pid}", params={"view": "ADMIN"}) or {}, False
     except Exception as e:
         return {}, "404" in str(e) or "not found" in str(e).lower()
+
+
+def same_editor(before: str, after: str) -> bool:
+    """The tab was already in this Blogger editor before Tony's click (the user's own New post or New page, say), so
+    the click didn't open it and Tony mustn't take the tab off it. The address may have gained its number meanwhile."""
+    b = (before or "").split("#")[0].split("?")[0].rstrip("/")
+    a = (after or "").split("#")[0].split("?")[0].rstrip("/")
+    if not b or not (opens_new_editor(b) or EDITOR_ITEM.search(b)):
+        return False
+    return a == b or (not EDITOR_ITEM.search(b) and a.startswith(b + "/") and bool(EDITOR_ITEM.search(a)))
 
 
 def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "", back=None, click: bool = True) -> str:
     """After a click (or any page Tony's browser landed on): if it's Blogger's editor on a brand-new, empty post, go
     back and delete the empty draft Blogger made. An existing post's editor (its title was clicked) is left alone.
     `back` takes the tab off the editor (default browser.back) and may return the editor address it last saw, which by
-    then can carry the new post's number. -> what was done, or ''."""
+    then can carry the new post's number. A static PAGE's editor is judged by the page itself (never looked up as a
+    post), left alone unless it's a brand-new empty one, and no page is ever deleted. -> what was done, or ''."""
     m = EDITOR_ITEM.search(landed or "")
     if not m and not opens_new_editor(landed):
         return ""
+    is_page = bool(PAGE_EDITOR.search(landed or ""))
+    kind = "pages" if is_page else "posts"
     pid = m.group(1) if m else ""
-    post, missing = _get_post(ctx, pid)
+    post, missing = _get_post(ctx, pid, kind)
+    if is_page and pid and not post:
+        return ""                                  # a page Blogger couldn't show us: never take anyone off it
     if post and not _brand_new_and_empty(ctx, post, any_age=True):
         return ""                                             # it has a title or text: a real post, not a mis-click
     fresh = is_create_control(clicked) or not pid or missing or bool(post and _brand_new_and_empty(ctx, post))
@@ -99,11 +120,13 @@ def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "", back=None
         seen = None
     if not pid and isinstance(seen, str) and EDITOR_ITEM.search(seen):   # the address got its post number meanwhile
         pid = EDITOR_ITEM.search(seen).group(1)
-        post, _ = _get_post(ctx, pid)
+        post, _ = _get_post(ctx, pid, kind)
         if post and not _brand_new_and_empty(ctx, post):   # not empty, or not made just now: not this landing's
             post = {}
     deleted = ""
-    if post:
+    if post and is_page:
+        deleted = " (Blogger may have kept it as an empty page draft under Pages; I didn't delete anything)"
+    elif post:
         try:
             from jarvis.skills.blog import blogger_request
             blogger_request(ctx, "DELETE", f"/posts/{pid}")
@@ -111,7 +134,8 @@ def back_out_of_new_post(ctx, browser, landed: str, clicked: str = "", back=None
         except Exception:
             deleted = " (Blogger may have left an empty draft; the repair check deletes those)"
     how = "that click" if click or clicked else "that address"
-    return f"{how} opened Blogger's New post editor, which nobody asked for: I went straight back{deleted}"
+    return (f"{how} opened Blogger's New {'page' if is_page else 'post'} editor, which nobody asked for: "
+            f"I went straight back{deleted}")
 
 
 def leave_new_editor(ctx, browser, landed: str, clicked: str = "", back=None, click: bool = False) -> str:
